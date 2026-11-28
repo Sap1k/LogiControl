@@ -1,0 +1,243 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+import { Button } from "std-widgets.slint";
+import { Theme, Icons } from "../theme.slint";
+import { AppState, WheelState, WheelRow, ContentState, MessageKind, TuningTarget, TuningActions } from "../state.slint";
+import { PageScaffold } from "../components/page-scaffold.slint";
+import { PageHeader } from "../components/page-header.slint";
+import { Card } from "../components/card.slint";
+import { SettingRow, DetailLine } from "../components/setting-row.slint";
+import { StatusBadge } from "../components/status-badge.slint";
+import { InfoBar } from "../components/info-bar.slint";
+import { EmptyState } from "../components/empty-state.slint";
+import { TuningEditor } from "../components/tuning-editor.slint";
+import { Icon, IconButton, SecondaryText, StrongText, Expander, Divider, KindGlyphs } from "../components/primitives.slint";
+
+component WheelListItem inherits Rectangle {
+    in property <WheelRow> wheel;
+    in property <bool> editing;
+    callback activated;
+
+    min-height: 60px;
+    border-radius: Theme.radius-s;
+    background: editing ? Theme.subtle-fill : touch.has-hover ? Theme.subtle-fill-pressed : transparent;
+    border-width: focus.has-focus ? 2px : (Theme.high-contrast && editing ? 1px : 0px);
+    border-color: Theme.text-primary;
+    accessible-role: list-item;
+    accessible-label: wheel.display-name + ", " + wheel.status-text;
+    accessible-checked: editing;
+    accessible-action-default => { root.activated(); }
+    forward-focus: focus;
+
+    Rectangle {
+        x: 0;
+        y: (parent.height - self.height) / 2;
+        width: 3px;
+        height: root.editing ? 20px : 0px;
+        border-radius: 1.5px;
+        background: Theme.accent;
+    }
+
+    HorizontalLayout {
+        padding-left: Theme.space-m;
+        padding-right: Theme.space-m;
+        spacing: Theme.space-m;
+        Icon {
+            glyph: root.wheel.identity-conflict ? Icons.warning : Icons.wheel;
+            size: 20px;
+            width: 28px;
+            color: root.wheel.identity-conflict ? Theme.critical : (root.wheel.connected ? Theme.text-primary : Theme.text-tertiary);
+        }
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: center;
+            spacing: 2px;
+            Text {
+                text: root.wheel.display-name;
+                font-size: Theme.body-strong.size;
+                font-weight: Theme.body-strong.weight;
+                color: Theme.text-primary;
+                overflow: elide;
+            }
+            Text {
+                text: root.wheel.status-text;
+                font-size: Theme.caption.size;
+                color: Theme.text-secondary;
+                overflow: elide;
+            }
+        }
+        HorizontalLayout {
+            spacing: Theme.space-xs;
+            alignment: end;
+            VerticalLayout {
+                alignment: center;
+                if root.wheel.active : StatusBadge {
+                    kind: MessageKind.success;
+                    text: @tr("Active");
+                }
+            }
+            VerticalLayout {
+                alignment: center;
+                if root.editing : StatusBadge {
+                    kind: MessageKind.info;
+                    glyph: Icons.edit;
+                    text: @tr("Editing");
+                }
+            }
+        }
+    }
+
+    touch := TouchArea {
+        clicked => { root.activated(); }
+    }
+    focus := FocusScope {
+        focus-on-click: false;
+        key-pressed(event) => {
+            if event.text == " " || event.text == Key.Return {
+                root.activated();
+                return accept;
+            }
+            reject
+        }
+    }
+}
+
+export component WheelPage inherits PageScaffold {
+    property <bool> has-edited: WheelState.edited-index >= 0 && WheelState.edited-index < WheelState.wheels.length;
+    property <WheelRow> edited: has-edited ? WheelState.wheels[WheelState.edited-index] : {};
+
+    PageHeader {
+        title: @tr("Wheel");
+        description: @tr("Choose the wheel LogiControl drives and set its default force feedback.");
+    }
+
+    if WheelState.content-state == ContentState.broker-stopped : Card {
+        EmptyState {
+            glyph: Icons.plug;
+            title: @tr("The broker is not running");
+            text: @tr("Start the broker to see connected wheels and edit their settings.");
+            action-label: @tr("Start broker");
+            action => { WheelState.start-broker(); }
+        }
+    }
+    if WheelState.content-state == ContentState.loading : Card {
+        EmptyState {
+            loading: true;
+            title: @tr("Looking for wheels");
+            text: @tr("LogiControl is loading connected and saved wheels.");
+        }
+    }
+    if WheelState.content-state == ContentState.no-wheel : Card {
+        EmptyState {
+            glyph: Icons.wheel;
+            title: @tr("No supported wheel found");
+            text: @tr("Connect a Driving Force Pro, G25, Driving Force GT or G27. Wheels appear here as soon as Windows recognises them.");
+        }
+    }
+
+    if WheelState.content-state == ContentState.ready : VerticalLayout {
+        spacing: Theme.space-l;
+
+        Card {
+            title: @tr("Wheels");
+            description: @tr("Select a wheel to edit it. Editing a wheel does not make it the active one.");
+            content-padding: Theme.space-l;
+            content-spacing: Theme.space-xs;
+            for wheel[index] in WheelState.wheels : WheelListItem {
+                wheel: wheel;
+                editing: index == WheelState.edited-index;
+                activated => { WheelState.edit-wheel(wheel.key); }
+            }
+        }
+
+        if root.has-edited && root.edited.identity-conflict : InfoBar {
+            kind: MessageKind.error;
+            title: @tr("Identity conflict");
+            text: WheelState.identity-warning;
+            dismissible: false;
+        }
+
+        if root.has-edited : Card {
+            title: root.edited.display-name;
+            description: root.edited.status-text;
+            SettingRow {
+                glyph: Icons.pin;
+                title: WheelState.edited-is-active ? @tr("This is the active wheel") : @tr("This wheel is not active");
+                description: WheelState.selection-automatic ? @tr("Automatic selection: LogiControl drives the first ready supported wheel.") : @tr("Manual selection: LogiControl drives only the wheel you chose.");
+                Button {
+                    text: @tr("Use this wheel");
+                    primary: true;
+                    enabled: root.edited.connected && !(WheelState.edited-is-active && !WheelState.selection-automatic) && !root.edited.identity-conflict;
+                    clicked => { WheelState.use-this-wheel(root.edited.key); }
+                }
+                Button {
+                    text: @tr("Use automatic selection");
+                    enabled: !WheelState.selection-automatic;
+                    clicked => { WheelState.use-automatic-selection(); }
+                }
+            }
+            Divider { }
+            Expander {
+                title: @tr("Technical details");
+                expanded <=> WheelState.details-expanded;
+                VerticalLayout {
+                    spacing: Theme.space-s;
+                    padding-top: Theme.space-xs;
+                    DetailLine { label: @tr("Model"); value: root.edited.model-name; }
+                    DetailLine { label: @tr("Presented product ID"); value: root.edited.presented-pid; }
+                    DetailLine { label: @tr("Revision"); value: root.edited.revision; }
+                    DetailLine { label: @tr("Driver service"); value: root.edited.driver-service; }
+                    DetailLine { label: @tr("Driver provider"); value: root.edited.driver-provider; }
+                    DetailLine { label: @tr("Driver INF"); value: root.edited.driver-inf; }
+                    DetailLine { label: @tr("Input report"); value: root.edited.input-report; }
+                    DetailLine { label: @tr("Output report"); value: root.edited.output-report; }
+                    DetailLine { label: @tr("Feature report"); value: root.edited.feature-report; }
+                    HorizontalLayout {
+                        spacing: Theme.space-s;
+                        DetailLine {
+                            label: @tr("Device path");
+                            value: root.edited.device-path;
+                        }
+                        VerticalLayout {
+                            alignment: start;
+                            IconButton {
+                                glyph: Icons.copy;
+                                label: @tr("Copy device path");
+                                enabled: root.edited.device-path != "";
+                                clicked => { AppState.copy-text(root.edited.device-path); }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        if root.has-edited : Card {
+            title: @tr("Wheel default");
+            description: @tr("Used while no game owns force feedback, and for games without a profile.");
+            TuningEditor {
+                values: WheelState.tuning;
+                limits: WheelState.limits;
+                status: WheelState.editor;
+                advanced-expanded <=> WheelState.advanced-expanded;
+                value-changed(field, value) => { TuningActions.value-changed(TuningTarget.wheel-default, field, value); }
+                soft-stop-toggled(on) => { TuningActions.soft-stop-toggled(TuningTarget.wheel-default, on); }
+                save => { TuningActions.save(TuningTarget.wheel-default); }
+                revert => { TuningActions.revert(TuningTarget.wheel-default); }
+            }
+        }
+
+        if root.has-edited : Card {
+            SettingRow {
+                glyph: Icons.delete;
+                title: @tr("Remove saved wheel");
+                description: WheelState.remove-hint;
+                Button {
+                    text: @tr("Remove…");
+                    enabled: WheelState.can-remove;
+                    clicked => { WheelState.remove-saved-wheel(root.edited.key); }
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,193 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+// MainWindow: header bar, navigation rail, page host, info bar and modal
+// overlays. All state lives in the globals exported from state.slint (see
+// the interface documentation there); this file only arranges the chrome.
+
+import { Button } from "std-widgets.slint";
+import { Theme, Icons } from "theme.slint";
+import {
+    AppState, OverviewState, WheelState, ProfilesState, InputTestState,
+    DiagnosticsState, SettingsState, TuningActions, Helpers,
+    Page, MessageKind, BrokerStatus, ContentState, TuningTarget, TuningField,
+    ForceDirection, ImportAction, ImportPolicy, SeverityFilter, ThemeMode,
+    InfoMessage, ConfirmRequest, DetailRow, LaunchFailure, SessionInfo,
+    WheelRow, TuningValues, TuningLimits, EditorStatus, ProfileRow,
+    ProfileEditor, RecentAppRow, ImportEntryRow, ImportPreview, AxisRow,
+    ButtonTile, EventRow, ParsedNumber,
+} from "state.slint";
+import { NavRail } from "components/nav-rail.slint";
+import { InfoBar } from "components/info-bar.slint";
+import { ConfirmDialog } from "components/confirm-dialog.slint";
+import { Icon, DangerButton, KindGlyphs } from "components/primitives.slint";
+import { OverviewPage } from "pages/overview.slint";
+import { WheelPage } from "pages/wheel.slint";
+import { ProfilesPage, ImportPreviewDialog } from "pages/profiles.slint";
+import { InputTestPage } from "pages/input-test.slint";
+import { DiagnosticsPage } from "pages/diagnostics.slint";
+import { SettingsPage } from "pages/settings.slint";
+
+export {
+    Theme, Icons,
+    AppState, OverviewState, WheelState, ProfilesState, InputTestState,
+    DiagnosticsState, SettingsState, TuningActions, Helpers,
+    Page, MessageKind, BrokerStatus, ContentState, TuningTarget, TuningField,
+    ForceDirection, ImportAction, ImportPolicy, SeverityFilter, ThemeMode,
+    InfoMessage, ConfirmRequest, DetailRow, LaunchFailure, SessionInfo,
+    WheelRow, TuningValues, TuningLimits, EditorStatus, ProfileRow,
+    ProfileEditor, RecentAppRow, ImportEntryRow, ImportPreview, AxisRow,
+    ButtonTile, EventRow, ParsedNumber,
+}
+
+component HeaderBar inherits Rectangle {
+    background: Theme.window-background;
+
+    HorizontalLayout {
+        padding-left: Theme.page-padding;
+        padding-right: Theme.space-l;
+        padding-top: Theme.space-m;
+        padding-bottom: Theme.space-m;
+        spacing: Theme.space-l;
+
+        Icon {
+            glyph: KindGlyphs.glyph(AppState.status-kind);
+            size: 16px;
+            width: 20px;
+            color: KindGlyphs.foreground(AppState.status-kind);
+        }
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: center;
+            spacing: 2px;
+            Text {
+                text: AppState.status-text;
+                font-size: Theme.body-strong.size;
+                font-weight: Theme.body-strong.weight;
+                color: Theme.text-primary;
+                overflow: elide;
+                accessible-role: AccessibleRole.text;
+            }
+            Text {
+                text: AppState.active-profile-text;
+                font-size: Theme.caption.size;
+                color: Theme.text-secondary;
+                overflow: elide;
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            if !AppState.emergency-stop-latched : DangerButton {
+                text: @tr("Emergency stop");
+                glyph: Icons.stop;
+                enabled: AppState.emergency-stop-available;
+                clicked => { AppState.emergency-stop(); }
+            }
+            if AppState.emergency-stop-latched : Button {
+                text: @tr("Reset Emergency Stop");
+                enabled: AppState.emergency-stop-available;
+                clicked => { AppState.reset-emergency-stop-requested(); }
+            }
+        }
+    }
+
+    // Busy line at the bottom edge.
+    Rectangle {
+        y: parent.height - 1px;
+        height: 1px;
+        background: Theme.divider;
+    }
+    if AppState.busy : Rectangle {
+        property <float> phase;
+        y: parent.height - 2px;
+        height: 2px;
+        width: parent.width * 0.25;
+        x: parent.width * 0.75 * phase;
+        background: Theme.accent;
+        animate x { duration: 900ms; iteration-count: -1; easing: ease-in-out; }
+        init => { self.phase = 1.0; }
+    }
+}
+
+export component MainWindow inherits Window {
+    title: @tr("LogiControl");
+    preferred-width: 1120px;
+    preferred-height: 780px;
+    min-width: 820px;
+    min-height: 560px;
+    background: Theme.window-background;
+    default-font-family: Theme.font-family;
+    default-font-size: Theme.body.size;
+
+    // The rail and the content are positioned explicitly rather than in a
+    // HorizontalLayout: the rail compacts itself when the window is narrow,
+    // and inside a layout that width would feed back into the window's
+    // minimum size (a binding loop).
+    nav := NavRail {
+        x: 0;
+        y: 0;
+        height: parent.height;
+        current: AppState.current-page;
+        // Compact automatically when the window is narrow.
+        collapsed: AppState.nav-collapsed || root.width < 1000px;
+        footer-text: SettingsState.version-text;
+        navigate(page) => { AppState.navigate(page); }
+        toggle-collapsed => {
+            AppState.nav-collapsed = !AppState.nav-collapsed;
+            AppState.nav-collapsed-changed(AppState.nav-collapsed);
+        }
+    }
+
+    // Content surface (rounded top-left corner, like Windows 11 apps).
+    Rectangle {
+            x: nav.width;
+            y: 0;
+            width: parent.width - nav.width;
+            height: parent.height;
+            background: Theme.content-background;
+            border-top-left-radius: Theme.radius-m;
+            border-width: 1px;
+            border-color: Theme.card-border;
+            clip: true;
+
+            VerticalLayout {
+                HeaderBar { }
+
+                if AppState.messages.length > 0 : VerticalLayout {
+                    padding-left: Theme.page-padding;
+                    padding-right: Theme.page-padding;
+                    padding-top: Theme.space-m;
+                    spacing: Theme.space-s;
+                    for message in AppState.messages : InfoBar {
+                        kind: message.kind;
+                        title: message.title;
+                        text: message.text;
+                        action-label: message.action-label;
+                        dismissed => { AppState.dismiss-message(message.key); }
+                        action => { AppState.message-action(message.key); }
+                    }
+                }
+
+                Rectangle {
+                    vertical-stretch: 1;
+                    if AppState.current-page == Page.overview : OverviewPage { }
+                    if AppState.current-page == Page.wheel : WheelPage { }
+                    if AppState.current-page == Page.profiles : ProfilesPage { }
+                    if AppState.current-page == Page.input-test : InputTestPage { }
+                    if AppState.current-page == Page.diagnostics : DiagnosticsPage { }
+                    if AppState.current-page == Page.settings : SettingsPage { }
+                }
+            }
+    }
+
+    if ProfilesState.import-preview.open : ImportPreviewDialog { }
+
+    if AppState.confirm.open : ConfirmDialog {
+        title: AppState.confirm.title;
+        message: AppState.confirm.message;
+        accept-label: AppState.confirm.accept-label;
+        cancel-label: AppState.confirm.cancel-label;
+        destructive: AppState.confirm.destructive;
+        accepted => { AppState.confirm-accepted(AppState.confirm.token); }
+        cancelled => { AppState.confirm-cancelled(AppState.confirm.token); }
+    }
+}

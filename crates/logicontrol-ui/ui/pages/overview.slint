@@ -1,0 +1,193 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+import { Button } from "std-widgets.slint";
+import { Theme, Icons } from "../theme.slint";
+import { AppState, OverviewState, BrokerStatus, MessageKind, Page } from "../state.slint";
+import { PageScaffold } from "../components/page-scaffold.slint";
+import { PageHeader } from "../components/page-header.slint";
+import { Card } from "../components/card.slint";
+import { SettingRow, DetailLine } from "../components/setting-row.slint";
+import { StatusBadge } from "../components/status-badge.slint";
+import { InfoBar } from "../components/info-bar.slint";
+import { Icon, KindGlyphs, SecondaryText, StrongText, CaptionText } from "../components/primitives.slint";
+
+component StatValue inherits VerticalLayout {
+    in property <string> label;
+    in property <string> value;
+    spacing: 2px;
+    horizontal-stretch: 1;
+    CaptionText { text: root.label; }
+    Text {
+        text: root.value;
+        font-size: Theme.subtitle.size;
+        font-weight: Theme.subtitle.weight;
+        color: Theme.text-primary;
+        overflow: elide;
+    }
+}
+
+export component OverviewPage inherits PageScaffold {
+    PageHeader {
+        title: @tr("Overview");
+        Button {
+            text: @tr("Refresh");
+            enabled: AppState.broker-status == BrokerStatus.running;
+            clicked => { OverviewState.refresh(); }
+        }
+    }
+
+    // ---- Status ------------------------------------------------------------------
+    Card {
+        HorizontalLayout {
+            spacing: Theme.space-l;
+            Rectangle {
+                width: 48px;
+                height: 48px;
+                border-radius: 24px;
+                background: KindGlyphs.background(OverviewState.status-kind);
+                Icon {
+                    glyph: KindGlyphs.glyph(OverviewState.status-kind);
+                    size: 22px;
+                    color: KindGlyphs.foreground(OverviewState.status-kind);
+                }
+            }
+            VerticalLayout {
+                horizontal-stretch: 1;
+                spacing: Theme.space-xs;
+                alignment: center;
+                Text {
+                    text: OverviewState.status-title;
+                    font-size: Theme.subtitle.size;
+                    font-weight: Theme.subtitle.weight;
+                    color: Theme.text-primary;
+                    wrap: word-wrap;
+                }
+                SecondaryText { text: OverviewState.status-detail; }
+            }
+            VerticalLayout {
+                alignment: center;
+                if AppState.broker-status == BrokerStatus.stopped || AppState.broker-status == BrokerStatus.connection-lost : Button {
+                    text: @tr("Start broker");
+                    primary: true;
+                    clicked => { OverviewState.start-broker(); }
+                }
+                if AppState.broker-status == BrokerStatus.running : Button {
+                    text: @tr("Manage wheel");
+                    clicked => { AppState.navigate(Page.wheel); }
+                }
+            }
+        }
+
+        if AppState.broker-status == BrokerStatus.launch-failed : VerticalLayout {
+            spacing: Theme.space-m;
+            InfoBar {
+                kind: MessageKind.error;
+                title: @tr("The broker could not be started");
+                text: OverviewState.launch-failure.error-text;
+                dismissible: false;
+            }
+            DetailLine {
+                label: @tr("Broker executable");
+                value: OverviewState.launch-failure.executable-path;
+            }
+            if OverviewState.launch-failure.exit-code != "" : DetailLine {
+                label: @tr("Exit code");
+                value: OverviewState.launch-failure.exit-code;
+            }
+            HorizontalLayout {
+                alignment: start;
+                spacing: Theme.space-s;
+                Button {
+                    text: @tr("Retry");
+                    primary: true;
+                    clicked => { OverviewState.retry-launch(); }
+                }
+                Button {
+                    text: @tr("Copy details");
+                    clicked => {
+                        AppState.copy-text(OverviewState.launch-failure.executable-path + "\n" + OverviewState.launch-failure.exit-code + "\n" + OverviewState.launch-failure.error-text);
+                    }
+                }
+                Button {
+                    text: @tr("Open Diagnostics");
+                    clicked => { AppState.navigate(Page.diagnostics); }
+                }
+            }
+        }
+    }
+
+    // ---- Current driving session -------------------------------------------------
+    Card {
+        title: @tr("Current driving session");
+        description: @tr("Profiles activate automatically when a game takes force feedback.");
+        HorizontalLayout {
+            spacing: Theme.space-m;
+            Rectangle {
+                width: 40px;
+                height: 40px;
+                border-radius: Theme.radius-m;
+                background: OverviewState.session.game-active ? Theme.accent : Theme.subtle-fill;
+                Icon {
+                    glyph: Icons.input-test;
+                    size: 20px;
+                    color: OverviewState.session.game-active ? Theme.text-on-accent : Theme.text-secondary;
+                }
+            }
+            VerticalLayout {
+                horizontal-stretch: 1;
+                alignment: center;
+                spacing: 2px;
+                Text {
+                    text: OverviewState.session.application;
+                    font-size: Theme.body-large.size;
+                    font-weight: 600;
+                    color: Theme.text-primary;
+                    wrap: word-wrap;
+                }
+                SecondaryText { text: @tr("Profile: {}", OverviewState.session.profile); }
+            }
+        }
+        HorizontalLayout {
+            spacing: Theme.space-xl;
+            padding-top: Theme.space-s;
+            StatValue {
+                label: @tr("Steering range");
+                value: OverviewState.session.steering-range;
+            }
+            StatValue {
+                label: @tr("Overall strength");
+                value: OverviewState.session.overall-strength;
+            }
+        }
+        HorizontalLayout {
+            alignment: start;
+            Button {
+                text: @tr("Manage profiles");
+                clicked => { AppState.navigate(Page.profiles); }
+            }
+        }
+    }
+
+    // ---- Wheel selection ------------------------------------------------------------
+    Card {
+        SettingRow {
+            glyph: Icons.wheel;
+            title: OverviewState.selection-automatic ? @tr("Automatic wheel selection") : @tr("Manual wheel selection");
+            description: OverviewState.selection-detail;
+            StatusBadge {
+                kind: OverviewState.selection-automatic ? MessageKind.info : MessageKind.warning;
+                glyph: OverviewState.selection-automatic ? Icons.refresh : Icons.pin;
+                text: OverviewState.selection-automatic ? @tr("Automatic") : @tr("Manual");
+            }
+            Button {
+                text: @tr("Change");
+                clicked => { AppState.navigate(Page.wheel); }
+            }
+        }
+    }
+
+    SecondaryText {
+        text: @tr("Closing this window keeps LogiControl in the notification area. Use Exit there to close the app.");
+        font-size: Theme.caption.size;
+    }
+}

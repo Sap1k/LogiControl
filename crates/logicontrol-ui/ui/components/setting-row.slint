@@ -1,0 +1,65 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+// One row of a settings card: optional icon, title and description on the
+// left, the control (children) on the right. Text wraps; the control keeps
+// its preferred width.
+
+import { Theme } from "../theme.slint";
+import { Icon, StrongText, SecondaryText } from "primitives.slint";
+
+export component SettingRow inherits HorizontalLayout {
+    in property <string> glyph;
+    in property <string> title;
+    in property <string> description;
+    spacing: Theme.space-l;
+    min-height: Theme.row-min-height;
+
+    if root.glyph != "" : Icon {
+        glyph: root.glyph;
+        size: 20px;
+        width: 24px;
+    }
+
+    VerticalLayout {
+        horizontal-stretch: 1;
+        alignment: center;
+        spacing: 2px;
+        StrongText { text: root.title; }
+        if root.description != "" : SecondaryText { text: root.description; }
+    }
+
+    VerticalLayout {
+        horizontal-stretch: 0;
+        alignment: center;
+        HorizontalLayout {
+            spacing: Theme.space-s;
+            alignment: end;
+            @children
+        }
+    }
+}
+
+// A read-only label/value pair (technical details). The value wraps and can
+// be long (device paths).
+export component DetailLine inherits HorizontalLayout {
+    in property <string> label;
+    in property <string> value;
+    in property <length> label-width: 180px;
+    spacing: Theme.space-l;
+    Text {
+        text: root.label;
+        width: root.label-width;
+        font-size: Theme.body.size;
+        color: Theme.text-secondary;
+        wrap: word-wrap;
+        vertical-alignment: top;
+    }
+    Text {
+        text: root.value;
+        horizontal-stretch: 1;
+        font-size: Theme.body.size;
+        color: Theme.text-primary;
+        wrap: word-wrap;
+        vertical-alignment: top;
+    }
+}

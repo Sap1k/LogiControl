@@ -1,0 +1,140 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+// HoldButton: hold-to-run button for the force-feedback direction test.
+//
+// EXACT SEMANTICS
+//
+// `held` is true only between a "begin" and the matching "end". Every
+// transition emits `pressed-changed(held)` exactly once; `true` is never
+// emitted twice without a `false` in between, and `false` is never emitted
+// while not held.
+//
+// Begin (only while `enabled`):
+//   * the left pointer button (mouse, pen or touch) goes down on the button;
+//     the button also takes keyboard focus so it can see focus loss;
+//   * Space goes down while the button has keyboard focus (key auto-repeat
+//     is ignored).
+//
+// End, on the FIRST of:
+//   * pointer up, wherever the pointer is;
+//   * pointer cancel (Slint reports `PointerEventKind.cancel` when the
+//     pointer leaves the window while grabbed or the area is disabled);
+//   * the pointer moving outside the button while held;
+//   * Space released, or Escape pressed;
+//   * keyboard focus lost for any reason: Tab, a click elsewhere, a popup,
+//     and window deactivation (Slint delivers focus-lost with
+//     `FocusReason.window-activation` to the focused item);
+//   * `enabled` becoming false;
+//   * `release-epoch` changing: Rust increments it to force every hold
+//     button back to released (Emergency Stop, disconnect, error reply,
+//     provider session, hide, close, wheel change).
+//
+// Not covered here: destroying the component (navigating away) emits
+// nothing, so Rust must treat navigation as release. The broker's 350 ms
+// lease is the authoritative stop; this component is the first line.
+
+import { Theme } from "../theme.slint";
+import { Icon } from "primitives.slint";
+
+export component HoldButton inherits Rectangle {
+    in property <string> text;
+    in property <string> glyph;
+    in property <bool> enabled: true;
+    in property <int> release-epoch;
+    out property <bool> held;
+    callback pressed-changed(pressed: bool);
+
+    function begin() {
+        if root.enabled && !root.held {
+            root.held = true;
+            root.pressed-changed(true);
+        }
+    }
+    function end() {
+        if root.held {
+            root.held = false;
+            root.pressed-changed(false);
+        }
+    }
+
+    changed enabled => {
+        if !root.enabled { root.end(); }
+    }
+    changed release-epoch => { root.end(); }
+
+    min-height: 40px;
+    min-width: max(160px, layout.min-width);
+    horizontal-stretch: 0;
+    border-radius: Theme.radius-s;
+    background: !enabled ? Theme.subtle-fill : held ? Theme.accent : touch.has-hover ? Theme.card-background-hover : Theme.card-background;
+    border-width: focus.has-focus ? 2px : 1px;
+    border-color: focus.has-focus ? Theme.text-primary : (held ? Theme.accent : Theme.control-stroke);
+    accessible-role: button;
+    accessible-label: text;
+    accessible-enabled: enabled;
+    accessible-checkable: true;
+    accessible-checked: held;
+    forward-focus: focus;
+
+    layout := HorizontalLayout {
+        padding-left: Theme.space-l;
+        padding-right: Theme.space-l;
+        spacing: Theme.space-s;
+        alignment: center;
+        if root.glyph != "" : Icon {
+            glyph: root.glyph;
+            size: 16px;
+            color: !root.enabled ? Theme.text-disabled : root.held ? Theme.text-on-accent : Theme.text-primary;
+        }
+        Text {
+            text: root.text;
+            font-size: Theme.body-strong.size;
+            font-weight: root.held ? 700 : 600;
+            color: !root.enabled ? Theme.text-disabled : root.held ? Theme.text-on-accent : Theme.text-primary;
+            vertical-alignment: center;
+        }
+    }
+
+    touch := TouchArea {
+        enabled: root.enabled;
+        pointer-event(event) => {
+            if event.kind == PointerEventKind.down && event.button == PointerEventButton.left {
+                focus.focus();
+                root.begin();
+            } else if event.kind == PointerEventKind.up && event.button == PointerEventButton.left {
+                root.end();
+            } else if event.kind == PointerEventKind.cancel {
+                root.end();
+            }
+        }
+        moved => {
+            if self.mouse-x < 0 || self.mouse-y < 0 || self.mouse-x > self.width || self.mouse-y > self.height {
+                root.end();
+            }
+        }
+    }
+
+    focus := FocusScope {
+        enabled: root.enabled;
+        focus-on-click: false;
+        key-pressed(event) => {
+            if event.text == " " {
+                if !event.repeat { root.begin(); }
+                return accept;
+            }
+            if event.text == Key.Escape {
+                root.end();
+                return accept;
+            }
+            reject
+        }
+        key-released(event) => {
+            if event.text == " " {
+                root.end();
+                return accept;
+            }
+            reject
+        }
+        focus-lost(reason) => { root.end(); }
+    }
+}

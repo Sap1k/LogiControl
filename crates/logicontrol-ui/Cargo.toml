@@ -9,6 +9,10 @@ license.workspace = true
 repository.workspace = true
 publish.workspace = true
 
+[lib]
+name = "logicontrol_ui"
+path = "src/lib.rs"
+
 [[bin]]
 name = "logicontrol-ui"
 path = "src/main.rs"

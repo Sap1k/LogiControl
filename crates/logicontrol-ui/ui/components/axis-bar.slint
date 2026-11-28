@@ -1,0 +1,47 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+// One input axis: name, percentage and a horizontal bar (0..1).
+
+import { Theme } from "../theme.slint";
+
+export component AxisBar inherits VerticalLayout {
+    in property <string> name;
+    in property <float> normalized;
+    in property <string> percent-text;
+
+    spacing: Theme.space-xs;
+    accessible-role: progress-indicator;
+    accessible-label: name;
+    accessible-value: percent-text;
+
+    HorizontalLayout {
+        Text {
+            text: root.name;
+            horizontal-stretch: 1;
+            font-size: Theme.body-strong.size;
+            font-weight: Theme.body-strong.weight;
+            color: Theme.text-primary;
+            overflow: elide;
+        }
+        Text {
+            text: root.percent-text;
+            horizontal-stretch: 0;
+            font-size: Theme.body.size;
+            color: Theme.text-secondary;
+            horizontal-alignment: right;
+        }
+    }
+    Rectangle {
+        height: 8px;
+        border-radius: 4px;
+        background: Theme.divider;
+        border-width: Theme.high-contrast ? 1px : 0px;
+        border-color: Theme.text-primary;
+        Rectangle {
+            x: 0;
+            width: parent.width * clamp(root.normalized, 0, 1);
+            border-radius: 4px;
+            background: Theme.accent;
+        }
+    }
+}

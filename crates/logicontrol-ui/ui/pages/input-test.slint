@@ -1,0 +1,181 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+import { Button } from "std-widgets.slint";
+import { Theme, Icons } from "../theme.slint";
+import { AppState, InputTestState, ContentState, ForceDirection, MessageKind } from "../state.slint";
+import { PageScaffold } from "../components/page-scaffold.slint";
+import { PageHeader } from "../components/page-header.slint";
+import { Card } from "../components/card.slint";
+import { EmptyState } from "../components/empty-state.slint";
+import { SteeringGauge } from "../components/steering-gauge.slint";
+import { AxisBar } from "../components/axis-bar.slint";
+import { ButtonGrid } from "../components/button-grid.slint";
+import { HoldButton } from "../components/hold-button.slint";
+import { InlineError } from "../components/inline-error.slint";
+import { StatusBadge } from "../components/status-badge.slint";
+import { Icon, SecondaryText, StrongText, CaptionText, Expander, Divider } from "../components/primitives.slint";
+
+component RawCell inherits Text {
+    font-size: Theme.caption.size;
+    color: Theme.text-primary;
+    overflow: elide;
+    vertical-alignment: center;
+}
+
+export component InputTestPage inherits PageScaffold {
+    PageHeader {
+        title: @tr("Input Test");
+        description: InputTestState.hint;
+    }
+
+    if InputTestState.content-state == ContentState.broker-stopped : Card {
+        EmptyState {
+            glyph: Icons.plug;
+            title: @tr("The broker is not running");
+            text: @tr("Start the broker from the Overview page to test input.");
+        }
+    }
+    if InputTestState.content-state == ContentState.loading : Card {
+        EmptyState {
+            loading: true;
+            title: @tr("Starting input monitoring");
+            text: @tr("Waiting for the first report from the wheel.");
+        }
+    }
+    if InputTestState.content-state == ContentState.no-wheel : Card {
+        EmptyState {
+            glyph: Icons.wheel;
+            title: @tr("No ready wheel");
+            text: @tr("Input can be tested once the active wheel is ready.");
+        }
+    }
+
+    if InputTestState.content-state == ContentState.ready : VerticalLayout {
+        spacing: Theme.space-l;
+
+        // ---- Steering and axes --------------------------------------------------------
+        Card {
+            HorizontalLayout {
+                spacing: Theme.space-xxl;
+                SteeringGauge {
+                    degrees: InputTestState.steering-degrees;
+                    readout: InputTestState.steering-text;
+                    caption: InputTestState.steering-range-text;
+                    width: 200px;
+                }
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    spacing: Theme.space-l;
+                    alignment: center;
+                    for axis in InputTestState.axes : AxisBar {
+                        name: axis.name;
+                        normalized: axis.normalized;
+                        percent-text: axis.percent-text;
+                    }
+                }
+            }
+        }
+
+        // ---- Force-feedback direction test --------------------------------------------
+        Card {
+            title: @tr("Force-feedback direction test");
+            HorizontalLayout {
+                spacing: Theme.space-s;
+                Icon { glyph: Icons.wheel; size: 16px; width: 20px; }
+                StrongText {
+                    horizontal-stretch: 1;
+                    text: InputTestState.force-target;
+                }
+            }
+            SecondaryText {
+                text: @tr("Hold a button to apply a ramped force, capped at 30%. Let go immediately if the wheel behaves unexpectedly. The force stops when you release the button, switch windows or pages, or after 350 ms without renewal. Testing is unavailable while a game is connected.");
+            }
+            HorizontalLayout {
+                spacing: Theme.space-m;
+                alignment: start;
+                HoldButton {
+                    text: @tr("Hold to move left");
+                    glyph: Icons.arrow-left;
+                    enabled: InputTestState.force-test-enabled;
+                    release-epoch: InputTestState.force-release-epoch;
+                    pressed-changed(pressed) => { InputTestState.force-test-pressed(ForceDirection.left, pressed); }
+                }
+                HoldButton {
+                    text: @tr("Hold to move right");
+                    glyph: Icons.arrow-right;
+                    enabled: InputTestState.force-test-enabled;
+                    release-epoch: InputTestState.force-release-epoch;
+                    pressed-changed(pressed) => { InputTestState.force-test-pressed(ForceDirection.right, pressed); }
+                }
+                VerticalLayout {
+                    alignment: center;
+                    if InputTestState.force-status-text != "" : StatusBadge {
+                        kind: MessageKind.warning;
+                        glyph: Icons.play;
+                        text: InputTestState.force-status-text;
+                    }
+                }
+            }
+            if !InputTestState.force-test-enabled && InputTestState.force-test-disabled-reason != "" : InlineError {
+                kind: MessageKind.info;
+                text: InputTestState.force-test-disabled-reason;
+            }
+        }
+
+        // ---- Buttons --------------------------------------------------------------------
+        Card {
+            title: @tr("Buttons and shifter switches");
+            description: @tr("Pressed buttons are filled and underlined.");
+            ButtonGrid { buttons: InputTestState.buttons; }
+            Divider { }
+            HorizontalLayout {
+                spacing: Theme.space-l;
+                SecondaryText {
+                    horizontal-stretch: 1;
+                    text: InputTestState.observed-range;
+                }
+                VerticalLayout {
+                    alignment: center;
+                    Button {
+                        text: @tr("Reset observations");
+                        clicked => { InputTestState.reset-observations(); }
+                    }
+                }
+            }
+        }
+
+        // ---- Raw values --------------------------------------------------------------------
+        Card {
+            content-padding: Theme.space-m;
+            Expander {
+                title: @tr("Raw values");
+                subtitle: @tr("HID usages and logical ranges reported by the wheel.");
+                expanded <=> InputTestState.raw-expanded;
+                VerticalLayout {
+                    spacing: Theme.space-xs;
+                    padding-top: Theme.space-xs;
+                    HorizontalLayout {
+                        spacing: Theme.space-m;
+                        RawCell { text: @tr("Control"); horizontal-stretch: 2; font-weight: 600; color: Theme.text-secondary; }
+                        RawCell { text: @tr("Usage"); horizontal-stretch: 2; font-weight: 600; color: Theme.text-secondary; }
+                        RawCell { text: @tr("Raw"); horizontal-stretch: 1; font-weight: 600; color: Theme.text-secondary; }
+                        RawCell { text: @tr("Minimum"); horizontal-stretch: 1; font-weight: 600; color: Theme.text-secondary; }
+                        RawCell { text: @tr("Maximum"); horizontal-stretch: 1; font-weight: 600; color: Theme.text-secondary; }
+                        RawCell { text: @tr("Position"); horizontal-stretch: 1; font-weight: 600; color: Theme.text-secondary; }
+                    }
+                    Divider { }
+                    for axis in InputTestState.axes : HorizontalLayout {
+                        spacing: Theme.space-m;
+                        min-height: 24px;
+                        RawCell { text: axis.name; horizontal-stretch: 2; }
+                        RawCell { text: axis.usage; horizontal-stretch: 2; }
+                        RawCell { text: axis.raw; horizontal-stretch: 1; }
+                        RawCell { text: axis.logical-min; horizontal-stretch: 1; }
+                        RawCell { text: axis.logical-max; horizontal-stretch: 1; }
+                        RawCell { text: axis.percent-text; horizontal-stretch: 1; }
+                    }
+                }
+            }
+        }
+    }
+}

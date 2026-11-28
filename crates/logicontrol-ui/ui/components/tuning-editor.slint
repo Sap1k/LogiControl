@@ -1,0 +1,192 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+// Tuning editor shared by the Wheel page (wheel default) and the Profiles
+// page (game profile). Presentation only: every change is emitted as
+// `value-changed(field, value)` or `soft-stop-toggled(on)`; Rust stores it,
+// marks the editor dirty and writes `values` and `status` back.
+//
+// Steering range: a continuous slider (range-min..range-max in steps of
+// range-step) with a numeric entry, or, when `limits.discrete-ranges` is
+// non-empty (Driving Force Pro), a segmented control with exactly those
+// options and no free entry.
+
+import { Button, CheckBox } from "std-widgets.slint";
+import { Theme, Icons } from "../theme.slint";
+import { TuningValues, TuningLimits, EditorStatus, TuningField, MessageKind } from "../state.slint";
+import { StrongText, SecondaryText, Expander, Divider } from "primitives.slint";
+import { SliderRow } from "slider-row.slint";
+import { Segmented } from "segmented.slint";
+import { StatusBadge } from "status-badge.slint";
+import { InlineError } from "inline-error.slint";
+
+export component TuningEditor inherits VerticalLayout {
+    in property <TuningValues> values;
+    in property <TuningLimits> limits;
+    in property <EditorStatus> status;
+    in-out property <bool> advanced-expanded;
+    callback value-changed(field: TuningField, value: int);
+    callback soft-stop-toggled(enabled: bool);
+    callback advanced-toggled(expanded: bool);
+    callback save();
+    callback revert();
+
+    property <bool> editable: status.enabled && !status.busy;
+    property <bool> discrete: limits.discrete-ranges.length > 0;
+
+    spacing: Theme.space-l;
+
+    // ---- Steering range ----------------------------------------------------
+    if !root.discrete : SliderRow {
+        label: @tr("Steering range");
+        description: @tr("Lock-to-lock rotation from {}° to {}°.", root.limits.range-min, root.limits.range-max);
+        value: root.values.range-degrees;
+        minimum: root.limits.range-min;
+        maximum: root.limits.range-max;
+        step: root.limits.range-step;
+        suffix: "°";
+        enabled: root.editable;
+        edited(v) => { root.value-changed(TuningField.range-degrees, v); }
+    }
+    if root.discrete : VerticalLayout {
+        spacing: Theme.space-s;
+        VerticalLayout {
+            spacing: 2px;
+            StrongText {
+                text: @tr("Steering range");
+                color: root.editable ? Theme.text-primary : Theme.text-disabled;
+            }
+            SecondaryText { text: @tr("This wheel supports only these ranges."); }
+        }
+        HorizontalLayout {
+            alignment: start;
+            Segmented {
+                label: @tr("Steering range");
+                enabled: root.editable;
+                options: root.limits.discrete-labels;
+                selected-index: root.discrete-index;
+                selected(index) => {
+                    root.value-changed(TuningField.range-degrees, root.limits.discrete-ranges[index]);
+                }
+            }
+        }
+    }
+
+    // ---- Strength and centering -----------------------------------------------
+    SliderRow {
+        label: @tr("Overall strength");
+        description: @tr("Scales every force a game sends.");
+        value: root.values.master-percent;
+        enabled: root.editable;
+        edited(v) => { root.value-changed(TuningField.master-percent, v); }
+    }
+    SliderRow {
+        label: @tr("Idle centering");
+        description: @tr("Centering when no game effects are active.");
+        value: root.values.idle-centering-percent;
+        enabled: root.editable;
+        edited(v) => { root.value-changed(TuningField.idle-centering-percent, v); }
+    }
+
+    // ---- Soft stop --------------------------------------------------------------
+    VerticalLayout {
+        spacing: Theme.space-xs;
+        CheckBox {
+            // Rust owns the value. The widget flips `checked` itself when
+            // clicked (which would break a plain binding), so it is
+            // re-synchronised whenever Rust's value changes.
+            property <bool> rust-value: root.values.soft-stop-enabled;
+            changed rust-value => { self.checked = self.rust-value; }
+            init => { self.checked = self.rust-value; }
+            text: @tr("Soft stop below maximum range");
+            enabled: root.editable;
+            toggled => { root.soft-stop-toggled(self.checked); }
+        }
+        SliderRow {
+            description: @tr("Resistance when the wheel reaches the end of the configured range.");
+            value: root.values.soft-stop-percent;
+            enabled: root.editable && root.values.soft-stop-enabled;
+            edited(v) => { root.value-changed(TuningField.soft-stop-percent, v); }
+        }
+    }
+
+    // ---- Advanced -----------------------------------------------------------------
+    Expander {
+        title: @tr("Advanced force-feedback gains");
+        subtitle: @tr("Per-effect strength as a share of what the game requests.");
+        expanded <=> root.advanced-expanded;
+        toggled(e) => { root.advanced-toggled(e); }
+        VerticalLayout {
+            spacing: Theme.space-l;
+            padding-top: Theme.space-s;
+            SliderRow {
+                label: @tr("Periodic effects");
+                value: root.values.periodic-percent;
+                enabled: root.editable;
+                edited(v) => { root.value-changed(TuningField.periodic-percent, v); }
+            }
+            SliderRow {
+                label: @tr("Spring");
+                value: root.values.spring-percent;
+                enabled: root.editable;
+                edited(v) => { root.value-changed(TuningField.spring-percent, v); }
+            }
+            SliderRow {
+                label: @tr("Damper");
+                value: root.values.damper-percent;
+                enabled: root.editable;
+                edited(v) => { root.value-changed(TuningField.damper-percent, v); }
+            }
+            SliderRow {
+                label: @tr("Friction");
+                value: root.values.friction-percent;
+                enabled: root.editable;
+                edited(v) => { root.value-changed(TuningField.friction-percent, v); }
+            }
+        }
+    }
+
+    Divider { }
+
+    // ---- Save area -------------------------------------------------------------------
+    HorizontalLayout {
+        spacing: Theme.space-s;
+        alignment: start;
+        Button {
+            text: root.status.apply-on-save ? @tr("Save and apply") : @tr("Save");
+            primary: true;
+            enabled: root.editable && root.status.dirty && root.status.can-save;
+            clicked => { root.save(); }
+        }
+        Button {
+            text: @tr("Revert");
+            enabled: root.editable && root.status.dirty;
+            clicked => { root.revert(); }
+        }
+        VerticalLayout {
+            alignment: center;
+            padding-left: Theme.space-s;
+            if root.status.dirty : StatusBadge {
+                kind: MessageKind.warning;
+                glyph: Icons.edit;
+                text: @tr("Unsaved changes");
+            }
+            if !root.status.dirty && root.status.saved-text != "" : StatusBadge {
+                kind: MessageKind.success;
+                text: root.status.saved-text;
+            }
+        }
+    }
+    if root.status.error-text != "" : InlineError { text: root.status.error-text; }
+
+    // Selected segment for the discrete range control. Slint functions have
+    // no loops; the catalog has at most four discrete ranges per wheel.
+    property <int> discrete-index: root.index-of(root.limits.discrete-ranges, root.values.range-degrees);
+
+    pure function index-of(ranges: [int], value: int) -> int {
+        if ranges.length > 0 && ranges[0] == value { return 0; }
+        if ranges.length > 1 && ranges[1] == value { return 1; }
+        if ranges.length > 2 && ranges[2] == value { return 2; }
+        if ranges.length > 3 && ranges[3] == value { return 3; }
+        return -1;
+    }
+}

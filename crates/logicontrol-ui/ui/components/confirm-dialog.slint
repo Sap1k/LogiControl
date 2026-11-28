@@ -1,0 +1,119 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+// In-window modal dialog overlay: a scrim that blocks input to the page,
+// and a centered dialog surface (Windows 11 ContentDialog layout: title,
+// body, button bar at the bottom on a tinted footer).
+//
+// `Dialog` is the frame (children are the body, the button bar is given by
+// the caller through `accept-label` etc.). `ConfirmDialog` is the generic
+// confirmation driven by AppState.confirm.
+//
+// Escape cancels. The dialog never closes itself: it emits accepted() or
+// cancelled() and Rust sets `open: false`.
+
+import { Button } from "std-widgets.slint";
+import { Theme } from "../theme.slint";
+import { DangerButton } from "primitives.slint";
+
+export component DialogFrame inherits Rectangle {
+    in property <string> title;
+    in property <string> accept-label;
+    in property <string> cancel-label;
+    in property <bool> destructive;
+    in property <bool> accept-enabled: true;
+    in property <length> dialog-width: 480px;
+    callback accepted;
+    callback cancelled;
+
+    background: Theme.overlay-scrim;
+    accessible-role: none;
+
+    // Swallow pointer input so the page underneath cannot be used.
+    TouchArea {
+        scroll-event(event) => { accept }
+    }
+
+    focus := FocusScope {
+        key-pressed(event) => {
+            if event.text == Key.Escape {
+                root.cancelled();
+                return accept;
+            }
+            accept
+        }
+    }
+
+    init => { focus.focus(); }
+
+    surface := Rectangle {
+        width: min(root.dialog-width, root.width - 48px);
+        height: min(self.preferred-height, root.height - 48px);
+        x: (root.width - self.width) / 2;
+        y: (root.height - self.height) / 2;
+        background: Theme.dialog-background;
+        border-radius: Theme.radius-m;
+        border-width: 1px;
+        border-color: Theme.high-contrast ? Theme.text-primary : Theme.card-border;
+        drop-shadow-blur: 32px;
+        drop-shadow-offset-y: 8px;
+        drop-shadow-color: #00000040;
+        clip: true;
+        accessible-role: groupbox;
+        accessible-label: root.title;
+
+        VerticalLayout {
+            VerticalLayout {
+                padding: Theme.space-xl;
+                spacing: Theme.space-m;
+                vertical-stretch: 1;
+                Text {
+                    text: root.title;
+                    font-size: Theme.subtitle.size;
+                    font-weight: Theme.subtitle.weight;
+                    color: Theme.text-primary;
+                    wrap: word-wrap;
+                }
+                @children
+            }
+            Rectangle {
+                background: Theme.card-background;
+                border-width: 0px;
+                HorizontalLayout {
+                    padding: Theme.space-xl;
+                    padding-top: Theme.space-l;
+                    padding-bottom: Theme.space-l;
+                    spacing: Theme.space-s;
+                    alignment: end;
+                    if root.destructive : DangerButton {
+                        text: root.accept-label;
+                        enabled: root.accept-enabled;
+                        min-width: 120px;
+                        clicked => { root.accepted(); }
+                    }
+                    if !root.destructive : Button {
+                        text: root.accept-label;
+                        primary: true;
+                        enabled: root.accept-enabled;
+                        min-width: 120px;
+                        clicked => { root.accepted(); }
+                    }
+                    Button {
+                        text: root.cancel-label;
+                        min-width: 120px;
+                        clicked => { root.cancelled(); }
+                    }
+                }
+            }
+        }
+    }
+}
+
+export component ConfirmDialog inherits DialogFrame {
+    in property <string> message;
+    Text {
+        text: root.message;
+        font-size: Theme.body.size;
+        color: Theme.text-primary;
+        wrap: word-wrap;
+    }
+}

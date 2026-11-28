@@ -1,0 +1,111 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+import { Button, Switch, CheckBox } from "std-widgets.slint";
+import { Theme, Icons } from "../theme.slint";
+import { AppState, SettingsState, ThemeMode, MessageKind } from "../state.slint";
+import { PageScaffold } from "../components/page-scaffold.slint";
+import { PageHeader } from "../components/page-header.slint";
+import { Card } from "../components/card.slint";
+import { SettingRow } from "../components/setting-row.slint";
+import { Segmented } from "../components/segmented.slint";
+import { InlineError } from "../components/inline-error.slint";
+import { StatusBadge } from "../components/status-badge.slint";
+import { SecondaryText, CaptionText, Hyperlink, Divider } from "../components/primitives.slint";
+
+export component SettingsPage inherits PageScaffold {
+    PageHeader { title: @tr("Settings"); }
+
+    Card {
+        title: @tr("Startup and background");
+        content-spacing: Theme.space-s;
+        SettingRow {
+            glyph: Icons.play;
+            title: @tr("Launch at sign-in");
+            description: @tr("Start LogiControl in the notification area when you sign in to Windows.");
+            Switch {
+                checked <=> SettingsState.launch-at-sign-in;
+                accessible-label: @tr("Launch at sign-in");
+                toggled => { SettingsState.launch-at-sign-in-changed(self.checked); }
+            }
+        }
+        if SettingsState.launch-at-sign-in-error != "" : InlineError { text: SettingsState.launch-at-sign-in-error; }
+        Divider { }
+        SettingRow {
+            glyph: Icons.plug;
+            title: @tr("Force-feedback broker");
+            description: SettingsState.broker-detail;
+            StatusBadge {
+                kind: SettingsState.broker-running ? MessageKind.success : MessageKind.info;
+                text: SettingsState.broker-running ? @tr("Running") : @tr("Stopped");
+            }
+            if !SettingsState.broker-running : Button {
+                text: @tr("Start broker");
+                primary: true;
+                clicked => { SettingsState.start-broker(); }
+            }
+            if SettingsState.broker-running : Button {
+                text: @tr("Stop broker");
+                clicked => { SettingsState.stop-broker(); }
+            }
+        }
+        Divider { }
+        SettingRow {
+            glyph: Icons.close;
+            title: @tr("When exiting LogiControl");
+            description: @tr("Stop the broker only if LogiControl started it. A broker started by another tool or service keeps running.");
+            Switch {
+                checked <=> SettingsState.stop-broker-on-exit-only-if-started;
+                accessible-label: @tr("Stop the broker on exit only if LogiControl started it");
+                toggled => { SettingsState.stop-broker-on-exit-changed(self.checked); }
+            }
+        }
+    }
+
+    Card {
+        title: @tr("Appearance");
+        SettingRow {
+            glyph: Icons.settings;
+            title: @tr("Theme");
+            description: @tr("System follows the Windows light or dark setting. High contrast is always respected.");
+            Segmented {
+                label: @tr("Theme");
+                options: [@tr("System"), @tr("Light"), @tr("Dark")];
+                selected-index: SettingsState.theme-mode == ThemeMode.system ? 0 : SettingsState.theme-mode == ThemeMode.light ? 1 : 2;
+                selected(index) => {
+                    SettingsState.theme-mode-changed(index == 0 ? ThemeMode.system : index == 1 ? ThemeMode.light : ThemeMode.dark);
+                }
+            }
+        }
+    }
+
+    Card {
+        title: @tr("About LogiControl");
+        description: @tr("Settings and force feedback for classic Logitech wheels, using the Windows inbox HID stack.");
+        SettingRow {
+            glyph: Icons.info;
+            title: SettingsState.version-text;
+            description: SettingsState.license-text;
+        }
+        Divider { }
+        SecondaryText {
+            text: @tr("This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any later version. It is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.");
+            font-size: Theme.caption.size;
+        }
+        HorizontalLayout {
+            spacing: Theme.space-xl;
+            alignment: start;
+            Hyperlink {
+                text: @tr("Project home");
+                activated => { AppState.open-link(SettingsState.project-url); }
+            }
+            Hyperlink {
+                text: @tr("Support and issues");
+                activated => { AppState.open-link(SettingsState.issues-url); }
+            }
+            Hyperlink {
+                text: @tr("GNU GPL v3");
+                activated => { AppState.open-link("https://www.gnu.org/licenses/gpl-3.0.html"); }
+            }
+        }
+    }
+}
