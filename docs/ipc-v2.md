@@ -104,6 +104,18 @@ Receiver rules, applied in this order:
 After three protocol errors on one connection the broker closes it. Protocol
 errors never change effect or device state.
 
+A `request_id` is consumed as soon as a header passes rules 1 to 4, even when
+the request is then refused under rule 5 or 6, so the next request must still
+use a larger ID. A `VersionMismatch` reply is written with the broker's own
+major version (2) in its header.
+
+Shape versus value: a payload whose *shape* is wrong (length, reserved bytes,
+encoding) is a `ProtocolError` and counts towards the limit of three. A payload
+that decodes but carries an unacceptable *value* (unknown update-mask bits,
+unknown StartEffect flags, `iterations == 0`, a gain above 10000, a device
+command above 5, an effect that fails validation) is `InvalidArgument` and does
+not count as a protocol error.
+
 A response echoes the request's opcode and `request_id`, sets `RESPONSE`, and
 carries the result in `status`. When `status != Ok` it also sets `ERROR` and
 its payload is an error body. When `status == Ok` its payload is the
@@ -164,7 +176,10 @@ Response payload, 40 bytes:
 
 The connection is the session; no session ID is repeated in later frames. A
 client must not send an opcode that requires a higher minor than the negotiated
-one.
+one. The broker reads `proto_major`, `role` and `arch` as raw values so that it
+can answer `VersionMismatch` and `WrongRole` precisely; an unknown `arch` is
+accepted (it is diagnostic only). A client rejects a Hello response whose
+`session_id` is zero.
 
 Hello fails with:
 
@@ -216,7 +231,8 @@ Semantics:
 
 - **BindDevice** names the HID device interface DirectInput handed the DLL. It
   must be the selected, ready wheel's native-mode interface path
-  (case-insensitive compare); otherwise `DeviceNotReady`. Effect and device
+  (case-insensitive compare); otherwise `DeviceNotReady`. A path length of 0
+  or above 512 bytes is a shape error (`ProtocolError`). Effect and device
   operations before a successful bind fail with `DeviceNotReady`.
 - **ValidateEffect / UpsertEffect**: `mask` is an `EffectUpdateMask`. With
   `handle == 0` or `mask == ALL` the definition is validated in full; with a
@@ -232,7 +248,9 @@ Semantics:
   Emergency Stop (in v1 it could).
 - **QueryDeviceState** flags: bit 0 paused, bit 1 actuators enabled, bit 2
   effects active, bit 3 device ready, bit 4 Emergency Stop latched. It reveals
-  nothing about other sessions.
+  nothing about other sessions. The broker sets no other bit at minor 0, and a
+  client treats an unknown bit as a protocol error; new bits require a minor
+  version bump.
 
 Result codes map to DirectInput results in the DLL as the legacy provider did
 (`SessionLost` and `DeviceNotReady` -> `DIERR_INPUTLOST`, `DeviceFull` ->
