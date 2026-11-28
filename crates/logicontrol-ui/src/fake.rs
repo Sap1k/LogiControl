@@ -1210,12 +1210,13 @@ impl ControlApi for FakeClient {
                 protocol_major: 2,
                 protocol_minor: 0,
                 pid: 4242,
-                executable_path: r"C:\Program Files\LogiControl\logicontrol-broker.exe".into(),
-                profile_store_path: r"C:\Users\Example\AppData\Local\LogiControl\profiles.v1.json"
+                executable_path: r"C:\Program Files\LogiControl\LogiControl.Broker.exe".into(),
+                profile_store_path: r"C:\Users\Example\AppData\Local\LogiControl\profiles.v2.json"
                     .into(),
                 log_directory: r"C:\Users\Example\AppData\Local\LogiControl\logs".into(),
                 build_id: String::new(),
                 fake_hid: true,
+                soft_stop_enabled: false,
             })
         })
     }
