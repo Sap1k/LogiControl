@@ -476,24 +476,59 @@ fn invoke_timeout_cancels_a_command_that_has_not_started() {
     assert!(!ran.load(Ordering::SeqCst));
 }
 
+// Which of the two timeout outcomes an `invoke` gets depends only on whether
+// the runtime thread started the command before the caller's (real-time)
+// timeout, a race the reply's lock decides atomically. So instead of hoping a
+// fixed timeout lands on one side, every attempt asserts the outcome matches
+// the side it landed on: `Timeout` means the command never runs,
+// `TimeoutWhileRunning` means it runs to completion and its result is
+// discarded. The command blocks on a channel only the test releases, so a
+// started command can never finish before the timeout. The timeout doubles
+// until the running case has been exercised (it always is once the timeout
+// exceeds the thread's wake-up latency); no attempt is retried or ignored.
 #[test]
 fn invoke_timeout_while_running_discards_the_result() {
     let (runtime, _timer) = start_manual(Script::default().mixer());
-    let (release_tx, release_rx) = mpsc::channel::<()>();
-    let finished = Arc::new(AtomicBool::new(false));
-    let flag = Arc::clone(&finished);
-    let result = runtime.invoke(
-        move |_, _| {
-            release_rx.recv().unwrap();
-            flag.store(true, Ordering::SeqCst);
-            42
-        },
-        Duration::from_millis(20),
-    );
-    assert_eq!(result, Err(RuntimeError::TimeoutWhileRunning));
-    release_tx.send(()).unwrap();
-    runtime.invoke(|_, _| (), LONG).unwrap();
-    assert!(finished.load(Ordering::SeqCst));
+    let mut timeout = Duration::from_millis(1);
+    loop {
+        let (release_tx, release_rx) = mpsc::channel::<()>();
+        let started = Arc::new(AtomicBool::new(false));
+        let finished = Arc::new(AtomicBool::new(false));
+        let (started_flag, finished_flag) = (Arc::clone(&started), Arc::clone(&finished));
+        let result = runtime.invoke(
+            move |_, _| {
+                started_flag.store(true, Ordering::SeqCst);
+                // Blocks until released (or the test drops the sender).
+                let _ = release_rx.recv();
+                finished_flag.store(true, Ordering::SeqCst);
+                42
+            },
+            timeout,
+        );
+        release_tx.send(()).ok();
+        // Commands run in order: once this returns, the one above has either
+        // run to completion or been skipped for good.
+        runtime.invoke(|_, _| (), LONG).unwrap();
+        match result {
+            Err(RuntimeError::TimeoutWhileRunning) => {
+                assert!(started.load(Ordering::SeqCst));
+                assert!(finished.load(Ordering::SeqCst), "it ran to completion");
+                break;
+            }
+            Err(RuntimeError::Timeout) => {
+                assert!(
+                    !started.load(Ordering::SeqCst),
+                    "a cancelled command never runs"
+                );
+                timeout *= 2;
+                assert!(
+                    timeout < LONG,
+                    "the runtime never started a command in time"
+                );
+            }
+            other => panic!("unexpected outcome {other:?}"),
+        }
+    }
 }
 
 #[test]

@@ -254,6 +254,154 @@ fn hid_write_failure_attempts_stop_all_closes_transport_and_signals_fault() {
     assert_eq!(wheel.control.write_count(), 2);
 }
 
+/// What one observer saw at the moment it learned of the fault.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Observation {
+    is_faulted: bool,
+    reason: Option<OutputFaultReason>,
+    transport_drops: u64,
+}
+
+fn observe(
+    pump: &HidOutputPump,
+    wheel: &logicontrol_hid::testing::FakeTransportControl,
+) -> Observation {
+    Observation {
+        is_faulted: pump.is_faulted(),
+        reason: pump.fault().map(|fault| fault.reason),
+        transport_drops: wheel.drop_count(),
+    }
+}
+
+// Regression for a fault-publication race: `faulted` was set (and waiters
+// woken) before the StopAll attempt, and `is_faulted()` only after `fault()`
+// was published and the waiters notified, so `wait_faulted` could return true
+// with `is_faulted()` still false. The best-effort StopAll is held at a gate,
+// which freezes the pump in the middle of fault handling; nothing may report
+// the fault until handling is complete, and then every signal must agree.
+#[test]
+fn every_fault_signal_is_observable_only_after_fault_handling_completes() {
+    let wheel = fake_wheel(WheelModel::DrivingForceGT);
+    wheel.control.fail_next_write(HidError::Io(31));
+    let stop_all_gate = wheel.control.gate_write(2, GateMode::IgnoreCancel);
+    let pump = wheel.pump();
+
+    let seen_by_waker = Arc::new(std::sync::Mutex::new(Vec::new()));
+    {
+        let weak = Arc::downgrade(&pump);
+        let control = wheel.control.clone();
+        let seen = Arc::clone(&seen_by_waker);
+        pump.set_fault_waker(Some(Arc::new(move || {
+            if let Some(pump) = weak.upgrade() {
+                seen.lock().unwrap().push(observe(&pump, &control));
+            }
+        })));
+    }
+    // The only published report, so it is the first (failing) write.
+    let ticket = pump.publish_barrier(wheel.protocol.disable_autocenter());
+
+    let spawn = |wait: fn(&HidOutputPump, BarrierTicketArg) -> bool| {
+        let pump = Arc::clone(&pump);
+        let control = wheel.control.clone();
+        std::thread::spawn(move || {
+            let signalled = wait(&pump, BarrierTicketArg(ticket));
+            (signalled, observe(&pump, &control))
+        })
+    };
+    let waiters = [
+        spawn(|pump, _| pump.wait_faulted(LONG)),
+        spawn(|pump, t| pump.wait_for_barrier(t.0, LONG) == Err(FlushError::Faulted)),
+        spawn(|pump, _| pump.flush(LONG) == Err(FlushError::Faulted)),
+    ];
+
+    // Frozen inside fault handling: the failed write is done, the StopAll is
+    // blocked, the transport is still open. No signal may be visible yet.
+    assert!(stop_all_gate.wait_entered(LONG));
+    assert!(!pump.is_faulted());
+    assert_eq!(pump.fault(), None);
+    assert!(!pump.wait_faulted(Duration::ZERO));
+    assert_eq!(
+        pump.wait_for_barrier(ticket, Duration::ZERO),
+        Err(FlushError::Timeout)
+    );
+    assert_eq!(pump.flush(Duration::ZERO), Err(FlushError::Timeout));
+    assert_eq!(wheel.control.drop_count(), 0);
+    assert!(seen_by_waker.lock().unwrap().is_empty());
+    assert!(waiters.iter().all(|w| !w.is_finished()));
+    pump.publish_software_force(5_000); // refused: the pump stopped accepting
+
+    stop_all_gate.release();
+    let complete = Observation {
+        is_faulted: true,
+        reason: Some(OutputFaultReason::Write(HidError::Io(31))),
+        transport_drops: 1,
+    };
+    for waiter in waiters {
+        assert_eq!(waiter.join().unwrap(), (true, complete.clone()));
+    }
+    assert_eq!(
+        *seen_by_waker.lock().unwrap(),
+        std::slice::from_ref(&complete)
+    );
+    assert!(pump.fault().unwrap().stop_all_written);
+    assert_eq!(wheel.attempts(), vec![(0xF5, false), (0xF3, true)]);
+
+    // A waker installed after the fault runs at once, with the same view.
+    let late = Arc::new(std::sync::Mutex::new(Vec::new()));
+    {
+        let weak = Arc::downgrade(&pump);
+        let control = wheel.control.clone();
+        let late = Arc::clone(&late);
+        pump.set_fault_waker(Some(Arc::new(move || {
+            if let Some(pump) = weak.upgrade() {
+                late.lock().unwrap().push(observe(&pump, &control));
+            }
+        })));
+    }
+    assert_eq!(*late.lock().unwrap(), [complete]);
+}
+
+// `wait_faulted` is the last fault signal: it returns only after the fault
+// waker has returned (the ported test below relies on that). Held inside the
+// waker, the fault is already fully visible to everything else.
+#[test]
+fn wait_faulted_returns_only_after_the_fault_waker_has_run() {
+    let wheel = fake_wheel(WheelModel::DrivingForceGT);
+    wheel.control.fail_next_write(HidError::Io(31));
+    let pump = wheel.pump();
+    let (entered_tx, entered_rx) = std::sync::mpsc::channel::<()>();
+    let (release_tx, release_rx) = std::sync::mpsc::channel::<()>();
+    let release_rx = std::sync::Mutex::new(release_rx);
+    pump.set_fault_waker(Some(Arc::new(move || {
+        let _ = entered_tx.send(());
+        let _ = release_rx.lock().unwrap().recv();
+    })));
+    let ticket = pump.publish_barrier(wheel.protocol.disable_autocenter());
+    let waiter = {
+        let pump = Arc::clone(&pump);
+        std::thread::spawn(move || pump.wait_faulted(LONG))
+    };
+
+    entered_rx.recv_timeout(LONG).unwrap();
+    assert!(pump.is_faulted());
+    assert!(pump.fault().is_some());
+    assert_eq!(wheel.control.drop_count(), 1);
+    assert_eq!(
+        pump.wait_for_barrier(ticket, Duration::ZERO),
+        Err(FlushError::Faulted)
+    );
+    assert!(!pump.wait_faulted(Duration::ZERO));
+    assert!(!waiter.is_finished());
+
+    release_tx.send(()).unwrap();
+    assert!(waiter.join().unwrap());
+    assert!(pump.wait_faulted(Duration::ZERO));
+}
+
+/// Lets the waiter closures above stay plain `fn` pointers.
+#[derive(Copy, Clone)]
+struct BarrierTicketArg(logicontrol_runtime::BarrierTicket);
+
 #[test]
 fn write_error_then_best_effort_stop_all_succeeds() {
     let wheel = fake_wheel(WheelModel::DrivingForceGT);

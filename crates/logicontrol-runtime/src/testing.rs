@@ -136,8 +136,13 @@ impl OutputSink for RecordingSink {
     }
 
     fn set_fault_waker(&self, waker: Option<FaultWaker>) {
-        let call_now = waker.clone().filter(|_| self.is_faulted());
-        *lock(&self.waker) = waker.map(FaultWakerDebug);
+        // Install, then check, under the waker lock (see `set_faulted`), so a
+        // concurrent fault cannot be missed.
+        let call_now = {
+            let mut slot = lock(&self.waker);
+            *slot = waker.clone().map(FaultWakerDebug);
+            waker.filter(|_| self.is_faulted())
+        };
         if let Some(waker) = call_now {
             waker();
         }

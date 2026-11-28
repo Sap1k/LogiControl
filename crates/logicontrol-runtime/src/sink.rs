@@ -97,11 +97,19 @@ pub trait OutputSink: Send + Sync {
     fn wait_for_barrier(&self, ticket: BarrierTicket, timeout: Duration) -> Result<(), FlushError>;
 
     /// True once the sink has faulted; it accepts nothing afterwards.
+    ///
+    /// Contract the runtime relies on: this is already true when any other
+    /// sign of the fault becomes observable (the fault waker running, or
+    /// [`wait_for_barrier`](Self::wait_for_barrier) returning
+    /// [`FlushError::Faulted`]). The runtime checks it after its fault waker
+    /// woke it; reading false there would miss the fault while idle.
     fn is_faulted(&self) -> bool;
 
     /// Installs (or with `None` removes) the callback run when the sink faults.
     /// Called if the sink is already faulted. Used by the runtime to wake its
-    /// thread; there is one slot per sink.
+    /// thread; there is one slot per sink. Installation must not race with a
+    /// concurrent fault: either the fault runs the new waker or this call does
+    /// (running it twice is allowed; wakers are idempotent).
     fn set_fault_waker(&self, waker: Option<FaultWaker>) {
         let _ = waker;
     }

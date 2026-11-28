@@ -152,9 +152,27 @@ struct PumpState {
     accepting: bool,
     shutdown: bool,
     overflow: bool,
+    /// Fault handling has begun (StopAll attempt, transport drop) but is not
+    /// yet observable as a fault: flushes keep waiting, nothing reports done.
+    faulting: bool,
+    /// Set together with `fault`, `finished` and `PumpShared::faulted` in one
+    /// critical section, after the transport has been dropped.
     faulted: bool,
+    /// The fault waker (if any) has returned: fault handling is complete.
+    fault_handled: bool,
     finished: bool,
     fault: Option<OutputFault>,
+}
+
+impl PumpState {
+    /// True while anything published has not been written (or discarded) yet,
+    /// or fault handling is still in progress.
+    fn busy(&self) -> bool {
+        self.faulting
+            || !self.queue.is_empty()
+            || self.in_flight
+            || self.submitted_version != self.desired_version
+    }
 }
 
 struct PumpShared {
@@ -169,6 +187,8 @@ struct PumpShared {
     work: Condvar,
     /// Barrier waiters, flushers and `stop` wait here.
     progress: Condvar,
+    /// Lock-free mirror of `PumpState::faulted` for [`OutputSink::is_faulted`];
+    /// only ever stored while `state` is locked, before waiters are notified.
     faulted: AtomicBool,
     waker: Mutex<Option<FaultWaker>>,
     canceller: Box<dyn Fn() + Send + Sync>,
@@ -295,16 +315,18 @@ impl HidOutputPump {
         lock(&self.shared.state).fault.clone()
     }
 
-    /// Waits up to `timeout` for the pump to fault (fault handling complete:
-    /// StopAll attempted and transport dropped).
+    /// Waits up to `timeout` for the pump to fault and fault handling to
+    /// complete: StopAll attempted, transport dropped, [`fault`](Self::fault)
+    /// and [`is_faulted`](OutputSink::is_faulted) set, and the fault waker (if
+    /// any) has returned. This is the last fault signal the pump gives.
     pub fn wait_faulted(&self, timeout: Duration) -> bool {
         let state = lock(&self.shared.state);
         let (state, _) = self
             .shared
             .progress
-            .wait_timeout_while(state, timeout, |s| s.fault.is_none())
+            .wait_timeout_while(state, timeout, |s| !s.fault_handled)
             .unwrap_or_else(|e| e.into_inner());
-        state.fault.is_some()
+        state.fault_handled
     }
 
     /// Publishes `command` as a barrier and waits until it is written.
@@ -324,20 +346,11 @@ impl HidOutputPump {
         let (state, _) = self
             .shared
             .progress
-            .wait_timeout_while(state, timeout, |s| {
-                !s.faulted
-                    && !s.finished
-                    && (!s.queue.is_empty()
-                        || s.in_flight
-                        || s.submitted_version != s.desired_version)
-            })
+            .wait_timeout_while(state, timeout, |s| !s.faulted && !s.finished && s.busy())
             .unwrap_or_else(|e| e.into_inner());
         if state.faulted {
             Err(FlushError::Faulted)
-        } else if !state.queue.is_empty()
-            || state.in_flight
-            || state.submitted_version != state.desired_version
-        {
+        } else if state.busy() {
             if state.finished {
                 Err(FlushError::Closed)
             } else {
@@ -483,8 +496,14 @@ impl OutputSink for HidOutputPump {
     }
 
     fn set_fault_waker(&self, waker: Option<FaultWaker>) {
-        let call_now = waker.clone().filter(|_| self.is_faulted());
-        *lock(&self.shared.waker) = waker;
+        // Install first, then check, both under the waker lock. `fault` stores
+        // the flag before it takes this lock, so either it sees the new waker
+        // or this check sees the flag (possibly both; a waker is idempotent).
+        let call_now = {
+            let mut slot = lock(&self.shared.waker);
+            slot.clone_from(&waker);
+            waker.filter(|_| self.is_faulted())
+        };
         if let Some(waker) = call_now {
             waker();
         }
@@ -545,6 +564,12 @@ fn writer_main(
     }
 }
 
+/// Fault handling. Invariant: by the time anyone can observe the fault
+/// (`wait_faulted`, `wait_for_barrier` or `flush` returning `Faulted`,
+/// `is_faulted`, `fault`, the fault waker), the best-effort StopAll has been
+/// attempted and the transport dropped, and all of those observations agree.
+/// So the observable state is published in one critical section at the end,
+/// and the waker runs only after it.
 fn fault(
     shared: &PumpShared,
     mut transport: Option<Box<dyn HidTransport>>,
@@ -553,12 +578,7 @@ fn fault(
     {
         let mut state = lock(&shared.state);
         state.accepting = false;
-        state.faulted = true;
-        state.queue.clear();
-        state.desired_force = 0;
-        state.submitted_version = state.desired_version;
-        state.in_flight = false;
-        shared.progress.notify_all();
+        state.faulting = true;
     }
     shared.telemetry.record_failure();
     let stop_all_written = catch_unwind(AssertUnwindSafe(|| {
@@ -574,18 +594,27 @@ fn fault(
     drop(transport);
     {
         let mut state = lock(&shared.state);
+        state.queue.clear();
+        state.desired_force = 0;
+        state.submitted_version = state.desired_version;
+        state.in_flight = false;
         state.fault = Some(OutputFault {
             reason,
             stop_all_written,
         });
+        state.faulted = true;
         state.finished = true;
+        shared.faulted.store(true, Ordering::SeqCst);
         shared.progress.notify_all();
     }
-    shared.faulted.store(true, Ordering::SeqCst);
     let waker = lock(&shared.waker).clone();
     if let Some(waker) = waker {
-        waker();
+        // A panicking waker must not leave `wait_faulted` callers hanging.
+        let _ = catch_unwind(AssertUnwindSafe(|| waker()));
     }
+    let mut state = lock(&shared.state);
+    state.fault_handled = true;
+    shared.progress.notify_all();
 }
 
 fn writer_loop(shared: &PumpShared, transport: &mut Option<Box<dyn HidTransport>>) -> Exit {
@@ -598,6 +627,7 @@ fn writer_loop(shared: &PumpShared, transport: &mut Option<Box<dyn HidTransport>
                     return Exit::Shutdown;
                 }
                 if state.overflow {
+                    state.faulting = true;
                     return Exit::Fault(OutputFaultReason::QueueOverflow);
                 }
                 if let Some(pending) = state.queue.pop_front() {
@@ -649,6 +679,9 @@ fn writer_loop(shared: &PumpShared, transport: &mut Option<Box<dyn HidTransport>
                 // A write cancelled by shutdown is not a device fault.
                 return Exit::Shutdown;
             }
+            // In the critical section that clears `in_flight`, so a flush
+            // never sees an idle pump between the failure and the fault.
+            state.faulting = true;
             return Exit::Fault(OutputFaultReason::Write(error));
         }
         match work {
