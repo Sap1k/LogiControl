@@ -119,12 +119,25 @@ change inside your own crate (for example an extension trait) and report it.
    `SPDX-License-Identifier: MIT` and its "Adapted from DFGT Control" notice.
    Protocol encoders keep the new-lg4ff behavioural-provenance comments from
    the files they are ported from. Do not copy from `lg4ff_userspace`.
-6. **Port faithfully.** The legacy code mostly works on real hardware and is
-   the specification. Port behaviour exactly, including integer widths,
-   truncating division and rounding mode, unless this document or
-   `docs/ipc-v2.md` says otherwise. When a Rust result differs from a legacy
-   fixture, fix the Rust code, never the fixture. List anything you
-   deliberately changed.
+6. **Rewrite, do not transliterate.** This is a rewrite, not a 1:1 port. The
+   legacy code and `fixtures/legacy/` are the reference for *intended*
+   behaviour, not a specification.
+   - Write idiomatic Rust: model state with enums and ownership, make invalid
+     states unrepresentable, prefer the design that fits the problem over the
+     shape of the C# or C++ it replaces.
+   - Fix bugs you find in the legacy behaviour instead of reproducing them.
+     Describe each fix in your report (what legacy did, what the Rust code
+     does, why).
+   - When a fix makes output differ from a legacy fixture, keep the fixture
+     comparison and record the deviation explicitly in the test: which entry
+     or step, the legacy value, the new value, and the reason. Never weaken a
+     comparison wholesale to make a fix pass.
+   - Two things stay byte-exact because they protect something real: HID
+     report bytes (they were verified on a physical Driving Force GT; a change
+     to what is sent to a wheel must be listed for hardware validation), and
+     the user's existing `profiles.v1.json`, which must keep loading.
+   - Numeric results that reach the wheel (mixing, scaling, rounding) keep the
+     legacy arithmetic unless the arithmetic itself is the bug.
 7. **Tests.** Port every legacy test named in your brief, plus tests for the
    new behaviour. Tests must be deterministic and must not depend on test
    order, wall-clock time, the network, or machine state.
