@@ -24,6 +24,11 @@
 //! [`RuntimeHandle::detach_output`], then wait for the returned StopAll ticket
 //! and drop the pump.
 //!
+//! Steering (soft stop): the wheel's input reader calls
+//! [`SteeringInput::publish`] on a handle from [`RuntimeHandle::steering_input`]
+//! for every input report and [`SteeringInput::clear`] when it stops or the
+//! device detaches.
+//!
 //! Faults: watch [`RuntimeHandle::events`]. [`RuntimeEvent::OutputFaulted`]
 //! means the runtime already detached the faulted output and stopped the
 //! mixer; run device-removal handling and drop the pump. After
@@ -38,6 +43,7 @@ mod events;
 mod platform;
 mod pump;
 mod sink;
+mod steering;
 pub mod telemetry;
 pub mod testing;
 mod timer;
@@ -62,5 +68,6 @@ pub use crate::sink::{
     BarrierTicket, FaultWaker, FlushError, NullSink, OutputId, OutputSink, encode_condition_change,
     is_slot_zero_reset,
 };
+pub use crate::steering::{STEERING_WAKE_INTERVAL, SteeringInput};
 pub use crate::telemetry::{OutputTelemetry, RuntimeTelemetry};
 pub use crate::timer::{ManualTimer, ManualTimerControl, TickTimer, TimerWaker, WaitOutcome};

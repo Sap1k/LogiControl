@@ -11,7 +11,9 @@
 
 use crate::events::RuntimeEvent;
 use crate::sink::{BarrierTicket, FaultWaker, OutputSink};
+use crate::steering::{self, SteeringInput, SteeringMailbox};
 use crate::telemetry::{RuntimeTelemetry, RuntimeTelemetryRecorder};
+use crate::timer::TimerWaker;
 use logicontrol_common::{Clock, Micros};
 use logicontrol_engine::{CoordinatorEvent, Mixer, MixerSnapshot};
 use logicontrol_protocol::{ClassicWheelProtocol, FirmwareSlot, LogitechCommand};
@@ -111,6 +113,7 @@ pub struct RuntimeCore<M> {
     dropped_events: u64,
     last_barrier: Option<BarrierTicket>,
     telemetry: Arc<RuntimeTelemetryRecorder>,
+    steering: Arc<SteeringMailbox>,
 }
 
 impl<M: Mixer> fmt::Debug for RuntimeCore<M> {
@@ -133,6 +136,7 @@ impl<M: Mixer> RuntimeCore<M> {
             .has_active_effects()
             .then(|| clock.now().saturating_add(PERIOD));
         Self {
+            steering: Arc::new(SteeringMailbox::new(Arc::clone(&clock))),
             mixer,
             clock,
             protocol: None,
@@ -196,6 +200,20 @@ impl<M: Mixer> RuntimeCore<M> {
         Arc::clone(&self.telemetry)
     }
 
+    /// A handle through which another thread reports the steering position.
+    /// Every handle feeds this core's single latest-value mailbox, which
+    /// [`step`](Self::step) reads first (see [`SteeringInput`]).
+    pub fn steering_input(&self) -> SteeringInput {
+        SteeringInput::new(Arc::clone(&self.steering))
+    }
+
+    /// Installs the callback [`SteeringInput`] uses to wake whoever drives
+    /// this core (the runtime thread installs its timer's waker). Can be set
+    /// once; returns false if a waker was already installed.
+    pub fn set_steering_waker(&self, waker: TimerWaker) -> bool {
+        self.steering.set_waker(waker)
+    }
+
     /// Queues a command for the next step. `enqueued_at` is used for the
     /// command-to-mix latency histogram.
     pub fn submit(&mut self, enqueued_at: Micros, command: Command<M>) {
@@ -233,7 +251,15 @@ impl<M: Mixer> RuntimeCore<M> {
     /// (legacy `Faulted` wait handle); a due tick is rendered (legacy timer,
     /// which `WaitAny` preferred); pending commands run, then one render is
     /// published (legacy `commandReady`). Otherwise nothing happens.
+    ///
+    /// Before any of that, the newest steering sample published through a
+    /// [`SteeringInput`] (if any) is fed to
+    /// [`Mixer::observe_steering_position`] (a pending clear is fed as a
+    /// neutral position, see [`SteeringInput::clear`]). If that makes an idle
+    /// mixer active (the range lock engaged with a boundary force), a tick is
+    /// armed for `now`, so this same step renders and publishes it.
     pub fn step(&mut self, now: Micros) -> StepReport {
+        self.take_steering(now);
         let report = if self.sink.as_ref().is_some_and(|sink| sink.is_faulted()) {
             self.handle_output_fault(now)
         } else if self.deadline.is_some_and(|deadline| now >= deadline) {
@@ -330,6 +356,20 @@ impl<M: Mixer> RuntimeCore<M> {
             sink.publish_software_force(0);
         }
         self.detach_output()
+    }
+
+    /// Delivers the pending steering sample or clear, arming an immediate
+    /// tick when it woke the mixer up.
+    fn take_steering(&mut self, now: Micros) {
+        let Some(pending) = self.steering.take() else {
+            return;
+        };
+        if steering::deliver(&mut self.mixer, now, pending) {
+            self.telemetry.record_steering_sample();
+        }
+        if self.deadline.is_none() && self.mixer.has_active_effects() {
+            self.deadline = Some(now);
+        }
     }
 
     fn stop_all_command(&self) -> LogitechCommand {

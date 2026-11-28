@@ -127,3 +127,69 @@ fn steady_state_ticks_do_not_allocate() {
     drop(core);
     pump.flush(LONG).unwrap();
 }
+
+/// The same steady state with the range lock on and a steering sample
+/// published before every tick (including wake-ups and an engaged lock).
+#[test]
+fn steady_state_ticks_with_steering_samples_do_not_allocate() {
+    use logicontrol_engine::{MAXIMUM_RAW_STEERING_POSITION, RANGE_LOCK_ENGAGE_HIGH};
+    let wheel = fake_wheel(WheelModel::DrivingForceGT);
+    let pump = wheel.pump();
+    let (mut core, clock) = core(Coordinator::default());
+    assert!(core.set_steering_waker(Arc::new(|| {})));
+    let input = core.steering_input();
+    let sink: Arc<dyn OutputSink> = pump.clone();
+    let protocol = wheel.protocol;
+    command(&mut core, &clock, move |core, now| {
+        core.attach_output(sink, protocol, None).unwrap();
+        let mixer = core.mixer_mut();
+        mixer
+            .set_runtime_settings(
+                now,
+                logicontrol_protocol::RuntimeSettings {
+                    range_degrees: 540,
+                    ..logicontrol_protocol::RuntimeSettings::DEFAULT
+                },
+            )
+            .unwrap();
+        mixer.set_range_lock_enabled(now, true);
+    });
+    let session = Arc::new(std::sync::Mutex::new(None));
+    let slot = Arc::clone(&session);
+    command(&mut core, &clock, move |core, now| {
+        let (session, _) = play_constant(core.mixer_mut(), now, 2_500);
+        *slot.lock().unwrap() = Some(session);
+    });
+    let session = session.lock().unwrap().expect("session");
+    for _ in 0..10 {
+        let due = core.next_deadline().expect("armed");
+        clock.set(due);
+        input.publish(MAXIMUM_RAW_STEERING_POSITION);
+        core.step(due);
+        core.drain_events().for_each(drop);
+    }
+
+    ALLOCATIONS.store(0, Ordering::SeqCst);
+    COUNTING.with(|counting| counting.set(true));
+    for tick in 0..2_000 {
+        let due = core.next_deadline().unwrap_or(Micros::ZERO);
+        clock.set(due);
+        let _ = core.mixer_mut().heartbeat(due, session);
+        // Alternate inside the engaged zone and the hysteresis band.
+        let raw = if tick % 2 == 0 {
+            MAXIMUM_RAW_STEERING_POSITION
+        } else {
+            RANGE_LOCK_ENGAGE_HIGH - 100
+        };
+        input.publish(raw);
+        let report = core.step(clock.now());
+        core.drain_events().for_each(drop);
+        assert_eq!(report.kind, StepKind::Tick);
+        assert_eq!(report.snapshot.map(|s| s.software_force), Some(3_000));
+    }
+    COUNTING.with(|counting| counting.set(false));
+    assert_eq!(ALLOCATIONS.load(Ordering::SeqCst), 0);
+    assert_eq!(core.telemetry().steering_samples, 2_010);
+    drop(core);
+    pump.flush(LONG).unwrap();
+}

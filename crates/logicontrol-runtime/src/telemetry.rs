@@ -60,6 +60,7 @@ pub(crate) struct RuntimeTelemetryRecorder {
     output_faults: AtomicU64,
     runtime_faults: AtomicU64,
     unsupported_ranges: AtomicU64,
+    steering_samples: AtomicU64,
     absolute_jitter: Histogram,
     early_jitter: Histogram,
     late_jitter: Histogram,
@@ -111,6 +112,10 @@ impl RuntimeTelemetryRecorder {
         add(&self.unsupported_ranges, 1);
     }
 
+    pub(crate) fn record_steering_sample(&self) {
+        add(&self.steering_samples, 1);
+    }
+
     pub(crate) fn snapshot(&self) -> RuntimeTelemetry {
         RuntimeTelemetry {
             ticks: get(&self.ticks),
@@ -120,6 +125,7 @@ impl RuntimeTelemetryRecorder {
             output_faults: get(&self.output_faults),
             runtime_faults: get(&self.runtime_faults),
             unsupported_ranges: get(&self.unsupported_ranges),
+            steering_samples: get(&self.steering_samples),
             dropped_events: 0,
             mmcss_active: false,
             absolute_jitter: self.absolute_jitter.snapshot(),
@@ -149,6 +155,9 @@ pub struct RuntimeTelemetry {
     pub runtime_faults: u64,
     /// Range changes the active protocol could not encode (nothing was sent).
     pub unsupported_ranges: u64,
+    /// Steering positions delivered to the mixer (only the newest of the
+    /// samples published between two steps is delivered; clears are not counted).
+    pub steering_samples: u64,
     /// Events discarded because the host did not drain [`crate::EventReceiver`].
     pub dropped_events: u64,
     /// True when the runtime thread joined the MMCSS "Games" task.

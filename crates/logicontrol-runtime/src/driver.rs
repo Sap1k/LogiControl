@@ -11,6 +11,7 @@
 use crate::core::{Command, Completion, DetachedOutput, RuntimeCore, StepKind};
 use crate::events::{DEFAULT_EVENT_CAPACITY, EventQueue, EventReceiver, RuntimeEvent};
 use crate::sink::{FlushError, OutputSink};
+use crate::steering::SteeringInput;
 use crate::telemetry::{RuntimeTelemetry, RuntimeTelemetryRecorder};
 use crate::timer::{TickTimer, TimerWaker};
 use logicontrol_common::{Clock, Micros};
@@ -153,6 +154,7 @@ struct Shared<M> {
     mmcss_active: AtomicBool,
     core_dropped_events: AtomicU64,
     thread_id: OnceLock<ThreadId>,
+    steering: SteeringInput,
 }
 
 impl<M> Shared<M> {
@@ -350,6 +352,7 @@ pub fn start<M: Mixer + 'static>(
     options: RuntimeOptions,
 ) -> Result<RuntimeHandle<M>, RuntimeError> {
     let core = RuntimeCore::new(mixer, Arc::clone(&clock));
+    core.set_steering_waker(timer.waker());
     let shared = Arc::new(Shared {
         mailbox: Mutex::new(Mailbox {
             queue: VecDeque::with_capacity(64),
@@ -367,6 +370,7 @@ pub fn start<M: Mixer + 'static>(
         mmcss_active: AtomicBool::new(false),
         core_dropped_events: AtomicU64::new(0),
         thread_id: OnceLock::new(),
+        steering: core.steering_input(),
     });
     let thread_shared = Arc::clone(&shared);
     let worker = std::thread::Builder::new()
@@ -511,6 +515,16 @@ impl<M: Mixer + 'static> RuntimeHandle<M> {
                     .map_err(RuntimeError::Flush)
             }
         }
+    }
+
+    /// The steering-position input for the wheel's input reader (soft stop).
+    /// Every clone feeds the same latest-value mailbox, which the runtime
+    /// thread reads at each step and feeds to [`Mixer::observe_steering_position`];
+    /// see [`SteeringInput`] for the wake-up rule and what
+    /// [`SteeringInput::clear`] guarantees. Works in every runtime state;
+    /// after shutdown the samples are simply never read.
+    pub fn steering_input(&self) -> SteeringInput {
+        self.shared().steering.clone()
     }
 
     /// The host's event receiver (shared by all clones; use one consumer).
