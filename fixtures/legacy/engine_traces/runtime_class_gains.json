@@ -1,0 +1,868 @@
+{
+  "name": "runtime_class_gains",
+  "description": "PeriodicGain scales periodic/custom (not constant/ramp). Spring/Damper/Friction gains scale condition saturations; Inertia uses DamperGain. Coefficients are scaled by signed (direction*gain*gameGain*masterGain). Each settings/game-gain change emits Update condition changes for started conditions.",
+  "target": "effect_engine",
+  "config": {},
+  "steps": [
+    {
+      "index": 0,
+      "t_us": 0,
+      "op": "set_runtime_settings",
+      "args": {
+        "settings": {
+          "range_degrees": 900,
+          "master_gain": 8000,
+          "periodic_gain": 5000,
+          "spring_gain": 2500,
+          "damper_gain": 7500,
+          "friction_gain": 4000,
+          "boundary_force": 3000,
+          "idle_autocenter": 0
+        }
+      },
+      "result": {
+        "engine_result": "ok"
+      }
+    },
+    {
+      "index": 1,
+      "t_us": 0,
+      "op": "upsert",
+      "args": {
+        "handle": 0,
+        "definition": {
+          "kind": "constant",
+          "kind_id": 1,
+          "common": {
+            "duration_us": 4294967295,
+            "start_delay_us": 0,
+            "sample_period_us": 0,
+            "gain": 10000,
+            "direction": 10000,
+            "axis_identifier": 0,
+            "envelope": null
+          },
+          "magnitude": 4000
+        },
+        "validate_only": false
+      },
+      "result": {
+        "engine_result": "ok",
+        "assigned_handle": 1
+      }
+    },
+    {
+      "index": 2,
+      "t_us": 0,
+      "op": "upsert",
+      "args": {
+        "handle": 0,
+        "definition": {
+          "kind": "square",
+          "kind_id": 3,
+          "common": {
+            "duration_us": 4294967295,
+            "start_delay_us": 0,
+            "sample_period_us": 0,
+            "gain": 10000,
+            "direction": 10000,
+            "axis_identifier": 0,
+            "envelope": null
+          },
+          "magnitude": 4000,
+          "offset": 0,
+          "phase_hundredths_deg": 0,
+          "period_us": 10000
+        },
+        "validate_only": false
+      },
+      "result": {
+        "engine_result": "ok",
+        "assigned_handle": 2
+      }
+    },
+    {
+      "index": 3,
+      "t_us": 0,
+      "op": "start",
+      "args": {
+        "handle": 1,
+        "iterations": 1,
+        "solo": false,
+        "restart": true
+      },
+      "result": {
+        "engine_result": "ok"
+      }
+    },
+    {
+      "index": 4,
+      "t_us": 0,
+      "op": "start",
+      "args": {
+        "handle": 2,
+        "iterations": 1,
+        "solo": false,
+        "restart": true
+      },
+      "result": {
+        "engine_result": "ok"
+      }
+    },
+    {
+      "index": 5,
+      "t_us": 0,
+      "op": "render",
+      "args": {},
+      "output": {
+        "snapshot": {
+          "timestamp_us": 0,
+          "software_force": 4800,
+          "active_effect_count": 2,
+          "condition_slot_mask": 0,
+          "unclamped_peak": 4800,
+          "clipped_ticks": 0,
+          "rendered_ticks": 1
+        },
+        "stop_all_barrier": false,
+        "output_inhibited": false,
+        "condition_changes": [],
+        "has_active_effects": true,
+        "runtime_settings": {
+          "range_degrees": 900,
+          "master_gain": 8000,
+          "periodic_gain": 5000,
+          "spring_gain": 2500,
+          "damper_gain": 7500,
+          "friction_gain": 4000,
+          "boundary_force": 3000,
+          "idle_autocenter": 0
+        }
+      }
+    },
+    {
+      "index": 6,
+      "t_us": 0,
+      "op": "upsert",
+      "args": {
+        "handle": 0,
+        "definition": {
+          "kind": "spring",
+          "kind_id": 8,
+          "common": {
+            "duration_us": 4294967295,
+            "start_delay_us": 0,
+            "sample_period_us": 0,
+            "gain": 8000,
+            "direction": -10000,
+            "axis_identifier": 0,
+            "envelope": null
+          },
+          "offset": 1000,
+          "positive_coefficient": 6000,
+          "negative_coefficient": -3000,
+          "positive_saturation": 9000,
+          "negative_saturation": 7000,
+          "dead_band": 500
+        },
+        "validate_only": false
+      },
+      "result": {
+        "engine_result": "ok",
+        "assigned_handle": 3
+      }
+    },
+    {
+      "index": 7,
+      "t_us": 0,
+      "op": "upsert",
+      "args": {
+        "handle": 0,
+        "definition": {
+          "kind": "damper",
+          "kind_id": 9,
+          "common": {
+            "duration_us": 4294967295,
+            "start_delay_us": 0,
+            "sample_period_us": 0,
+            "gain": 6000,
+            "direction": 10000,
+            "axis_identifier": 0,
+            "envelope": null
+          },
+          "offset": 0,
+          "positive_coefficient": 7000,
+          "negative_coefficient": 7000,
+          "positive_saturation": 10000,
+          "negative_saturation": 10000,
+          "dead_band": 0
+        },
+        "validate_only": false
+      },
+      "result": {
+        "engine_result": "ok",
+        "assigned_handle": 4
+      }
+    },
+    {
+      "index": 8,
+      "t_us": 0,
+      "op": "upsert",
+      "args": {
+        "handle": 0,
+        "definition": {
+          "kind": "friction",
+          "kind_id": 10,
+          "common": {
+            "duration_us": 4294967295,
+            "start_delay_us": 0,
+            "sample_period_us": 0,
+            "gain": 10000,
+            "direction": 3000,
+            "axis_identifier": 0,
+            "envelope": null
+          },
+          "offset": 0,
+          "positive_coefficient": -4000,
+          "negative_coefficient": 2000,
+          "positive_saturation": 5000,
+          "negative_saturation": 10000,
+          "dead_band": 0
+        },
+        "validate_only": false
+      },
+      "result": {
+        "engine_result": "ok",
+        "assigned_handle": 5
+      }
+    },
+    {
+      "index": 9,
+      "t_us": 0,
+      "op": "start",
+      "args": {
+        "handle": 3,
+        "iterations": 1,
+        "solo": false,
+        "restart": true
+      },
+      "result": {
+        "engine_result": "ok"
+      }
+    },
+    {
+      "index": 10,
+      "t_us": 0,
+      "op": "start",
+      "args": {
+        "handle": 4,
+        "iterations": 1,
+        "solo": false,
+        "restart": true
+      },
+      "result": {
+        "engine_result": "ok"
+      }
+    },
+    {
+      "index": 11,
+      "t_us": 0,
+      "op": "start",
+      "args": {
+        "handle": 5,
+        "iterations": 1,
+        "solo": false,
+        "restart": true
+      },
+      "result": {
+        "engine_result": "ok"
+      }
+    },
+    {
+      "index": 12,
+      "t_us": 0,
+      "op": "render",
+      "args": {},
+      "output": {
+        "snapshot": {
+          "timestamp_us": 0,
+          "software_force": 4800,
+          "active_effect_count": 5,
+          "condition_slot_mask": 14,
+          "unclamped_peak": 4800,
+          "clipped_ticks": 0,
+          "rendered_ticks": 2
+        },
+        "stop_all_barrier": false,
+        "output_inhibited": false,
+        "condition_changes": [
+          {
+            "change": "start",
+            "slot": 1,
+            "handle": 3,
+            "definition": {
+              "kind": "spring",
+              "kind_id": 8,
+              "common": {
+                "duration_us": 4294967295,
+                "start_delay_us": 0,
+                "sample_period_us": 0,
+                "gain": 10000,
+                "direction": 10000,
+                "axis_identifier": 0,
+                "envelope": null
+              },
+              "offset": 1000,
+              "positive_coefficient": -3840,
+              "negative_coefficient": 1920,
+              "positive_saturation": 1440,
+              "negative_saturation": 1120,
+              "dead_band": 500
+            }
+          },
+          {
+            "change": "start",
+            "slot": 2,
+            "handle": 4,
+            "definition": {
+              "kind": "damper",
+              "kind_id": 9,
+              "common": {
+                "duration_us": 4294967295,
+                "start_delay_us": 0,
+                "sample_period_us": 0,
+                "gain": 10000,
+                "direction": 10000,
+                "axis_identifier": 0,
+                "envelope": null
+              },
+              "offset": 0,
+              "positive_coefficient": 3360,
+              "negative_coefficient": 3360,
+              "positive_saturation": 3600,
+              "negative_saturation": 3600,
+              "dead_band": 0
+            }
+          },
+          {
+            "change": "start",
+            "slot": 3,
+            "handle": 5,
+            "definition": {
+              "kind": "friction",
+              "kind_id": 10,
+              "common": {
+                "duration_us": 4294967295,
+                "start_delay_us": 0,
+                "sample_period_us": 0,
+                "gain": 10000,
+                "direction": 10000,
+                "axis_identifier": 0,
+                "envelope": null
+              },
+              "offset": 0,
+              "positive_coefficient": -960,
+              "negative_coefficient": 480,
+              "positive_saturation": 480,
+              "negative_saturation": 960,
+              "dead_band": 0
+            }
+          }
+        ],
+        "has_active_effects": true,
+        "runtime_settings": {
+          "range_degrees": 900,
+          "master_gain": 8000,
+          "periodic_gain": 5000,
+          "spring_gain": 2500,
+          "damper_gain": 7500,
+          "friction_gain": 4000,
+          "boundary_force": 3000,
+          "idle_autocenter": 0
+        }
+      }
+    },
+    {
+      "index": 13,
+      "t_us": 0,
+      "op": "set_game_gain",
+      "args": {
+        "gain": 5000
+      },
+      "result": {
+        "engine_result": "ok"
+      }
+    },
+    {
+      "index": 14,
+      "t_us": 0,
+      "op": "render",
+      "args": {},
+      "output": {
+        "snapshot": {
+          "timestamp_us": 0,
+          "software_force": 2400,
+          "active_effect_count": 5,
+          "condition_slot_mask": 14,
+          "unclamped_peak": 4800,
+          "clipped_ticks": 0,
+          "rendered_ticks": 3
+        },
+        "stop_all_barrier": false,
+        "output_inhibited": false,
+        "condition_changes": [
+          {
+            "change": "update",
+            "slot": 1,
+            "handle": 3,
+            "definition": {
+              "kind": "spring",
+              "kind_id": 8,
+              "common": {
+                "duration_us": 4294967295,
+                "start_delay_us": 0,
+                "sample_period_us": 0,
+                "gain": 10000,
+                "direction": 10000,
+                "axis_identifier": 0,
+                "envelope": null
+              },
+              "offset": 1000,
+              "positive_coefficient": -1920,
+              "negative_coefficient": 960,
+              "positive_saturation": 720,
+              "negative_saturation": 560,
+              "dead_band": 500
+            }
+          },
+          {
+            "change": "update",
+            "slot": 2,
+            "handle": 4,
+            "definition": {
+              "kind": "damper",
+              "kind_id": 9,
+              "common": {
+                "duration_us": 4294967295,
+                "start_delay_us": 0,
+                "sample_period_us": 0,
+                "gain": 10000,
+                "direction": 10000,
+                "axis_identifier": 0,
+                "envelope": null
+              },
+              "offset": 0,
+              "positive_coefficient": 1680,
+              "negative_coefficient": 1680,
+              "positive_saturation": 1800,
+              "negative_saturation": 1800,
+              "dead_band": 0
+            }
+          },
+          {
+            "change": "update",
+            "slot": 3,
+            "handle": 5,
+            "definition": {
+              "kind": "friction",
+              "kind_id": 10,
+              "common": {
+                "duration_us": 4294967295,
+                "start_delay_us": 0,
+                "sample_period_us": 0,
+                "gain": 10000,
+                "direction": 10000,
+                "axis_identifier": 0,
+                "envelope": null
+              },
+              "offset": 0,
+              "positive_coefficient": -480,
+              "negative_coefficient": 240,
+              "positive_saturation": 240,
+              "negative_saturation": 480,
+              "dead_band": 0
+            }
+          }
+        ],
+        "has_active_effects": true,
+        "runtime_settings": {
+          "range_degrees": 900,
+          "master_gain": 8000,
+          "periodic_gain": 5000,
+          "spring_gain": 2500,
+          "damper_gain": 7500,
+          "friction_gain": 4000,
+          "boundary_force": 3000,
+          "idle_autocenter": 0
+        }
+      }
+    },
+    {
+      "index": 15,
+      "t_us": 0,
+      "op": "set_runtime_settings",
+      "args": {
+        "settings": {
+          "range_degrees": 900,
+          "master_gain": 10000,
+          "periodic_gain": 5000,
+          "spring_gain": 10000,
+          "damper_gain": 0,
+          "friction_gain": 10000,
+          "boundary_force": 3000,
+          "idle_autocenter": 0
+        }
+      },
+      "result": {
+        "engine_result": "ok"
+      }
+    },
+    {
+      "index": 16,
+      "t_us": 0,
+      "op": "render",
+      "args": {},
+      "output": {
+        "snapshot": {
+          "timestamp_us": 0,
+          "software_force": 3000,
+          "active_effect_count": 5,
+          "condition_slot_mask": 14,
+          "unclamped_peak": 4800,
+          "clipped_ticks": 0,
+          "rendered_ticks": 4
+        },
+        "stop_all_barrier": false,
+        "output_inhibited": false,
+        "condition_changes": [
+          {
+            "change": "update",
+            "slot": 1,
+            "handle": 3,
+            "definition": {
+              "kind": "spring",
+              "kind_id": 8,
+              "common": {
+                "duration_us": 4294967295,
+                "start_delay_us": 0,
+                "sample_period_us": 0,
+                "gain": 10000,
+                "direction": 10000,
+                "axis_identifier": 0,
+                "envelope": null
+              },
+              "offset": 1000,
+              "positive_coefficient": -2400,
+              "negative_coefficient": 1200,
+              "positive_saturation": 3600,
+              "negative_saturation": 2800,
+              "dead_band": 500
+            }
+          },
+          {
+            "change": "update",
+            "slot": 2,
+            "handle": 4,
+            "definition": {
+              "kind": "damper",
+              "kind_id": 9,
+              "common": {
+                "duration_us": 4294967295,
+                "start_delay_us": 0,
+                "sample_period_us": 0,
+                "gain": 10000,
+                "direction": 10000,
+                "axis_identifier": 0,
+                "envelope": null
+              },
+              "offset": 0,
+              "positive_coefficient": 2100,
+              "negative_coefficient": 2100,
+              "positive_saturation": 0,
+              "negative_saturation": 0,
+              "dead_band": 0
+            }
+          },
+          {
+            "change": "update",
+            "slot": 3,
+            "handle": 5,
+            "definition": {
+              "kind": "friction",
+              "kind_id": 10,
+              "common": {
+                "duration_us": 4294967295,
+                "start_delay_us": 0,
+                "sample_period_us": 0,
+                "gain": 10000,
+                "direction": 10000,
+                "axis_identifier": 0,
+                "envelope": null
+              },
+              "offset": 0,
+              "positive_coefficient": -600,
+              "negative_coefficient": 300,
+              "positive_saturation": 750,
+              "negative_saturation": 1500,
+              "dead_band": 0
+            }
+          }
+        ],
+        "has_active_effects": true,
+        "runtime_settings": {
+          "range_degrees": 900,
+          "master_gain": 10000,
+          "periodic_gain": 5000,
+          "spring_gain": 10000,
+          "damper_gain": 0,
+          "friction_gain": 10000,
+          "boundary_force": 3000,
+          "idle_autocenter": 0
+        }
+      }
+    },
+    {
+      "index": 17,
+      "t_us": 0,
+      "op": "stop",
+      "args": {
+        "handle": 4
+      },
+      "result": {
+        "engine_result": "ok"
+      }
+    },
+    {
+      "index": 18,
+      "t_us": 0,
+      "op": "upsert",
+      "args": {
+        "handle": 0,
+        "definition": {
+          "kind": "inertia",
+          "kind_id": 11,
+          "common": {
+            "duration_us": 4294967295,
+            "start_delay_us": 0,
+            "sample_period_us": 0,
+            "gain": 9999,
+            "direction": 10000,
+            "axis_identifier": 0,
+            "envelope": null
+          },
+          "offset": 0,
+          "positive_coefficient": 9999,
+          "negative_coefficient": -9999,
+          "positive_saturation": 3333,
+          "negative_saturation": 6667,
+          "dead_band": 0
+        },
+        "validate_only": false
+      },
+      "result": {
+        "engine_result": "ok",
+        "assigned_handle": 6
+      }
+    },
+    {
+      "index": 19,
+      "t_us": 0,
+      "op": "start",
+      "args": {
+        "handle": 6,
+        "iterations": 1,
+        "solo": false,
+        "restart": true
+      },
+      "result": {
+        "engine_result": "ok"
+      }
+    },
+    {
+      "index": 20,
+      "t_us": 0,
+      "op": "render",
+      "args": {},
+      "output": {
+        "snapshot": {
+          "timestamp_us": 0,
+          "software_force": 3000,
+          "active_effect_count": 5,
+          "condition_slot_mask": 14,
+          "unclamped_peak": 4800,
+          "clipped_ticks": 0,
+          "rendered_ticks": 5
+        },
+        "stop_all_barrier": false,
+        "output_inhibited": false,
+        "condition_changes": [
+          {
+            "change": "stop",
+            "slot": 2,
+            "handle": 4,
+            "definition": null
+          },
+          {
+            "change": "start",
+            "slot": 2,
+            "handle": 6,
+            "definition": {
+              "kind": "inertia",
+              "kind_id": 11,
+              "common": {
+                "duration_us": 4294967295,
+                "start_delay_us": 0,
+                "sample_period_us": 0,
+                "gain": 10000,
+                "direction": 10000,
+                "axis_identifier": 0,
+                "envelope": null
+              },
+              "offset": 0,
+              "positive_coefficient": 4998,
+              "negative_coefficient": -4998,
+              "positive_saturation": 0,
+              "negative_saturation": 0,
+              "dead_band": 0
+            }
+          }
+        ],
+        "has_active_effects": true,
+        "runtime_settings": {
+          "range_degrees": 900,
+          "master_gain": 10000,
+          "periodic_gain": 5000,
+          "spring_gain": 10000,
+          "damper_gain": 0,
+          "friction_gain": 10000,
+          "boundary_force": 3000,
+          "idle_autocenter": 0
+        }
+      }
+    },
+    {
+      "index": 21,
+      "t_us": 0,
+      "op": "set_runtime_settings",
+      "args": {
+        "settings": {
+          "range_degrees": 900,
+          "master_gain": 8000,
+          "periodic_gain": 5000,
+          "spring_gain": 2500,
+          "damper_gain": 3000,
+          "friction_gain": 4000,
+          "boundary_force": 3000,
+          "idle_autocenter": 0
+        }
+      },
+      "result": {
+        "engine_result": "ok"
+      }
+    },
+    {
+      "index": 22,
+      "t_us": 0,
+      "op": "render",
+      "args": {},
+      "output": {
+        "snapshot": {
+          "timestamp_us": 0,
+          "software_force": 2400,
+          "active_effect_count": 5,
+          "condition_slot_mask": 14,
+          "unclamped_peak": 4800,
+          "clipped_ticks": 0,
+          "rendered_ticks": 6
+        },
+        "stop_all_barrier": false,
+        "output_inhibited": false,
+        "condition_changes": [
+          {
+            "change": "update",
+            "slot": 1,
+            "handle": 3,
+            "definition": {
+              "kind": "spring",
+              "kind_id": 8,
+              "common": {
+                "duration_us": 4294967295,
+                "start_delay_us": 0,
+                "sample_period_us": 0,
+                "gain": 10000,
+                "direction": 10000,
+                "axis_identifier": 0,
+                "envelope": null
+              },
+              "offset": 1000,
+              "positive_coefficient": -1920,
+              "negative_coefficient": 960,
+              "positive_saturation": 720,
+              "negative_saturation": 560,
+              "dead_band": 500
+            }
+          },
+          {
+            "change": "update",
+            "slot": 3,
+            "handle": 5,
+            "definition": {
+              "kind": "friction",
+              "kind_id": 10,
+              "common": {
+                "duration_us": 4294967295,
+                "start_delay_us": 0,
+                "sample_period_us": 0,
+                "gain": 10000,
+                "direction": 10000,
+                "axis_identifier": 0,
+                "envelope": null
+              },
+              "offset": 0,
+              "positive_coefficient": -480,
+              "negative_coefficient": 240,
+              "positive_saturation": 240,
+              "negative_saturation": 480,
+              "dead_band": 0
+            }
+          },
+          {
+            "change": "update",
+            "slot": 2,
+            "handle": 6,
+            "definition": {
+              "kind": "inertia",
+              "kind_id": 11,
+              "common": {
+                "duration_us": 4294967295,
+                "start_delay_us": 0,
+                "sample_period_us": 0,
+                "gain": 10000,
+                "direction": 10000,
+                "axis_identifier": 0,
+                "envelope": null
+              },
+              "offset": 0,
+              "positive_coefficient": 3998,
+              "negative_coefficient": -3998,
+              "positive_saturation": 399,
+              "negative_saturation": 799,
+              "dead_band": 0
+            }
+          }
+        ],
+        "has_active_effects": true,
+        "runtime_settings": {
+          "range_degrees": 900,
+          "master_gain": 8000,
+          "periodic_gain": 5000,
+          "spring_gain": 2500,
+          "damper_gain": 3000,
+          "friction_gain": 4000,
+          "boundary_force": 3000,
+          "idle_autocenter": 0
+        }
+      }
+    }
+  ]
+}

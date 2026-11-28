@@ -1,0 +1,245 @@
+{
+  "description": "Semantic content the Rust loader must produce from profiles.v1.sample.json. Timestamps are RFC 3339 UTC with up to 7 fractional digits (100 ns ticks); trailing fractional zeros removed.",
+  "schema_version": 1,
+  "wheels": [
+    {
+      "configuration_id": "3c6a7f2e-9b1d-4e58-a1c4-5d2e8f0b7a13",
+      "model": {
+        "name": "driving_force_g_t",
+        "value": 2
+      },
+      "version_number": 4865,
+      "display_name": "Driving Force GT",
+      "has_identity_conflict": false,
+      "aliases": [
+        "container:6f1d2b3a-4c5e-11ef-9a1b-0800200c9a66",
+        "location:PCIROOT(0)#PCI(1400)#USBROOT(0)#USB(3)",
+        "parent:USB\\VID_046D&PID_C29A\\6&1A2B3C4D&0&2"
+      ],
+      "alias_hashes": [
+        "3E8735ED0B16495769D10FAE3AFAD0361A358C5857853DA9636C1A00AAFBB121",
+        "61781D4286CB11889E899B2110DDBE9B34FF44909EE7D72AD86BC084DC878D3D",
+        "261C05958B63EF7CB0495247B327BDD4F39B56BDC3275AA97B68034F799FE18E"
+      ],
+      "default_settings": {
+        "range_degrees": 540,
+        "master_percent": 85,
+        "periodic_percent": 70,
+        "spring_percent": 60,
+        "damper_percent": 40,
+        "friction_percent": 25,
+        "idle_autocenter_percent": 15,
+        "soft_stop_enabled": true,
+        "soft_stop_percent": 45
+      },
+      "default_runtime_settings": {
+        "range_degrees": 540,
+        "master_gain": 8500,
+        "periodic_gain": 7000,
+        "spring_gain": 6000,
+        "damper_gain": 4000,
+        "friction_gain": 2500,
+        "boundary_force": 4500,
+        "idle_autocenter": 1500
+      },
+      "profiles_in_file_order": [
+        {
+          "id": "11111111-2222-4333-8444-555555555501",
+          "name": "Rally Example",
+          "executable_path": "C:\\Games\\Example\\rally.exe",
+          "product_name": "Rally Example",
+          "publisher": "Example Studio",
+          "settings": {
+            "range_degrees": 900,
+            "master_percent": 100,
+            "periodic_percent": 80,
+            "spring_percent": 50,
+            "damper_percent": 30,
+            "friction_percent": 20,
+            "idle_autocenter_percent": 0,
+            "soft_stop_enabled": true,
+            "soft_stop_percent": 30
+          },
+          "runtime_settings": {
+            "range_degrees": 900,
+            "master_gain": 10000,
+            "periodic_gain": 8000,
+            "spring_gain": 5000,
+            "damper_gain": 3000,
+            "friction_gain": 2000,
+            "boundary_force": 3000,
+            "idle_autocenter": 0
+          },
+          "created_at": "2026-03-01T12:00:00.1234567Z",
+          "updated_at": "2026-03-02T08:30:15Z",
+          "last_used_at": "2026-03-05T19:45:00.5Z"
+        },
+        {
+          "id": "11111111-2222-4333-8444-555555555502",
+          "name": "Circuit Example",
+          "executable_path": "C:\\Games\\Circuit\\circuit.exe",
+          "product_name": "Circuit Example",
+          "publisher": "Example Publisher",
+          "settings": {
+            "range_degrees": 540,
+            "master_percent": 75,
+            "periodic_percent": 60,
+            "spring_percent": 100,
+            "damper_percent": 45,
+            "friction_percent": 35,
+            "idle_autocenter_percent": 10,
+            "soft_stop_enabled": false,
+            "soft_stop_percent": 60
+          },
+          "runtime_settings": {
+            "range_degrees": 540,
+            "master_gain": 7500,
+            "periodic_gain": 6000,
+            "spring_gain": 10000,
+            "damper_gain": 4500,
+            "friction_gain": 3500,
+            "boundary_force": 0,
+            "idle_autocenter": 1000
+          },
+          "created_at": "2026-03-03T10:00:00Z",
+          "updated_at": "2026-03-03T10:00:00Z",
+          "last_used_at": null
+        },
+        {
+          "id": "11111111-2222-4333-8444-555555555503",
+          "name": "Truck Example",
+          "executable_path": "D:\\Steam\\steamapps\\common\\Truck Example\\bin\\win_x64\\truck.exe",
+          "product_name": "Truck Example",
+          "publisher": "",
+          "settings": {
+            "range_degrees": 270,
+            "master_percent": 50,
+            "periodic_percent": 50,
+            "spring_percent": 50,
+            "damper_percent": 50,
+            "friction_percent": 50,
+            "idle_autocenter_percent": 50,
+            "soft_stop_enabled": true,
+            "soft_stop_percent": 100
+          },
+          "runtime_settings": {
+            "range_degrees": 270,
+            "master_gain": 5000,
+            "periodic_gain": 5000,
+            "spring_gain": 5000,
+            "damper_gain": 5000,
+            "friction_gain": 5000,
+            "boundary_force": 10000,
+            "idle_autocenter": 5000
+          },
+          "created_at": "2026-03-04T23:59:59.9999999Z",
+          "updated_at": "2026-03-06T00:00:00.0000001Z",
+          "last_used_at": "2026-03-06T00:00:01Z"
+        }
+      ],
+      "profiles_sorted_by_name": [
+        "Circuit Example",
+        "Rally Example",
+        "Truck Example"
+      ]
+    },
+    {
+      "configuration_id": "b5e0d4c3-2a19-4f67-8e3d-1c9b0a7f6e25",
+      "model": {
+        "name": "driving_force_pro",
+        "value": 0
+      },
+      "version_number": 4097,
+      "display_name": "Driving Force Pro",
+      "has_identity_conflict": false,
+      "aliases": [
+        "container:9e8d7c6b-5a49-11ef-8f7e-0800200c9a66",
+        "parent:USB\\VID_046D&PID_C298\\5&3F2E1D0C&0&4"
+      ],
+      "alias_hashes": [
+        "2DA11F623C55D20D63149A1BC33022058957D776625A9CD2C3AE04CB2D43BD16",
+        "C44C928724C0A61FC0817CE7727E81CB1B4713AA0AC5CF4E9005F39031418893"
+      ],
+      "default_settings": {
+        "range_degrees": 200,
+        "master_percent": 90,
+        "periodic_percent": 100,
+        "spring_percent": 80,
+        "damper_percent": 50,
+        "friction_percent": 50,
+        "idle_autocenter_percent": 0,
+        "soft_stop_enabled": false,
+        "soft_stop_percent": 30
+      },
+      "default_runtime_settings": {
+        "range_degrees": 200,
+        "master_gain": 9000,
+        "periodic_gain": 10000,
+        "spring_gain": 8000,
+        "damper_gain": 5000,
+        "friction_gain": 5000,
+        "boundary_force": 0,
+        "idle_autocenter": 0
+      },
+      "profiles_in_file_order": [
+        {
+          "id": "11111111-2222-4333-8444-555555555504",
+          "name": "Classic Example",
+          "executable_path": "C:\\Games\\Classic\\classic.exe",
+          "product_name": "Classic Example",
+          "publisher": "Retro Example",
+          "settings": {
+            "range_degrees": 900,
+            "master_percent": 100,
+            "periodic_percent": 100,
+            "spring_percent": 100,
+            "damper_percent": 100,
+            "friction_percent": 100,
+            "idle_autocenter_percent": 0,
+            "soft_stop_enabled": true,
+            "soft_stop_percent": 30
+          },
+          "runtime_settings": {
+            "range_degrees": 900,
+            "master_gain": 10000,
+            "periodic_gain": 10000,
+            "spring_gain": 10000,
+            "damper_gain": 10000,
+            "friction_gain": 10000,
+            "boundary_force": 3000,
+            "idle_autocenter": 0
+          },
+          "created_at": "2026-02-10T09:00:00Z",
+          "updated_at": "2026-02-11T09:00:00Z",
+          "last_used_at": "2026-02-12T09:00:00Z"
+        }
+      ],
+      "profiles_sorted_by_name": [
+        "Classic Example"
+      ]
+    }
+  ],
+  "recent_applications_newest_first": [
+    {
+      "executable_path": "C:\\Games\\Example\\rally.exe",
+      "executable_name": "rally.exe",
+      "product_name": "Rally Example",
+      "publisher": "Example Studio",
+      "last_seen_at": "2026-03-05T19:45:00.5Z"
+    },
+    {
+      "executable_path": "D:\\Steam\\steamapps\\common\\Truck Example\\bin\\win_x64\\truck.exe",
+      "executable_name": "truck.exe",
+      "product_name": "Truck Example",
+      "publisher": "",
+      "last_seen_at": "2026-03-04T21:00:00Z"
+    },
+    {
+      "executable_path": "C:\\Games\\Unprofiled\\unprofiled.exe",
+      "executable_name": "unprofiled.exe",
+      "product_name": "",
+      "publisher": "",
+      "last_seen_at": "2026-03-01T07:00:00Z"
+    }
+  ]
+}

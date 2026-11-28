@@ -1,0 +1,156 @@
+{
+  "schemaVersion": 1,
+  "wheels": [
+    {
+      "configurationId": "3c6a7f2e-9b1d-4e58-a1c4-5d2e8f0b7a13",
+      "model": 2,
+      "versionNumber": 4865,
+      "displayName": "Driving Force GT",
+      "aliasHashes": [
+        "3E8735ED0B16495769D10FAE3AFAD0361A358C5857853DA9636C1A00AAFBB121",
+        "61781D4286CB11889E899B2110DDBE9B34FF44909EE7D72AD86BC084DC878D3D",
+        "261C05958B63EF7CB0495247B327BDD4F39B56BDC3275AA97B68034F799FE18E"
+      ],
+      "defaultSettings": {
+        "rangeDegrees": 540,
+        "masterPercent": 85,
+        "periodicPercent": 70,
+        "springPercent": 60,
+        "damperPercent": 40,
+        "frictionPercent": 25,
+        "idleAutocenterPercent": 15,
+        "softStopEnabled": true,
+        "softStopPercent": 45
+      },
+      "profiles": [
+        {
+          "id": "11111111-2222-4333-8444-555555555501",
+          "name": "Rally Example",
+          "executablePath": "C:\\Games\\Example\\rally.exe",
+          "productName": "Rally Example",
+          "publisher": "Example Studio",
+          "settings": {
+            "rangeDegrees": 900,
+            "masterPercent": 100,
+            "periodicPercent": 80,
+            "springPercent": 50,
+            "damperPercent": 30,
+            "frictionPercent": 20,
+            "idleAutocenterPercent": 0,
+            "softStopEnabled": true,
+            "softStopPercent": 30
+          },
+          "createdAt": "2026-03-01T12:00:00.1234567+00:00",
+          "updatedAt": "2026-03-02T08:30:15+00:00",
+          "lastUsedAt": "2026-03-05T19:45:00.5+00:00"
+        },
+        {
+          "id": "11111111-2222-4333-8444-555555555502",
+          "name": "Circuit Example",
+          "executablePath": "C:\\Games\\Circuit\\circuit.exe",
+          "productName": "Circuit Example",
+          "publisher": "Example Publisher",
+          "settings": {
+            "rangeDegrees": 540,
+            "masterPercent": 75,
+            "periodicPercent": 60,
+            "springPercent": 100,
+            "damperPercent": 45,
+            "frictionPercent": 35,
+            "idleAutocenterPercent": 10,
+            "softStopEnabled": false,
+            "softStopPercent": 60
+          },
+          "createdAt": "2026-03-03T10:00:00+00:00",
+          "updatedAt": "2026-03-03T10:00:00+00:00",
+          "lastUsedAt": null
+        },
+        {
+          "id": "11111111-2222-4333-8444-555555555503",
+          "name": "Truck Example",
+          "executablePath": "D:\\Steam\\steamapps\\common\\Truck Example\\bin\\win_x64\\truck.exe",
+          "productName": "Truck Example",
+          "publisher": "",
+          "settings": {
+            "rangeDegrees": 270,
+            "masterPercent": 50,
+            "periodicPercent": 50,
+            "springPercent": 50,
+            "damperPercent": 50,
+            "frictionPercent": 50,
+            "idleAutocenterPercent": 50,
+            "softStopEnabled": true,
+            "softStopPercent": 100
+          },
+          "createdAt": "2026-03-04T23:59:59.9999999+00:00",
+          "updatedAt": "2026-03-06T00:00:00.0000001+00:00",
+          "lastUsedAt": "2026-03-06T00:00:01+00:00"
+        }
+      ]
+    },
+    {
+      "configurationId": "b5e0d4c3-2a19-4f67-8e3d-1c9b0a7f6e25",
+      "model": 0,
+      "versionNumber": 4097,
+      "displayName": "Driving Force Pro",
+      "aliasHashes": [
+        "2DA11F623C55D20D63149A1BC33022058957D776625A9CD2C3AE04CB2D43BD16",
+        "C44C928724C0A61FC0817CE7727E81CB1B4713AA0AC5CF4E9005F39031418893"
+      ],
+      "defaultSettings": {
+        "rangeDegrees": 200,
+        "masterPercent": 90,
+        "periodicPercent": 100,
+        "springPercent": 80,
+        "damperPercent": 50,
+        "frictionPercent": 50,
+        "idleAutocenterPercent": 0,
+        "softStopEnabled": false,
+        "softStopPercent": 30
+      },
+      "profiles": [
+        {
+          "id": "11111111-2222-4333-8444-555555555504",
+          "name": "Classic Example",
+          "executablePath": "C:\\Games\\Classic\\classic.exe",
+          "productName": "Classic Example",
+          "publisher": "Retro Example",
+          "settings": {
+            "rangeDegrees": 900,
+            "masterPercent": 100,
+            "periodicPercent": 100,
+            "springPercent": 100,
+            "damperPercent": 100,
+            "frictionPercent": 100,
+            "idleAutocenterPercent": 0,
+            "softStopEnabled": true,
+            "softStopPercent": 30
+          },
+          "createdAt": "2026-02-10T09:00:00+00:00",
+          "updatedAt": "2026-02-11T09:00:00+00:00",
+          "lastUsedAt": "2026-02-12T09:00:00+00:00"
+        }
+      ]
+    }
+  ],
+  "recentApplications": [
+    {
+      "executablePath": "C:\\Games\\Example\\rally.exe",
+      "productName": "Rally Example",
+      "publisher": "Example Studio",
+      "lastSeenAt": "2026-03-05T19:45:00.5+00:00"
+    },
+    {
+      "executablePath": "D:\\Steam\\steamapps\\common\\Truck Example\\bin\\win_x64\\truck.exe",
+      "productName": "Truck Example",
+      "publisher": "",
+      "lastSeenAt": "2026-03-04T21:00:00+00:00"
+    },
+    {
+      "executablePath": "C:\\Games\\Unprofiled\\unprofiled.exe",
+      "productName": "",
+      "publisher": "",
+      "lastSeenAt": "2026-03-01T07:00:00+00:00"
+    }
+  ]
+}

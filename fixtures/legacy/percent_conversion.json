@@ -1,0 +1,2750 @@
+{
+  "description": "WheelTuningSettings <-> RuntimeSettings conversion (src/LogiControl.Protocol/ControlModels.cs). percent->gain is checked(percent*100); gain->percent is clamp(round_half_to_even(gain/100.0), 0, 100).",
+  "default_tuning": {
+    "range_degrees": 900,
+    "master_percent": 100,
+    "periodic_percent": 100,
+    "spring_percent": 100,
+    "damper_percent": 100,
+    "friction_percent": 100,
+    "idle_autocenter_percent": 0,
+    "soft_stop_enabled": true,
+    "soft_stop_percent": 30
+  },
+  "default_runtime": {
+    "range_degrees": 900,
+    "master_gain": 10000,
+    "periodic_gain": 10000,
+    "spring_gain": 10000,
+    "damper_gain": 10000,
+    "friction_gain": 10000,
+    "boundary_force": 3000,
+    "idle_autocenter": 0
+  },
+  "default_remembered_soft_stop_percent": 30,
+  "percent_to_gain": [
+    {
+      "percent": -2147483648,
+      "gain": null,
+      "error": {
+        "type": "System.OverflowException",
+        "message": "Arithmetic operation resulted in an overflow."
+      }
+    },
+    {
+      "percent": -21474837,
+      "gain": null,
+      "error": {
+        "type": "System.OverflowException",
+        "message": "Arithmetic operation resulted in an overflow."
+      }
+    },
+    {
+      "percent": -21474836,
+      "gain": -2147483600,
+      "error": null
+    },
+    {
+      "percent": -1,
+      "gain": -100,
+      "error": null
+    },
+    {
+      "percent": 0,
+      "gain": 0,
+      "error": null
+    },
+    {
+      "percent": 1,
+      "gain": 100,
+      "error": null
+    },
+    {
+      "percent": 2,
+      "gain": 200,
+      "error": null
+    },
+    {
+      "percent": 29,
+      "gain": 2900,
+      "error": null
+    },
+    {
+      "percent": 30,
+      "gain": 3000,
+      "error": null
+    },
+    {
+      "percent": 49,
+      "gain": 4900,
+      "error": null
+    },
+    {
+      "percent": 50,
+      "gain": 5000,
+      "error": null
+    },
+    {
+      "percent": 51,
+      "gain": 5100,
+      "error": null
+    },
+    {
+      "percent": 99,
+      "gain": 9900,
+      "error": null
+    },
+    {
+      "percent": 100,
+      "gain": 10000,
+      "error": null
+    },
+    {
+      "percent": 101,
+      "gain": 10100,
+      "error": null
+    },
+    {
+      "percent": 150,
+      "gain": 15000,
+      "error": null
+    },
+    {
+      "percent": 1000,
+      "gain": 100000,
+      "error": null
+    },
+    {
+      "percent": 21474836,
+      "gain": 2147483600,
+      "error": null
+    },
+    {
+      "percent": 21474837,
+      "gain": null,
+      "error": {
+        "type": "System.OverflowException",
+        "message": "Arithmetic operation resulted in an overflow."
+      }
+    },
+    {
+      "percent": 2147483647,
+      "gain": null,
+      "error": {
+        "type": "System.OverflowException",
+        "message": "Arithmetic operation resulted in an overflow."
+      }
+    }
+  ],
+  "gain_to_percent": [
+    {
+      "gain": -2147483648,
+      "percent": 0
+    },
+    {
+      "gain": -1000000,
+      "percent": 0
+    },
+    {
+      "gain": -151,
+      "percent": 0
+    },
+    {
+      "gain": -150,
+      "percent": 0
+    },
+    {
+      "gain": -149,
+      "percent": 0
+    },
+    {
+      "gain": -51,
+      "percent": 0
+    },
+    {
+      "gain": -50,
+      "percent": 0
+    },
+    {
+      "gain": -49,
+      "percent": 0
+    },
+    {
+      "gain": -1,
+      "percent": 0
+    },
+    {
+      "gain": 0,
+      "percent": 0
+    },
+    {
+      "gain": 1,
+      "percent": 0
+    },
+    {
+      "gain": 49,
+      "percent": 0
+    },
+    {
+      "gain": 50,
+      "percent": 0
+    },
+    {
+      "gain": 51,
+      "percent": 1
+    },
+    {
+      "gain": 100,
+      "percent": 1
+    },
+    {
+      "gain": 149,
+      "percent": 1
+    },
+    {
+      "gain": 150,
+      "percent": 2
+    },
+    {
+      "gain": 151,
+      "percent": 2
+    },
+    {
+      "gain": 200,
+      "percent": 2
+    },
+    {
+      "gain": 249,
+      "percent": 2
+    },
+    {
+      "gain": 250,
+      "percent": 2
+    },
+    {
+      "gain": 251,
+      "percent": 3
+    },
+    {
+      "gain": 300,
+      "percent": 3
+    },
+    {
+      "gain": 350,
+      "percent": 4
+    },
+    {
+      "gain": 400,
+      "percent": 4
+    },
+    {
+      "gain": 450,
+      "percent": 4
+    },
+    {
+      "gain": 500,
+      "percent": 5
+    },
+    {
+      "gain": 550,
+      "percent": 6
+    },
+    {
+      "gain": 600,
+      "percent": 6
+    },
+    {
+      "gain": 650,
+      "percent": 6
+    },
+    {
+      "gain": 700,
+      "percent": 7
+    },
+    {
+      "gain": 750,
+      "percent": 8
+    },
+    {
+      "gain": 800,
+      "percent": 8
+    },
+    {
+      "gain": 850,
+      "percent": 8
+    },
+    {
+      "gain": 900,
+      "percent": 9
+    },
+    {
+      "gain": 950,
+      "percent": 10
+    },
+    {
+      "gain": 1000,
+      "percent": 10
+    },
+    {
+      "gain": 1050,
+      "percent": 10
+    },
+    {
+      "gain": 1100,
+      "percent": 11
+    },
+    {
+      "gain": 1150,
+      "percent": 12
+    },
+    {
+      "gain": 1200,
+      "percent": 12
+    },
+    {
+      "gain": 1250,
+      "percent": 12
+    },
+    {
+      "gain": 1300,
+      "percent": 13
+    },
+    {
+      "gain": 1350,
+      "percent": 14
+    },
+    {
+      "gain": 1400,
+      "percent": 14
+    },
+    {
+      "gain": 1450,
+      "percent": 14
+    },
+    {
+      "gain": 1500,
+      "percent": 15
+    },
+    {
+      "gain": 1550,
+      "percent": 16
+    },
+    {
+      "gain": 1600,
+      "percent": 16
+    },
+    {
+      "gain": 1650,
+      "percent": 16
+    },
+    {
+      "gain": 1700,
+      "percent": 17
+    },
+    {
+      "gain": 1750,
+      "percent": 18
+    },
+    {
+      "gain": 1800,
+      "percent": 18
+    },
+    {
+      "gain": 1850,
+      "percent": 18
+    },
+    {
+      "gain": 1900,
+      "percent": 19
+    },
+    {
+      "gain": 1950,
+      "percent": 20
+    },
+    {
+      "gain": 2000,
+      "percent": 20
+    },
+    {
+      "gain": 2050,
+      "percent": 20
+    },
+    {
+      "gain": 2100,
+      "percent": 21
+    },
+    {
+      "gain": 2150,
+      "percent": 22
+    },
+    {
+      "gain": 2200,
+      "percent": 22
+    },
+    {
+      "gain": 2250,
+      "percent": 22
+    },
+    {
+      "gain": 2300,
+      "percent": 23
+    },
+    {
+      "gain": 2350,
+      "percent": 24
+    },
+    {
+      "gain": 2400,
+      "percent": 24
+    },
+    {
+      "gain": 2450,
+      "percent": 24
+    },
+    {
+      "gain": 2500,
+      "percent": 25
+    },
+    {
+      "gain": 2550,
+      "percent": 26
+    },
+    {
+      "gain": 2600,
+      "percent": 26
+    },
+    {
+      "gain": 2650,
+      "percent": 26
+    },
+    {
+      "gain": 2700,
+      "percent": 27
+    },
+    {
+      "gain": 2750,
+      "percent": 28
+    },
+    {
+      "gain": 2800,
+      "percent": 28
+    },
+    {
+      "gain": 2850,
+      "percent": 28
+    },
+    {
+      "gain": 2900,
+      "percent": 29
+    },
+    {
+      "gain": 2949,
+      "percent": 29
+    },
+    {
+      "gain": 2950,
+      "percent": 30
+    },
+    {
+      "gain": 2951,
+      "percent": 30
+    },
+    {
+      "gain": 3000,
+      "percent": 30
+    },
+    {
+      "gain": 3050,
+      "percent": 30
+    },
+    {
+      "gain": 3100,
+      "percent": 31
+    },
+    {
+      "gain": 3150,
+      "percent": 32
+    },
+    {
+      "gain": 3200,
+      "percent": 32
+    },
+    {
+      "gain": 3250,
+      "percent": 32
+    },
+    {
+      "gain": 3300,
+      "percent": 33
+    },
+    {
+      "gain": 3333,
+      "percent": 33
+    },
+    {
+      "gain": 3350,
+      "percent": 34
+    },
+    {
+      "gain": 3400,
+      "percent": 34
+    },
+    {
+      "gain": 3450,
+      "percent": 34
+    },
+    {
+      "gain": 3500,
+      "percent": 35
+    },
+    {
+      "gain": 3550,
+      "percent": 36
+    },
+    {
+      "gain": 3600,
+      "percent": 36
+    },
+    {
+      "gain": 3650,
+      "percent": 36
+    },
+    {
+      "gain": 3700,
+      "percent": 37
+    },
+    {
+      "gain": 3750,
+      "percent": 38
+    },
+    {
+      "gain": 3800,
+      "percent": 38
+    },
+    {
+      "gain": 3850,
+      "percent": 38
+    },
+    {
+      "gain": 3900,
+      "percent": 39
+    },
+    {
+      "gain": 3950,
+      "percent": 40
+    },
+    {
+      "gain": 4000,
+      "percent": 40
+    },
+    {
+      "gain": 4050,
+      "percent": 40
+    },
+    {
+      "gain": 4100,
+      "percent": 41
+    },
+    {
+      "gain": 4150,
+      "percent": 42
+    },
+    {
+      "gain": 4200,
+      "percent": 42
+    },
+    {
+      "gain": 4250,
+      "percent": 42
+    },
+    {
+      "gain": 4300,
+      "percent": 43
+    },
+    {
+      "gain": 4350,
+      "percent": 44
+    },
+    {
+      "gain": 4400,
+      "percent": 44
+    },
+    {
+      "gain": 4450,
+      "percent": 44
+    },
+    {
+      "gain": 4500,
+      "percent": 45
+    },
+    {
+      "gain": 4550,
+      "percent": 46
+    },
+    {
+      "gain": 4600,
+      "percent": 46
+    },
+    {
+      "gain": 4650,
+      "percent": 46
+    },
+    {
+      "gain": 4700,
+      "percent": 47
+    },
+    {
+      "gain": 4750,
+      "percent": 48
+    },
+    {
+      "gain": 4800,
+      "percent": 48
+    },
+    {
+      "gain": 4850,
+      "percent": 48
+    },
+    {
+      "gain": 4900,
+      "percent": 49
+    },
+    {
+      "gain": 4950,
+      "percent": 50
+    },
+    {
+      "gain": 5000,
+      "percent": 50
+    },
+    {
+      "gain": 5050,
+      "percent": 50
+    },
+    {
+      "gain": 5100,
+      "percent": 51
+    },
+    {
+      "gain": 5150,
+      "percent": 52
+    },
+    {
+      "gain": 5200,
+      "percent": 52
+    },
+    {
+      "gain": 5250,
+      "percent": 52
+    },
+    {
+      "gain": 5300,
+      "percent": 53
+    },
+    {
+      "gain": 5350,
+      "percent": 54
+    },
+    {
+      "gain": 5400,
+      "percent": 54
+    },
+    {
+      "gain": 5450,
+      "percent": 54
+    },
+    {
+      "gain": 5500,
+      "percent": 55
+    },
+    {
+      "gain": 5550,
+      "percent": 56
+    },
+    {
+      "gain": 5600,
+      "percent": 56
+    },
+    {
+      "gain": 5650,
+      "percent": 56
+    },
+    {
+      "gain": 5700,
+      "percent": 57
+    },
+    {
+      "gain": 5750,
+      "percent": 58
+    },
+    {
+      "gain": 5800,
+      "percent": 58
+    },
+    {
+      "gain": 5850,
+      "percent": 58
+    },
+    {
+      "gain": 5900,
+      "percent": 59
+    },
+    {
+      "gain": 5950,
+      "percent": 60
+    },
+    {
+      "gain": 6000,
+      "percent": 60
+    },
+    {
+      "gain": 6050,
+      "percent": 60
+    },
+    {
+      "gain": 6100,
+      "percent": 61
+    },
+    {
+      "gain": 6150,
+      "percent": 62
+    },
+    {
+      "gain": 6200,
+      "percent": 62
+    },
+    {
+      "gain": 6250,
+      "percent": 62
+    },
+    {
+      "gain": 6300,
+      "percent": 63
+    },
+    {
+      "gain": 6350,
+      "percent": 64
+    },
+    {
+      "gain": 6400,
+      "percent": 64
+    },
+    {
+      "gain": 6450,
+      "percent": 64
+    },
+    {
+      "gain": 6500,
+      "percent": 65
+    },
+    {
+      "gain": 6550,
+      "percent": 66
+    },
+    {
+      "gain": 6600,
+      "percent": 66
+    },
+    {
+      "gain": 6650,
+      "percent": 66
+    },
+    {
+      "gain": 6667,
+      "percent": 67
+    },
+    {
+      "gain": 6700,
+      "percent": 67
+    },
+    {
+      "gain": 6750,
+      "percent": 68
+    },
+    {
+      "gain": 6800,
+      "percent": 68
+    },
+    {
+      "gain": 6850,
+      "percent": 68
+    },
+    {
+      "gain": 6900,
+      "percent": 69
+    },
+    {
+      "gain": 6950,
+      "percent": 70
+    },
+    {
+      "gain": 7000,
+      "percent": 70
+    },
+    {
+      "gain": 7050,
+      "percent": 70
+    },
+    {
+      "gain": 7100,
+      "percent": 71
+    },
+    {
+      "gain": 7150,
+      "percent": 72
+    },
+    {
+      "gain": 7200,
+      "percent": 72
+    },
+    {
+      "gain": 7250,
+      "percent": 72
+    },
+    {
+      "gain": 7300,
+      "percent": 73
+    },
+    {
+      "gain": 7350,
+      "percent": 74
+    },
+    {
+      "gain": 7400,
+      "percent": 74
+    },
+    {
+      "gain": 7450,
+      "percent": 74
+    },
+    {
+      "gain": 7500,
+      "percent": 75
+    },
+    {
+      "gain": 7550,
+      "percent": 76
+    },
+    {
+      "gain": 7600,
+      "percent": 76
+    },
+    {
+      "gain": 7650,
+      "percent": 76
+    },
+    {
+      "gain": 7700,
+      "percent": 77
+    },
+    {
+      "gain": 7750,
+      "percent": 78
+    },
+    {
+      "gain": 7800,
+      "percent": 78
+    },
+    {
+      "gain": 7850,
+      "percent": 78
+    },
+    {
+      "gain": 7900,
+      "percent": 79
+    },
+    {
+      "gain": 7950,
+      "percent": 80
+    },
+    {
+      "gain": 8000,
+      "percent": 80
+    },
+    {
+      "gain": 8050,
+      "percent": 80
+    },
+    {
+      "gain": 8100,
+      "percent": 81
+    },
+    {
+      "gain": 8150,
+      "percent": 82
+    },
+    {
+      "gain": 8200,
+      "percent": 82
+    },
+    {
+      "gain": 8250,
+      "percent": 82
+    },
+    {
+      "gain": 8300,
+      "percent": 83
+    },
+    {
+      "gain": 8350,
+      "percent": 84
+    },
+    {
+      "gain": 8400,
+      "percent": 84
+    },
+    {
+      "gain": 8450,
+      "percent": 84
+    },
+    {
+      "gain": 8500,
+      "percent": 85
+    },
+    {
+      "gain": 8550,
+      "percent": 86
+    },
+    {
+      "gain": 8600,
+      "percent": 86
+    },
+    {
+      "gain": 8650,
+      "percent": 86
+    },
+    {
+      "gain": 8700,
+      "percent": 87
+    },
+    {
+      "gain": 8750,
+      "percent": 88
+    },
+    {
+      "gain": 8800,
+      "percent": 88
+    },
+    {
+      "gain": 8850,
+      "percent": 88
+    },
+    {
+      "gain": 8900,
+      "percent": 89
+    },
+    {
+      "gain": 8950,
+      "percent": 90
+    },
+    {
+      "gain": 9000,
+      "percent": 90
+    },
+    {
+      "gain": 9050,
+      "percent": 90
+    },
+    {
+      "gain": 9100,
+      "percent": 91
+    },
+    {
+      "gain": 9150,
+      "percent": 92
+    },
+    {
+      "gain": 9200,
+      "percent": 92
+    },
+    {
+      "gain": 9250,
+      "percent": 92
+    },
+    {
+      "gain": 9300,
+      "percent": 93
+    },
+    {
+      "gain": 9350,
+      "percent": 94
+    },
+    {
+      "gain": 9400,
+      "percent": 94
+    },
+    {
+      "gain": 9450,
+      "percent": 94
+    },
+    {
+      "gain": 9500,
+      "percent": 95
+    },
+    {
+      "gain": 9550,
+      "percent": 96
+    },
+    {
+      "gain": 9600,
+      "percent": 96
+    },
+    {
+      "gain": 9650,
+      "percent": 96
+    },
+    {
+      "gain": 9700,
+      "percent": 97
+    },
+    {
+      "gain": 9750,
+      "percent": 98
+    },
+    {
+      "gain": 9800,
+      "percent": 98
+    },
+    {
+      "gain": 9850,
+      "percent": 98
+    },
+    {
+      "gain": 9900,
+      "percent": 99
+    },
+    {
+      "gain": 9949,
+      "percent": 99
+    },
+    {
+      "gain": 9950,
+      "percent": 100
+    },
+    {
+      "gain": 9951,
+      "percent": 100
+    },
+    {
+      "gain": 9999,
+      "percent": 100
+    },
+    {
+      "gain": 10000,
+      "percent": 100
+    },
+    {
+      "gain": 10049,
+      "percent": 100
+    },
+    {
+      "gain": 10050,
+      "percent": 100
+    },
+    {
+      "gain": 10051,
+      "percent": 100
+    },
+    {
+      "gain": 10149,
+      "percent": 100
+    },
+    {
+      "gain": 10150,
+      "percent": 100
+    },
+    {
+      "gain": 10151,
+      "percent": 100
+    },
+    {
+      "gain": 20000,
+      "percent": 100
+    },
+    {
+      "gain": 1000000,
+      "percent": 100
+    },
+    {
+      "gain": 2147483647,
+      "percent": 100
+    }
+  ],
+  "soft_stop_from_boundary_force": [
+    {
+      "boundary_force": -2147483648,
+      "remembered_soft_stop_percent": -5,
+      "soft_stop_enabled": false,
+      "soft_stop_percent": 0
+    },
+    {
+      "boundary_force": -2147483648,
+      "remembered_soft_stop_percent": 0,
+      "soft_stop_enabled": false,
+      "soft_stop_percent": 0
+    },
+    {
+      "boundary_force": -2147483648,
+      "remembered_soft_stop_percent": 30,
+      "soft_stop_enabled": false,
+      "soft_stop_percent": 30
+    },
+    {
+      "boundary_force": -2147483648,
+      "remembered_soft_stop_percent": 55,
+      "soft_stop_enabled": false,
+      "soft_stop_percent": 55
+    },
+    {
+      "boundary_force": -2147483648,
+      "remembered_soft_stop_percent": 100,
+      "soft_stop_enabled": false,
+      "soft_stop_percent": 100
+    },
+    {
+      "boundary_force": -2147483648,
+      "remembered_soft_stop_percent": 101,
+      "soft_stop_enabled": false,
+      "soft_stop_percent": 100
+    },
+    {
+      "boundary_force": -1,
+      "remembered_soft_stop_percent": -5,
+      "soft_stop_enabled": false,
+      "soft_stop_percent": 0
+    },
+    {
+      "boundary_force": -1,
+      "remembered_soft_stop_percent": 0,
+      "soft_stop_enabled": false,
+      "soft_stop_percent": 0
+    },
+    {
+      "boundary_force": -1,
+      "remembered_soft_stop_percent": 30,
+      "soft_stop_enabled": false,
+      "soft_stop_percent": 30
+    },
+    {
+      "boundary_force": -1,
+      "remembered_soft_stop_percent": 55,
+      "soft_stop_enabled": false,
+      "soft_stop_percent": 55
+    },
+    {
+      "boundary_force": -1,
+      "remembered_soft_stop_percent": 100,
+      "soft_stop_enabled": false,
+      "soft_stop_percent": 100
+    },
+    {
+      "boundary_force": -1,
+      "remembered_soft_stop_percent": 101,
+      "soft_stop_enabled": false,
+      "soft_stop_percent": 100
+    },
+    {
+      "boundary_force": 0,
+      "remembered_soft_stop_percent": -5,
+      "soft_stop_enabled": false,
+      "soft_stop_percent": 0
+    },
+    {
+      "boundary_force": 0,
+      "remembered_soft_stop_percent": 0,
+      "soft_stop_enabled": false,
+      "soft_stop_percent": 0
+    },
+    {
+      "boundary_force": 0,
+      "remembered_soft_stop_percent": 30,
+      "soft_stop_enabled": false,
+      "soft_stop_percent": 30
+    },
+    {
+      "boundary_force": 0,
+      "remembered_soft_stop_percent": 55,
+      "soft_stop_enabled": false,
+      "soft_stop_percent": 55
+    },
+    {
+      "boundary_force": 0,
+      "remembered_soft_stop_percent": 100,
+      "soft_stop_enabled": false,
+      "soft_stop_percent": 100
+    },
+    {
+      "boundary_force": 0,
+      "remembered_soft_stop_percent": 101,
+      "soft_stop_enabled": false,
+      "soft_stop_percent": 100
+    },
+    {
+      "boundary_force": 1,
+      "remembered_soft_stop_percent": -5,
+      "soft_stop_enabled": true,
+      "soft_stop_percent": 0
+    },
+    {
+      "boundary_force": 1,
+      "remembered_soft_stop_percent": 0,
+      "soft_stop_enabled": true,
+      "soft_stop_percent": 0
+    },
+    {
+      "boundary_force": 1,
+      "remembered_soft_stop_percent": 30,
+      "soft_stop_enabled": true,
+      "soft_stop_percent": 0
+    },
+    {
+      "boundary_force": 1,
+      "remembered_soft_stop_percent": 55,
+      "soft_stop_enabled": true,
+      "soft_stop_percent": 0
+    },
+    {
+      "boundary_force": 1,
+      "remembered_soft_stop_percent": 100,
+      "soft_stop_enabled": true,
+      "soft_stop_percent": 0
+    },
+    {
+      "boundary_force": 1,
+      "remembered_soft_stop_percent": 101,
+      "soft_stop_enabled": true,
+      "soft_stop_percent": 0
+    },
+    {
+      "boundary_force": 49,
+      "remembered_soft_stop_percent": -5,
+      "soft_stop_enabled": true,
+      "soft_stop_percent": 0
+    },
+    {
+      "boundary_force": 49,
+      "remembered_soft_stop_percent": 0,
+      "soft_stop_enabled": true,
+      "soft_stop_percent": 0
+    },
+    {
+      "boundary_force": 49,
+      "remembered_soft_stop_percent": 30,
+      "soft_stop_enabled": true,
+      "soft_stop_percent": 0
+    },
+    {
+      "boundary_force": 49,
+      "remembered_soft_stop_percent": 55,
+      "soft_stop_enabled": true,
+      "soft_stop_percent": 0
+    },
+    {
+      "boundary_force": 49,
+      "remembered_soft_stop_percent": 100,
+      "soft_stop_enabled": true,
+      "soft_stop_percent": 0
+    },
+    {
+      "boundary_force": 49,
+      "remembered_soft_stop_percent": 101,
+      "soft_stop_enabled": true,
+      "soft_stop_percent": 0
+    },
+    {
+      "boundary_force": 50,
+      "remembered_soft_stop_percent": -5,
+      "soft_stop_enabled": true,
+      "soft_stop_percent": 0
+    },
+    {
+      "boundary_force": 50,
+      "remembered_soft_stop_percent": 0,
+      "soft_stop_enabled": true,
+      "soft_stop_percent": 0
+    },
+    {
+      "boundary_force": 50,
+      "remembered_soft_stop_percent": 30,
+      "soft_stop_enabled": true,
+      "soft_stop_percent": 0
+    },
+    {
+      "boundary_force": 50,
+      "remembered_soft_stop_percent": 55,
+      "soft_stop_enabled": true,
+      "soft_stop_percent": 0
+    },
+    {
+      "boundary_force": 50,
+      "remembered_soft_stop_percent": 100,
+      "soft_stop_enabled": true,
+      "soft_stop_percent": 0
+    },
+    {
+      "boundary_force": 50,
+      "remembered_soft_stop_percent": 101,
+      "soft_stop_enabled": true,
+      "soft_stop_percent": 0
+    },
+    {
+      "boundary_force": 51,
+      "remembered_soft_stop_percent": -5,
+      "soft_stop_enabled": true,
+      "soft_stop_percent": 1
+    },
+    {
+      "boundary_force": 51,
+      "remembered_soft_stop_percent": 0,
+      "soft_stop_enabled": true,
+      "soft_stop_percent": 1
+    },
+    {
+      "boundary_force": 51,
+      "remembered_soft_stop_percent": 30,
+      "soft_stop_enabled": true,
+      "soft_stop_percent": 1
+    },
+    {
+      "boundary_force": 51,
+      "remembered_soft_stop_percent": 55,
+      "soft_stop_enabled": true,
+      "soft_stop_percent": 1
+    },
+    {
+      "boundary_force": 51,
+      "remembered_soft_stop_percent": 100,
+      "soft_stop_enabled": true,
+      "soft_stop_percent": 1
+    },
+    {
+      "boundary_force": 51,
+      "remembered_soft_stop_percent": 101,
+      "soft_stop_enabled": true,
+      "soft_stop_percent": 1
+    },
+    {
+      "boundary_force": 149,
+      "remembered_soft_stop_percent": -5,
+      "soft_stop_enabled": true,
+      "soft_stop_percent": 1
+    },
+    {
+      "boundary_force": 149,
+      "remembered_soft_stop_percent": 0,
+      "soft_stop_enabled": true,
+      "soft_stop_percent": 1
+    },
+    {
+      "boundary_force": 149,
+      "remembered_soft_stop_percent": 30,
+      "soft_stop_enabled": true,
+      "soft_stop_percent": 1
+    },
+    {
+      "boundary_force": 149,
+      "remembered_soft_stop_percent": 55,
+      "soft_stop_enabled": true,
+      "soft_stop_percent": 1
+    },
+    {
+      "boundary_force": 149,
+      "remembered_soft_stop_percent": 100,
+      "soft_stop_enabled": true,
+      "soft_stop_percent": 1
+    },
+    {
+      "boundary_force": 149,
+      "remembered_soft_stop_percent": 101,
+      "soft_stop_enabled": true,
+      "soft_stop_percent": 1
+    },
+    {
+      "boundary_force": 150,
+      "remembered_soft_stop_percent": -5,
+      "soft_stop_enabled": true,
+      "soft_stop_percent": 2
+    },
+    {
+      "boundary_force": 150,
+      "remembered_soft_stop_percent": 0,
+      "soft_stop_enabled": true,
+      "soft_stop_percent": 2
+    },
+    {
+      "boundary_force": 150,
+      "remembered_soft_stop_percent": 30,
+      "soft_stop_enabled": true,
+      "soft_stop_percent": 2
+    },
+    {
+      "boundary_force": 150,
+      "remembered_soft_stop_percent": 55,
+      "soft_stop_enabled": true,
+      "soft_stop_percent": 2
+    },
+    {
+      "boundary_force": 150,
+      "remembered_soft_stop_percent": 100,
+      "soft_stop_enabled": true,
+      "soft_stop_percent": 2
+    },
+    {
+      "boundary_force": 150,
+      "remembered_soft_stop_percent": 101,
+      "soft_stop_enabled": true,
+      "soft_stop_percent": 2
+    },
+    {
+      "boundary_force": 151,
+      "remembered_soft_stop_percent": -5,
+      "soft_stop_enabled": true,
+      "soft_stop_percent": 2
+    },
+    {
+      "boundary_force": 151,
+      "remembered_soft_stop_percent": 0,
+      "soft_stop_enabled": true,
+      "soft_stop_percent": 2
+    },
+    {
+      "boundary_force": 151,
+      "remembered_soft_stop_percent": 30,
+      "soft_stop_enabled": true,
+      "soft_stop_percent": 2
+    },
+    {
+      "boundary_force": 151,
+      "remembered_soft_stop_percent": 55,
+      "soft_stop_enabled": true,
+      "soft_stop_percent": 2
+    },
+    {
+      "boundary_force": 151,
+      "remembered_soft_stop_percent": 100,
+      "soft_stop_enabled": true,
+      "soft_stop_percent": 2
+    },
+    {
+      "boundary_force": 151,
+      "remembered_soft_stop_percent": 101,
+      "soft_stop_enabled": true,
+      "soft_stop_percent": 2
+    },
+    {
+      "boundary_force": 250,
+      "remembered_soft_stop_percent": -5,
+      "soft_stop_enabled": true,
+      "soft_stop_percent": 2
+    },
+    {
+      "boundary_force": 250,
+      "remembered_soft_stop_percent": 0,
+      "soft_stop_enabled": true,
+      "soft_stop_percent": 2
+    },
+    {
+      "boundary_force": 250,
+      "remembered_soft_stop_percent": 30,
+      "soft_stop_enabled": true,
+      "soft_stop_percent": 2
+    },
+    {
+      "boundary_force": 250,
+      "remembered_soft_stop_percent": 55,
+      "soft_stop_enabled": true,
+      "soft_stop_percent": 2
+    },
+    {
+      "boundary_force": 250,
+      "remembered_soft_stop_percent": 100,
+      "soft_stop_enabled": true,
+      "soft_stop_percent": 2
+    },
+    {
+      "boundary_force": 250,
+      "remembered_soft_stop_percent": 101,
+      "soft_stop_enabled": true,
+      "soft_stop_percent": 2
+    },
+    {
+      "boundary_force": 3000,
+      "remembered_soft_stop_percent": -5,
+      "soft_stop_enabled": true,
+      "soft_stop_percent": 30
+    },
+    {
+      "boundary_force": 3000,
+      "remembered_soft_stop_percent": 0,
+      "soft_stop_enabled": true,
+      "soft_stop_percent": 30
+    },
+    {
+      "boundary_force": 3000,
+      "remembered_soft_stop_percent": 30,
+      "soft_stop_enabled": true,
+      "soft_stop_percent": 30
+    },
+    {
+      "boundary_force": 3000,
+      "remembered_soft_stop_percent": 55,
+      "soft_stop_enabled": true,
+      "soft_stop_percent": 30
+    },
+    {
+      "boundary_force": 3000,
+      "remembered_soft_stop_percent": 100,
+      "soft_stop_enabled": true,
+      "soft_stop_percent": 30
+    },
+    {
+      "boundary_force": 3000,
+      "remembered_soft_stop_percent": 101,
+      "soft_stop_enabled": true,
+      "soft_stop_percent": 30
+    },
+    {
+      "boundary_force": 10000,
+      "remembered_soft_stop_percent": -5,
+      "soft_stop_enabled": true,
+      "soft_stop_percent": 100
+    },
+    {
+      "boundary_force": 10000,
+      "remembered_soft_stop_percent": 0,
+      "soft_stop_enabled": true,
+      "soft_stop_percent": 100
+    },
+    {
+      "boundary_force": 10000,
+      "remembered_soft_stop_percent": 30,
+      "soft_stop_enabled": true,
+      "soft_stop_percent": 100
+    },
+    {
+      "boundary_force": 10000,
+      "remembered_soft_stop_percent": 55,
+      "soft_stop_enabled": true,
+      "soft_stop_percent": 100
+    },
+    {
+      "boundary_force": 10000,
+      "remembered_soft_stop_percent": 100,
+      "soft_stop_enabled": true,
+      "soft_stop_percent": 100
+    },
+    {
+      "boundary_force": 10000,
+      "remembered_soft_stop_percent": 101,
+      "soft_stop_enabled": true,
+      "soft_stop_percent": 100
+    },
+    {
+      "boundary_force": 10050,
+      "remembered_soft_stop_percent": -5,
+      "soft_stop_enabled": true,
+      "soft_stop_percent": 100
+    },
+    {
+      "boundary_force": 10050,
+      "remembered_soft_stop_percent": 0,
+      "soft_stop_enabled": true,
+      "soft_stop_percent": 100
+    },
+    {
+      "boundary_force": 10050,
+      "remembered_soft_stop_percent": 30,
+      "soft_stop_enabled": true,
+      "soft_stop_percent": 100
+    },
+    {
+      "boundary_force": 10050,
+      "remembered_soft_stop_percent": 55,
+      "soft_stop_enabled": true,
+      "soft_stop_percent": 100
+    },
+    {
+      "boundary_force": 10050,
+      "remembered_soft_stop_percent": 100,
+      "soft_stop_enabled": true,
+      "soft_stop_percent": 100
+    },
+    {
+      "boundary_force": 10050,
+      "remembered_soft_stop_percent": 101,
+      "soft_stop_enabled": true,
+      "soft_stop_percent": 100
+    },
+    {
+      "boundary_force": 10051,
+      "remembered_soft_stop_percent": -5,
+      "soft_stop_enabled": true,
+      "soft_stop_percent": 100
+    },
+    {
+      "boundary_force": 10051,
+      "remembered_soft_stop_percent": 0,
+      "soft_stop_enabled": true,
+      "soft_stop_percent": 100
+    },
+    {
+      "boundary_force": 10051,
+      "remembered_soft_stop_percent": 30,
+      "soft_stop_enabled": true,
+      "soft_stop_percent": 100
+    },
+    {
+      "boundary_force": 10051,
+      "remembered_soft_stop_percent": 55,
+      "soft_stop_enabled": true,
+      "soft_stop_percent": 100
+    },
+    {
+      "boundary_force": 10051,
+      "remembered_soft_stop_percent": 100,
+      "soft_stop_enabled": true,
+      "soft_stop_percent": 100
+    },
+    {
+      "boundary_force": 10051,
+      "remembered_soft_stop_percent": 101,
+      "soft_stop_enabled": true,
+      "soft_stop_percent": 100
+    }
+  ],
+  "tuning_to_runtime": [
+    {
+      "tuning": {
+        "range_degrees": 900,
+        "master_percent": 100,
+        "periodic_percent": 100,
+        "spring_percent": 100,
+        "damper_percent": 100,
+        "friction_percent": 100,
+        "idle_autocenter_percent": 0,
+        "soft_stop_enabled": true,
+        "soft_stop_percent": 30
+      },
+      "runtime": {
+        "range_degrees": 900,
+        "master_gain": 10000,
+        "periodic_gain": 10000,
+        "spring_gain": 10000,
+        "damper_gain": 10000,
+        "friction_gain": 10000,
+        "boundary_force": 3000,
+        "idle_autocenter": 0
+      },
+      "round_trip_tuning_remembered_30": {
+        "range_degrees": 900,
+        "master_percent": 100,
+        "periodic_percent": 100,
+        "spring_percent": 100,
+        "damper_percent": 100,
+        "friction_percent": 100,
+        "idle_autocenter_percent": 0,
+        "soft_stop_enabled": true,
+        "soft_stop_percent": 30
+      },
+      "round_trip_tuning_remembered_input": {
+        "range_degrees": 900,
+        "master_percent": 100,
+        "periodic_percent": 100,
+        "spring_percent": 100,
+        "damper_percent": 100,
+        "friction_percent": 100,
+        "idle_autocenter_percent": 0,
+        "soft_stop_enabled": true,
+        "soft_stop_percent": 30
+      }
+    },
+    {
+      "tuning": {
+        "range_degrees": 540,
+        "master_percent": 85,
+        "periodic_percent": 70,
+        "spring_percent": 60,
+        "damper_percent": 40,
+        "friction_percent": 25,
+        "idle_autocenter_percent": 15,
+        "soft_stop_enabled": true,
+        "soft_stop_percent": 45
+      },
+      "runtime": {
+        "range_degrees": 540,
+        "master_gain": 8500,
+        "periodic_gain": 7000,
+        "spring_gain": 6000,
+        "damper_gain": 4000,
+        "friction_gain": 2500,
+        "boundary_force": 4500,
+        "idle_autocenter": 1500
+      },
+      "round_trip_tuning_remembered_30": {
+        "range_degrees": 540,
+        "master_percent": 85,
+        "periodic_percent": 70,
+        "spring_percent": 60,
+        "damper_percent": 40,
+        "friction_percent": 25,
+        "idle_autocenter_percent": 15,
+        "soft_stop_enabled": true,
+        "soft_stop_percent": 45
+      },
+      "round_trip_tuning_remembered_input": {
+        "range_degrees": 540,
+        "master_percent": 85,
+        "periodic_percent": 70,
+        "spring_percent": 60,
+        "damper_percent": 40,
+        "friction_percent": 25,
+        "idle_autocenter_percent": 15,
+        "soft_stop_enabled": true,
+        "soft_stop_percent": 45
+      }
+    },
+    {
+      "tuning": {
+        "range_degrees": 540,
+        "master_percent": 85,
+        "periodic_percent": 70,
+        "spring_percent": 60,
+        "damper_percent": 40,
+        "friction_percent": 25,
+        "idle_autocenter_percent": 15,
+        "soft_stop_enabled": false,
+        "soft_stop_percent": 45
+      },
+      "runtime": {
+        "range_degrees": 540,
+        "master_gain": 8500,
+        "periodic_gain": 7000,
+        "spring_gain": 6000,
+        "damper_gain": 4000,
+        "friction_gain": 2500,
+        "boundary_force": 0,
+        "idle_autocenter": 1500
+      },
+      "round_trip_tuning_remembered_30": {
+        "range_degrees": 540,
+        "master_percent": 85,
+        "periodic_percent": 70,
+        "spring_percent": 60,
+        "damper_percent": 40,
+        "friction_percent": 25,
+        "idle_autocenter_percent": 15,
+        "soft_stop_enabled": false,
+        "soft_stop_percent": 30
+      },
+      "round_trip_tuning_remembered_input": {
+        "range_degrees": 540,
+        "master_percent": 85,
+        "periodic_percent": 70,
+        "spring_percent": 60,
+        "damper_percent": 40,
+        "friction_percent": 25,
+        "idle_autocenter_percent": 15,
+        "soft_stop_enabled": false,
+        "soft_stop_percent": 45
+      }
+    },
+    {
+      "tuning": {
+        "range_degrees": 200,
+        "master_percent": 0,
+        "periodic_percent": 0,
+        "spring_percent": 0,
+        "damper_percent": 0,
+        "friction_percent": 0,
+        "idle_autocenter_percent": 0,
+        "soft_stop_enabled": false,
+        "soft_stop_percent": 0
+      },
+      "runtime": {
+        "range_degrees": 200,
+        "master_gain": 0,
+        "periodic_gain": 0,
+        "spring_gain": 0,
+        "damper_gain": 0,
+        "friction_gain": 0,
+        "boundary_force": 0,
+        "idle_autocenter": 0
+      },
+      "round_trip_tuning_remembered_30": {
+        "range_degrees": 200,
+        "master_percent": 0,
+        "periodic_percent": 0,
+        "spring_percent": 0,
+        "damper_percent": 0,
+        "friction_percent": 0,
+        "idle_autocenter_percent": 0,
+        "soft_stop_enabled": false,
+        "soft_stop_percent": 30
+      },
+      "round_trip_tuning_remembered_input": {
+        "range_degrees": 200,
+        "master_percent": 0,
+        "periodic_percent": 0,
+        "spring_percent": 0,
+        "damper_percent": 0,
+        "friction_percent": 0,
+        "idle_autocenter_percent": 0,
+        "soft_stop_enabled": false,
+        "soft_stop_percent": 0
+      }
+    },
+    {
+      "tuning": {
+        "range_degrees": 900,
+        "master_percent": 100,
+        "periodic_percent": 100,
+        "spring_percent": 100,
+        "damper_percent": 100,
+        "friction_percent": 100,
+        "idle_autocenter_percent": 100,
+        "soft_stop_enabled": true,
+        "soft_stop_percent": 100
+      },
+      "runtime": {
+        "range_degrees": 900,
+        "master_gain": 10000,
+        "periodic_gain": 10000,
+        "spring_gain": 10000,
+        "damper_gain": 10000,
+        "friction_gain": 10000,
+        "boundary_force": 10000,
+        "idle_autocenter": 10000
+      },
+      "round_trip_tuning_remembered_30": {
+        "range_degrees": 900,
+        "master_percent": 100,
+        "periodic_percent": 100,
+        "spring_percent": 100,
+        "damper_percent": 100,
+        "friction_percent": 100,
+        "idle_autocenter_percent": 100,
+        "soft_stop_enabled": true,
+        "soft_stop_percent": 100
+      },
+      "round_trip_tuning_remembered_input": {
+        "range_degrees": 900,
+        "master_percent": 100,
+        "periodic_percent": 100,
+        "spring_percent": 100,
+        "damper_percent": 100,
+        "friction_percent": 100,
+        "idle_autocenter_percent": 100,
+        "soft_stop_enabled": true,
+        "soft_stop_percent": 100
+      }
+    },
+    {
+      "tuning": {
+        "range_degrees": 40,
+        "master_percent": 1,
+        "periodic_percent": 99,
+        "spring_percent": 50,
+        "damper_percent": 51,
+        "friction_percent": 49,
+        "idle_autocenter_percent": 2,
+        "soft_stop_enabled": true,
+        "soft_stop_percent": 0
+      },
+      "runtime": {
+        "range_degrees": 40,
+        "master_gain": 100,
+        "periodic_gain": 9900,
+        "spring_gain": 5000,
+        "damper_gain": 5100,
+        "friction_gain": 4900,
+        "boundary_force": 0,
+        "idle_autocenter": 200
+      },
+      "round_trip_tuning_remembered_30": {
+        "range_degrees": 40,
+        "master_percent": 1,
+        "periodic_percent": 99,
+        "spring_percent": 50,
+        "damper_percent": 51,
+        "friction_percent": 49,
+        "idle_autocenter_percent": 2,
+        "soft_stop_enabled": false,
+        "soft_stop_percent": 30
+      },
+      "round_trip_tuning_remembered_input": {
+        "range_degrees": 40,
+        "master_percent": 1,
+        "periodic_percent": 99,
+        "spring_percent": 50,
+        "damper_percent": 51,
+        "friction_percent": 49,
+        "idle_autocenter_percent": 2,
+        "soft_stop_enabled": false,
+        "soft_stop_percent": 0
+      }
+    }
+  ],
+  "runtime_to_tuning": [
+    {
+      "runtime": {
+        "range_degrees": 900,
+        "master_gain": 10000,
+        "periodic_gain": 10000,
+        "spring_gain": 10000,
+        "damper_gain": 10000,
+        "friction_gain": 10000,
+        "boundary_force": 3000,
+        "idle_autocenter": 0
+      },
+      "remembered_soft_stop_percent": 30,
+      "tuning": {
+        "range_degrees": 900,
+        "master_percent": 100,
+        "periodic_percent": 100,
+        "spring_percent": 100,
+        "damper_percent": 100,
+        "friction_percent": 100,
+        "idle_autocenter_percent": 0,
+        "soft_stop_enabled": true,
+        "soft_stop_percent": 30
+      },
+      "tuning_remembered_77": {
+        "range_degrees": 900,
+        "master_percent": 100,
+        "periodic_percent": 100,
+        "spring_percent": 100,
+        "damper_percent": 100,
+        "friction_percent": 100,
+        "idle_autocenter_percent": 0,
+        "soft_stop_enabled": true,
+        "soft_stop_percent": 30
+      }
+    },
+    {
+      "runtime": {
+        "range_degrees": 540,
+        "master_gain": 8550,
+        "periodic_gain": 7049,
+        "spring_gain": 6050,
+        "damper_gain": 4150,
+        "friction_gain": 2549,
+        "boundary_force": 0,
+        "idle_autocenter": 1250
+      },
+      "remembered_soft_stop_percent": 30,
+      "tuning": {
+        "range_degrees": 540,
+        "master_percent": 86,
+        "periodic_percent": 70,
+        "spring_percent": 60,
+        "damper_percent": 42,
+        "friction_percent": 25,
+        "idle_autocenter_percent": 12,
+        "soft_stop_enabled": false,
+        "soft_stop_percent": 30
+      },
+      "tuning_remembered_77": {
+        "range_degrees": 540,
+        "master_percent": 86,
+        "periodic_percent": 70,
+        "spring_percent": 60,
+        "damper_percent": 42,
+        "friction_percent": 25,
+        "idle_autocenter_percent": 12,
+        "soft_stop_enabled": false,
+        "soft_stop_percent": 77
+      }
+    },
+    {
+      "runtime": {
+        "range_degrees": 270,
+        "master_gain": 50,
+        "periodic_gain": 150,
+        "spring_gain": 250,
+        "damper_gain": 350,
+        "friction_gain": 9950,
+        "boundary_force": 49,
+        "idle_autocenter": 10000
+      },
+      "remembered_soft_stop_percent": 30,
+      "tuning": {
+        "range_degrees": 270,
+        "master_percent": 0,
+        "periodic_percent": 2,
+        "spring_percent": 2,
+        "damper_percent": 4,
+        "friction_percent": 100,
+        "idle_autocenter_percent": 100,
+        "soft_stop_enabled": true,
+        "soft_stop_percent": 0
+      },
+      "tuning_remembered_77": {
+        "range_degrees": 270,
+        "master_percent": 0,
+        "periodic_percent": 2,
+        "spring_percent": 2,
+        "damper_percent": 4,
+        "friction_percent": 100,
+        "idle_autocenter_percent": 100,
+        "soft_stop_enabled": true,
+        "soft_stop_percent": 0
+      }
+    },
+    {
+      "runtime": {
+        "range_degrees": 900,
+        "master_gain": 0,
+        "periodic_gain": 0,
+        "spring_gain": 0,
+        "damper_gain": 0,
+        "friction_gain": 0,
+        "boundary_force": 10000,
+        "idle_autocenter": 0
+      },
+      "remembered_soft_stop_percent": 30,
+      "tuning": {
+        "range_degrees": 900,
+        "master_percent": 0,
+        "periodic_percent": 0,
+        "spring_percent": 0,
+        "damper_percent": 0,
+        "friction_percent": 0,
+        "idle_autocenter_percent": 0,
+        "soft_stop_enabled": true,
+        "soft_stop_percent": 100
+      },
+      "tuning_remembered_77": {
+        "range_degrees": 900,
+        "master_percent": 0,
+        "periodic_percent": 0,
+        "spring_percent": 0,
+        "damper_percent": 0,
+        "friction_percent": 0,
+        "idle_autocenter_percent": 0,
+        "soft_stop_enabled": true,
+        "soft_stop_percent": 100
+      }
+    },
+    {
+      "runtime": {
+        "range_degrees": 41,
+        "master_gain": 10000,
+        "periodic_gain": 9999,
+        "spring_gain": 1,
+        "damper_gain": 3333,
+        "friction_gain": 6667,
+        "boundary_force": 150,
+        "idle_autocenter": 5050
+      },
+      "remembered_soft_stop_percent": 30,
+      "tuning": {
+        "range_degrees": 41,
+        "master_percent": 100,
+        "periodic_percent": 100,
+        "spring_percent": 0,
+        "damper_percent": 33,
+        "friction_percent": 67,
+        "idle_autocenter_percent": 50,
+        "soft_stop_enabled": true,
+        "soft_stop_percent": 2
+      },
+      "tuning_remembered_77": {
+        "range_degrees": 41,
+        "master_percent": 100,
+        "periodic_percent": 100,
+        "spring_percent": 0,
+        "damper_percent": 33,
+        "friction_percent": 67,
+        "idle_autocenter_percent": 50,
+        "soft_stop_enabled": true,
+        "soft_stop_percent": 2
+      }
+    }
+  ],
+  "tuning_validation": [
+    {
+      "model": {
+        "name": "driving_force_pro",
+        "value": 0
+      },
+      "tuning": {
+        "range_degrees": 900,
+        "master_percent": 100,
+        "periodic_percent": 100,
+        "spring_percent": 100,
+        "damper_percent": 100,
+        "friction_percent": 100,
+        "idle_autocenter_percent": 0,
+        "soft_stop_enabled": true,
+        "soft_stop_percent": 30
+      },
+      "valid": true,
+      "error": null
+    },
+    {
+      "model": {
+        "name": "driving_force_pro",
+        "value": 0
+      },
+      "tuning": {
+        "range_degrees": 540,
+        "master_percent": 100,
+        "periodic_percent": 100,
+        "spring_percent": 100,
+        "damper_percent": 100,
+        "friction_percent": 100,
+        "idle_autocenter_percent": 0,
+        "soft_stop_enabled": true,
+        "soft_stop_percent": 30
+      },
+      "valid": false,
+      "error": "Driving Force Pro does not support a 540-degree range."
+    },
+    {
+      "model": {
+        "name": "driving_force_pro",
+        "value": 0
+      },
+      "tuning": {
+        "range_degrees": 200,
+        "master_percent": 100,
+        "periodic_percent": 100,
+        "spring_percent": 100,
+        "damper_percent": 100,
+        "friction_percent": 100,
+        "idle_autocenter_percent": 0,
+        "soft_stop_enabled": true,
+        "soft_stop_percent": 30
+      },
+      "valid": true,
+      "error": null
+    },
+    {
+      "model": {
+        "name": "driving_force_pro",
+        "value": 0
+      },
+      "tuning": {
+        "range_degrees": 39,
+        "master_percent": 100,
+        "periodic_percent": 100,
+        "spring_percent": 100,
+        "damper_percent": 100,
+        "friction_percent": 100,
+        "idle_autocenter_percent": 0,
+        "soft_stop_enabled": true,
+        "soft_stop_percent": 30
+      },
+      "valid": false,
+      "error": "Driving Force Pro does not support a 39-degree range."
+    },
+    {
+      "model": {
+        "name": "driving_force_pro",
+        "value": 0
+      },
+      "tuning": {
+        "range_degrees": 40,
+        "master_percent": 100,
+        "periodic_percent": 100,
+        "spring_percent": 100,
+        "damper_percent": 100,
+        "friction_percent": 100,
+        "idle_autocenter_percent": 0,
+        "soft_stop_enabled": true,
+        "soft_stop_percent": 30
+      },
+      "valid": false,
+      "error": "Driving Force Pro does not support a 40-degree range."
+    },
+    {
+      "model": {
+        "name": "driving_force_pro",
+        "value": 0
+      },
+      "tuning": {
+        "range_degrees": 901,
+        "master_percent": 100,
+        "periodic_percent": 100,
+        "spring_percent": 100,
+        "damper_percent": 100,
+        "friction_percent": 100,
+        "idle_autocenter_percent": 0,
+        "soft_stop_enabled": true,
+        "soft_stop_percent": 30
+      },
+      "valid": false,
+      "error": "Driving Force Pro does not support a 901-degree range."
+    },
+    {
+      "model": {
+        "name": "driving_force_pro",
+        "value": 0
+      },
+      "tuning": {
+        "range_degrees": 900,
+        "master_percent": 101,
+        "periodic_percent": 100,
+        "spring_percent": 100,
+        "damper_percent": 100,
+        "friction_percent": 100,
+        "idle_autocenter_percent": 0,
+        "soft_stop_enabled": true,
+        "soft_stop_percent": 30
+      },
+      "valid": false,
+      "error": "Force-feedback percentages must be between 0 and 100."
+    },
+    {
+      "model": {
+        "name": "driving_force_pro",
+        "value": 0
+      },
+      "tuning": {
+        "range_degrees": 900,
+        "master_percent": 100,
+        "periodic_percent": 100,
+        "spring_percent": 100,
+        "damper_percent": 100,
+        "friction_percent": 100,
+        "idle_autocenter_percent": 0,
+        "soft_stop_enabled": false,
+        "soft_stop_percent": -1
+      },
+      "valid": false,
+      "error": "Force-feedback percentages must be between 0 and 100."
+    },
+    {
+      "model": {
+        "name": "driving_force_pro",
+        "value": 0
+      },
+      "tuning": {
+        "range_degrees": 900,
+        "master_percent": 100,
+        "periodic_percent": 100,
+        "spring_percent": 100,
+        "damper_percent": 100,
+        "friction_percent": 100,
+        "idle_autocenter_percent": 100,
+        "soft_stop_enabled": true,
+        "soft_stop_percent": 30
+      },
+      "valid": true,
+      "error": null
+    },
+    {
+      "model": {
+        "name": "g25",
+        "value": 1
+      },
+      "tuning": {
+        "range_degrees": 900,
+        "master_percent": 100,
+        "periodic_percent": 100,
+        "spring_percent": 100,
+        "damper_percent": 100,
+        "friction_percent": 100,
+        "idle_autocenter_percent": 0,
+        "soft_stop_enabled": true,
+        "soft_stop_percent": 30
+      },
+      "valid": true,
+      "error": null
+    },
+    {
+      "model": {
+        "name": "g25",
+        "value": 1
+      },
+      "tuning": {
+        "range_degrees": 540,
+        "master_percent": 100,
+        "periodic_percent": 100,
+        "spring_percent": 100,
+        "damper_percent": 100,
+        "friction_percent": 100,
+        "idle_autocenter_percent": 0,
+        "soft_stop_enabled": true,
+        "soft_stop_percent": 30
+      },
+      "valid": true,
+      "error": null
+    },
+    {
+      "model": {
+        "name": "g25",
+        "value": 1
+      },
+      "tuning": {
+        "range_degrees": 200,
+        "master_percent": 100,
+        "periodic_percent": 100,
+        "spring_percent": 100,
+        "damper_percent": 100,
+        "friction_percent": 100,
+        "idle_autocenter_percent": 0,
+        "soft_stop_enabled": true,
+        "soft_stop_percent": 30
+      },
+      "valid": true,
+      "error": null
+    },
+    {
+      "model": {
+        "name": "g25",
+        "value": 1
+      },
+      "tuning": {
+        "range_degrees": 39,
+        "master_percent": 100,
+        "periodic_percent": 100,
+        "spring_percent": 100,
+        "damper_percent": 100,
+        "friction_percent": 100,
+        "idle_autocenter_percent": 0,
+        "soft_stop_enabled": true,
+        "soft_stop_percent": 30
+      },
+      "valid": false,
+      "error": "G25 Racing Wheel does not support a 39-degree range."
+    },
+    {
+      "model": {
+        "name": "g25",
+        "value": 1
+      },
+      "tuning": {
+        "range_degrees": 40,
+        "master_percent": 100,
+        "periodic_percent": 100,
+        "spring_percent": 100,
+        "damper_percent": 100,
+        "friction_percent": 100,
+        "idle_autocenter_percent": 0,
+        "soft_stop_enabled": true,
+        "soft_stop_percent": 30
+      },
+      "valid": true,
+      "error": null
+    },
+    {
+      "model": {
+        "name": "g25",
+        "value": 1
+      },
+      "tuning": {
+        "range_degrees": 901,
+        "master_percent": 100,
+        "periodic_percent": 100,
+        "spring_percent": 100,
+        "damper_percent": 100,
+        "friction_percent": 100,
+        "idle_autocenter_percent": 0,
+        "soft_stop_enabled": true,
+        "soft_stop_percent": 30
+      },
+      "valid": false,
+      "error": "G25 Racing Wheel does not support a 901-degree range."
+    },
+    {
+      "model": {
+        "name": "g25",
+        "value": 1
+      },
+      "tuning": {
+        "range_degrees": 900,
+        "master_percent": 101,
+        "periodic_percent": 100,
+        "spring_percent": 100,
+        "damper_percent": 100,
+        "friction_percent": 100,
+        "idle_autocenter_percent": 0,
+        "soft_stop_enabled": true,
+        "soft_stop_percent": 30
+      },
+      "valid": false,
+      "error": "Force-feedback percentages must be between 0 and 100."
+    },
+    {
+      "model": {
+        "name": "g25",
+        "value": 1
+      },
+      "tuning": {
+        "range_degrees": 900,
+        "master_percent": 100,
+        "periodic_percent": 100,
+        "spring_percent": 100,
+        "damper_percent": 100,
+        "friction_percent": 100,
+        "idle_autocenter_percent": 0,
+        "soft_stop_enabled": false,
+        "soft_stop_percent": -1
+      },
+      "valid": false,
+      "error": "Force-feedback percentages must be between 0 and 100."
+    },
+    {
+      "model": {
+        "name": "g25",
+        "value": 1
+      },
+      "tuning": {
+        "range_degrees": 900,
+        "master_percent": 100,
+        "periodic_percent": 100,
+        "spring_percent": 100,
+        "damper_percent": 100,
+        "friction_percent": 100,
+        "idle_autocenter_percent": 100,
+        "soft_stop_enabled": true,
+        "soft_stop_percent": 30
+      },
+      "valid": true,
+      "error": null
+    },
+    {
+      "model": {
+        "name": "driving_force_g_t",
+        "value": 2
+      },
+      "tuning": {
+        "range_degrees": 900,
+        "master_percent": 100,
+        "periodic_percent": 100,
+        "spring_percent": 100,
+        "damper_percent": 100,
+        "friction_percent": 100,
+        "idle_autocenter_percent": 0,
+        "soft_stop_enabled": true,
+        "soft_stop_percent": 30
+      },
+      "valid": true,
+      "error": null
+    },
+    {
+      "model": {
+        "name": "driving_force_g_t",
+        "value": 2
+      },
+      "tuning": {
+        "range_degrees": 540,
+        "master_percent": 100,
+        "periodic_percent": 100,
+        "spring_percent": 100,
+        "damper_percent": 100,
+        "friction_percent": 100,
+        "idle_autocenter_percent": 0,
+        "soft_stop_enabled": true,
+        "soft_stop_percent": 30
+      },
+      "valid": true,
+      "error": null
+    },
+    {
+      "model": {
+        "name": "driving_force_g_t",
+        "value": 2
+      },
+      "tuning": {
+        "range_degrees": 200,
+        "master_percent": 100,
+        "periodic_percent": 100,
+        "spring_percent": 100,
+        "damper_percent": 100,
+        "friction_percent": 100,
+        "idle_autocenter_percent": 0,
+        "soft_stop_enabled": true,
+        "soft_stop_percent": 30
+      },
+      "valid": true,
+      "error": null
+    },
+    {
+      "model": {
+        "name": "driving_force_g_t",
+        "value": 2
+      },
+      "tuning": {
+        "range_degrees": 39,
+        "master_percent": 100,
+        "periodic_percent": 100,
+        "spring_percent": 100,
+        "damper_percent": 100,
+        "friction_percent": 100,
+        "idle_autocenter_percent": 0,
+        "soft_stop_enabled": true,
+        "soft_stop_percent": 30
+      },
+      "valid": false,
+      "error": "Driving Force GT does not support a 39-degree range."
+    },
+    {
+      "model": {
+        "name": "driving_force_g_t",
+        "value": 2
+      },
+      "tuning": {
+        "range_degrees": 40,
+        "master_percent": 100,
+        "periodic_percent": 100,
+        "spring_percent": 100,
+        "damper_percent": 100,
+        "friction_percent": 100,
+        "idle_autocenter_percent": 0,
+        "soft_stop_enabled": true,
+        "soft_stop_percent": 30
+      },
+      "valid": true,
+      "error": null
+    },
+    {
+      "model": {
+        "name": "driving_force_g_t",
+        "value": 2
+      },
+      "tuning": {
+        "range_degrees": 901,
+        "master_percent": 100,
+        "periodic_percent": 100,
+        "spring_percent": 100,
+        "damper_percent": 100,
+        "friction_percent": 100,
+        "idle_autocenter_percent": 0,
+        "soft_stop_enabled": true,
+        "soft_stop_percent": 30
+      },
+      "valid": false,
+      "error": "Driving Force GT does not support a 901-degree range."
+    },
+    {
+      "model": {
+        "name": "driving_force_g_t",
+        "value": 2
+      },
+      "tuning": {
+        "range_degrees": 900,
+        "master_percent": 101,
+        "periodic_percent": 100,
+        "spring_percent": 100,
+        "damper_percent": 100,
+        "friction_percent": 100,
+        "idle_autocenter_percent": 0,
+        "soft_stop_enabled": true,
+        "soft_stop_percent": 30
+      },
+      "valid": false,
+      "error": "Force-feedback percentages must be between 0 and 100."
+    },
+    {
+      "model": {
+        "name": "driving_force_g_t",
+        "value": 2
+      },
+      "tuning": {
+        "range_degrees": 900,
+        "master_percent": 100,
+        "periodic_percent": 100,
+        "spring_percent": 100,
+        "damper_percent": 100,
+        "friction_percent": 100,
+        "idle_autocenter_percent": 0,
+        "soft_stop_enabled": false,
+        "soft_stop_percent": -1
+      },
+      "valid": false,
+      "error": "Force-feedback percentages must be between 0 and 100."
+    },
+    {
+      "model": {
+        "name": "driving_force_g_t",
+        "value": 2
+      },
+      "tuning": {
+        "range_degrees": 900,
+        "master_percent": 100,
+        "periodic_percent": 100,
+        "spring_percent": 100,
+        "damper_percent": 100,
+        "friction_percent": 100,
+        "idle_autocenter_percent": 100,
+        "soft_stop_enabled": true,
+        "soft_stop_percent": 30
+      },
+      "valid": true,
+      "error": null
+    },
+    {
+      "model": {
+        "name": "g27",
+        "value": 3
+      },
+      "tuning": {
+        "range_degrees": 900,
+        "master_percent": 100,
+        "periodic_percent": 100,
+        "spring_percent": 100,
+        "damper_percent": 100,
+        "friction_percent": 100,
+        "idle_autocenter_percent": 0,
+        "soft_stop_enabled": true,
+        "soft_stop_percent": 30
+      },
+      "valid": true,
+      "error": null
+    },
+    {
+      "model": {
+        "name": "g27",
+        "value": 3
+      },
+      "tuning": {
+        "range_degrees": 540,
+        "master_percent": 100,
+        "periodic_percent": 100,
+        "spring_percent": 100,
+        "damper_percent": 100,
+        "friction_percent": 100,
+        "idle_autocenter_percent": 0,
+        "soft_stop_enabled": true,
+        "soft_stop_percent": 30
+      },
+      "valid": true,
+      "error": null
+    },
+    {
+      "model": {
+        "name": "g27",
+        "value": 3
+      },
+      "tuning": {
+        "range_degrees": 200,
+        "master_percent": 100,
+        "periodic_percent": 100,
+        "spring_percent": 100,
+        "damper_percent": 100,
+        "friction_percent": 100,
+        "idle_autocenter_percent": 0,
+        "soft_stop_enabled": true,
+        "soft_stop_percent": 30
+      },
+      "valid": true,
+      "error": null
+    },
+    {
+      "model": {
+        "name": "g27",
+        "value": 3
+      },
+      "tuning": {
+        "range_degrees": 39,
+        "master_percent": 100,
+        "periodic_percent": 100,
+        "spring_percent": 100,
+        "damper_percent": 100,
+        "friction_percent": 100,
+        "idle_autocenter_percent": 0,
+        "soft_stop_enabled": true,
+        "soft_stop_percent": 30
+      },
+      "valid": false,
+      "error": "G27 Racing Wheel does not support a 39-degree range."
+    },
+    {
+      "model": {
+        "name": "g27",
+        "value": 3
+      },
+      "tuning": {
+        "range_degrees": 40,
+        "master_percent": 100,
+        "periodic_percent": 100,
+        "spring_percent": 100,
+        "damper_percent": 100,
+        "friction_percent": 100,
+        "idle_autocenter_percent": 0,
+        "soft_stop_enabled": true,
+        "soft_stop_percent": 30
+      },
+      "valid": true,
+      "error": null
+    },
+    {
+      "model": {
+        "name": "g27",
+        "value": 3
+      },
+      "tuning": {
+        "range_degrees": 901,
+        "master_percent": 100,
+        "periodic_percent": 100,
+        "spring_percent": 100,
+        "damper_percent": 100,
+        "friction_percent": 100,
+        "idle_autocenter_percent": 0,
+        "soft_stop_enabled": true,
+        "soft_stop_percent": 30
+      },
+      "valid": false,
+      "error": "G27 Racing Wheel does not support a 901-degree range."
+    },
+    {
+      "model": {
+        "name": "g27",
+        "value": 3
+      },
+      "tuning": {
+        "range_degrees": 900,
+        "master_percent": 101,
+        "periodic_percent": 100,
+        "spring_percent": 100,
+        "damper_percent": 100,
+        "friction_percent": 100,
+        "idle_autocenter_percent": 0,
+        "soft_stop_enabled": true,
+        "soft_stop_percent": 30
+      },
+      "valid": false,
+      "error": "Force-feedback percentages must be between 0 and 100."
+    },
+    {
+      "model": {
+        "name": "g27",
+        "value": 3
+      },
+      "tuning": {
+        "range_degrees": 900,
+        "master_percent": 100,
+        "periodic_percent": 100,
+        "spring_percent": 100,
+        "damper_percent": 100,
+        "friction_percent": 100,
+        "idle_autocenter_percent": 0,
+        "soft_stop_enabled": false,
+        "soft_stop_percent": -1
+      },
+      "valid": false,
+      "error": "Force-feedback percentages must be between 0 and 100."
+    },
+    {
+      "model": {
+        "name": "g27",
+        "value": 3
+      },
+      "tuning": {
+        "range_degrees": 900,
+        "master_percent": 100,
+        "periodic_percent": 100,
+        "spring_percent": 100,
+        "damper_percent": 100,
+        "friction_percent": 100,
+        "idle_autocenter_percent": 100,
+        "soft_stop_enabled": true,
+        "soft_stop_percent": 30
+      },
+      "valid": true,
+      "error": null
+    }
+  ]
+}
