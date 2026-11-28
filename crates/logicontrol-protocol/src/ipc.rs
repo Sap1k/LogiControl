@@ -6,6 +6,12 @@
 //! frozen numeric contract; frame, handshake and message codecs live in
 //! submodules added next to it.
 
+pub mod error_body;
+pub mod frame;
+pub mod hello;
+pub mod payload;
+pub mod provider;
+
 /// First four bytes of every frame: ASCII `LCv2`.
 pub const MAGIC: [u8; 4] = *b"LCv2";
 pub const PROTOCOL_MAJOR: u16 = 2;

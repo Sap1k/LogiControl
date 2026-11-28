@@ -22,6 +22,7 @@ serde = { workspace = true, optional = true }
 time = { workspace = true, optional = true }
 
 [dev-dependencies]
+serde = { workspace = true }
 serde_json = { workspace = true }
 proptest = { workspace = true }
 
