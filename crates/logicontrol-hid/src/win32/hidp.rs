@@ -5,14 +5,12 @@
 
 use super::handles::PreparsedData;
 use crate::api::HidError;
-use crate::calibration::{
-    STEERING_LINK_COLLECTION, STEERING_USAGE, STEERING_USAGE_PAGE, steering_bounds,
-};
+use crate::calibration::{STEERING_USAGE, STEERING_USAGE_PAGE, find_steering_axis};
 use crate::input::{ButtonCapability, InputDescriptor, ReportFieldReader, ValueCapability};
 use windows::Win32::Devices::HumanInterfaceDevice::{
     HIDP_BUTTON_CAPS, HIDP_CAPS, HIDP_STATUS_SUCCESS, HIDP_VALUE_CAPS, HidP_GetButtonCaps,
-    HidP_GetCaps, HidP_GetSpecificValueCaps, HidP_GetUsageValue, HidP_GetUsages, HidP_GetValueCaps,
-    HidP_Input, PHIDP_PREPARSED_DATA,
+    HidP_GetCaps, HidP_GetUsageValue, HidP_GetUsages, HidP_GetValueCaps, HidP_Input,
+    HidP_MaxUsageListLength, PHIDP_PREPARSED_DATA,
 };
 use windows::Win32::Foundation::NTSTATUS;
 
@@ -81,6 +79,30 @@ fn button_caps(preparsed: &PreparsedData, count: u16) -> Result<Vec<HIDP_BUTTON_
     Ok(caps)
 }
 
+/// Converts one `HIDP_VALUE_CAPS`.
+fn value_capability(cap: &HIDP_VALUE_CAPS) -> ValueCapability {
+    // SAFETY: `cap` is a live element; IsRange is a BOOLEAN byte.
+    let is_range = unsafe { read_boolean(std::ptr::addr_of!(cap.IsRange)) };
+    // SAFETY: both union variants consist of plain u16 fields, so either
+    // interpretation is a valid value; IsRange selects the meaningful one.
+    let (first, last) = unsafe {
+        if is_range {
+            (cap.Anonymous.Range.UsageMin, cap.Anonymous.Range.UsageMax)
+        } else {
+            (cap.Anonymous.NotRange.Usage, cap.Anonymous.NotRange.Usage)
+        }
+    };
+    ValueCapability {
+        usage_page: cap.UsagePage,
+        link_collection: cap.LinkCollection,
+        usage_first: first,
+        usage_last: last,
+        bit_size: cap.BitSize,
+        logical_minimum: cap.LogicalMin,
+        logical_maximum: cap.LogicalMax,
+    }
+}
+
 /// Converts the device's HIDP capabilities into the pure [`InputDescriptor`].
 pub(crate) fn input_descriptor(
     preparsed: &PreparsedData,
@@ -88,28 +110,7 @@ pub(crate) fn input_descriptor(
 ) -> Result<InputDescriptor, HidError> {
     let values = value_caps(preparsed, caps.NumberInputValueCaps)?
         .iter()
-        .map(|cap| {
-            // SAFETY: `cap` is a live element; IsRange is a BOOLEAN byte.
-            let is_range = unsafe { read_boolean(std::ptr::addr_of!(cap.IsRange)) };
-            // SAFETY: both union variants consist of plain u16 fields, so
-            // either interpretation is a valid value; IsRange selects the meaningful one.
-            let (first, last) = unsafe {
-                if is_range {
-                    (cap.Anonymous.Range.UsageMin, cap.Anonymous.Range.UsageMax)
-                } else {
-                    (cap.Anonymous.NotRange.Usage, cap.Anonymous.NotRange.Usage)
-                }
-            };
-            ValueCapability {
-                usage_page: cap.UsagePage,
-                link_collection: cap.LinkCollection,
-                usage_first: first,
-                usage_last: last,
-                bit_size: cap.BitSize,
-                logical_minimum: cap.LogicalMin,
-                logical_maximum: cap.LogicalMax,
-            }
-        })
+        .map(value_capability)
         .collect();
 
     let buttons = button_caps(preparsed, caps.NumberInputButtonCaps)?
@@ -137,44 +138,28 @@ pub(crate) fn input_descriptor(
     Ok(InputDescriptor { values, buttons })
 }
 
-/// The steering axis logical bounds, read like the legacy monitor
-/// (`HidP_GetSpecificValueCaps` for Generic Desktop / X in link collection 0,
-/// first match).
-pub(crate) fn steering_logical_bounds(preparsed: &PreparsedData) -> Result<(u32, u32), HidError> {
+/// Locates the steering axis (Generic Desktop / X) among the device's input
+/// value capabilities with [`find_steering_axis`], so that its bounds and its
+/// actual link collection are used. The legacy monitor assumed collection 0.
+pub(crate) fn steering_axis(preparsed: &PreparsedData) -> Result<ValueCapability, HidError> {
     let caps = caps(preparsed)?;
-    let count = caps.NumberInputValueCaps;
-    if count == 0 {
-        return Err(HidError::InvalidData(
-            "the HID descriptor has no input value capabilities".to_owned(),
-        ));
-    }
-    let mut length = count;
-    let mut values = vec![HIDP_VALUE_CAPS::default(); usize::from(count)];
-    // SAFETY: `values` has room for `length` entries; HidP writes at most that
-    // many and updates `length`.
-    let status = unsafe {
-        HidP_GetSpecificValueCaps(
-            HidP_Input,
-            Some(STEERING_USAGE_PAGE),
-            Some(STEERING_LINK_COLLECTION),
-            Some(STEERING_USAGE),
-            values.as_mut_ptr(),
-            &mut length,
-            preparsed.raw(),
+    let values: Vec<ValueCapability> = value_caps(preparsed, caps.NumberInputValueCaps)?
+        .iter()
+        .map(value_capability)
+        .collect();
+    find_steering_axis(&values).ok_or_else(|| {
+        HidError::InvalidData(
+            "the HID descriptor does not expose a steering X-axis value capability".to_owned(),
         )
-    };
-    if status != HIDP_STATUS_SUCCESS || length == 0 {
-        return Err(HidError::InvalidData(format!(
-            "the HID descriptor does not expose a steering X-axis value capability (status 0x{:08X})",
-            status.0 as u32
-        )));
-    }
-    let steering = &values[0];
-    steering_bounds(steering.LogicalMin, steering.LogicalMax)
+    })
 }
 
-/// Reads the steering value from one input report.
-pub(crate) fn steering_value(preparsed: &PreparsedData, report: &[u8]) -> Result<u32, HidError> {
+/// Reads the steering value from one input report, from the axis's link collection.
+pub(crate) fn steering_value(
+    preparsed: &PreparsedData,
+    report: &[u8],
+    link_collection: u16,
+) -> Result<u32, HidError> {
     let mut value = 0u32;
     // SAFETY: `preparsed` is valid, `value` is a valid out pointer, and the
     // binding passes `report`'s pointer and length.
@@ -182,7 +167,7 @@ pub(crate) fn steering_value(preparsed: &PreparsedData, report: &[u8]) -> Result
         HidP_GetUsageValue(
             HidP_Input,
             STEERING_USAGE_PAGE,
-            Some(STEERING_LINK_COLLECTION),
+            Some(link_collection),
             STEERING_USAGE,
             &mut value,
             preparsed.raw(),
@@ -195,7 +180,6 @@ pub(crate) fn steering_value(preparsed: &PreparsedData, report: &[u8]) -> Result
         Err(status_error("HidP_GetUsageValue", status))
     }
 }
-
 /// [`ReportFieldReader`] over `HidP_GetUsageValue` / `HidP_GetUsages`.
 pub(crate) struct HidpFieldReader<'a> {
     pub(crate) preparsed: PHIDP_PREPARSED_DATA,
@@ -227,6 +211,12 @@ impl ReportFieldReader for HidpFieldReader<'_> {
         link_collection: u16,
         capacity: usize,
     ) -> Option<Vec<u16>> {
+        // Room for every usage the descriptor declares on this page and, as
+        // hid.dll defines it, the most `HidP_GetUsages` can return for the page.
+        // SAFETY: a pure query on valid preparsed data.
+        let maximum =
+            unsafe { HidP_MaxUsageListLength(HidP_Input, Some(usage_page), self.preparsed) };
+        let capacity = capacity.max(maximum as usize).max(1);
         let mut usages = vec![0u16; capacity];
         let mut length = u32::try_from(capacity).ok()?;
         // SAFETY: `usages` has room for `length` entries; HidP writes at most

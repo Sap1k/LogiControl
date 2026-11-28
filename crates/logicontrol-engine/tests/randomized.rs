@@ -321,7 +321,7 @@ fn random_coordinator_calls_never_panic_and_force_stays_in_range() {
             let at = Micros(now);
             let session = sessions[rng.below(sessions.len() as u64) as usize];
             let handle = handles[rng.below(handles.len() as u64) as usize];
-            match rng.below(24) {
+            match rng.below(30) {
                 0 | 1 => {
                     let path = rng.chance(50).then_some("C:\\Games\\x.exe");
                     if let Ok(id) = coordinator.open_session(at, path) {
@@ -406,12 +406,61 @@ fn random_coordinator_calls_never_panic_and_force_stays_in_range() {
                     _ => coordinator.release_control_session(at, SessionId(rng.below(3))),
                 },
                 19 => Mixer::stop_all(&mut coordinator, at),
+                20 | 21 => {
+                    // Device commands from a session that does not own the
+                    // wheel: never a firmware StopAll barrier.
+                    let owner = coordinator.owner_session();
+                    if owner != Some(session) {
+                        // Consume any earlier request first.
+                        let _ = coordinator.take_stop_all_barrier();
+
+                        let command = [
+                            ProviderDeviceCommand::Pause,
+                            ProviderDeviceCommand::Continue,
+                            ProviderDeviceCommand::ActuatorsOn,
+                            ProviderDeviceCommand::ActuatorsOff,
+                            ProviderDeviceCommand::StopAll,
+                            ProviderDeviceCommand::Reset,
+                        ][rng.below(6) as usize];
+                        let _ = coordinator.device_command(at, session, command);
+                        assert!(!coordinator.take_stop_all_barrier(), "{command:?}");
+                        assert_eq!(coordinator.owner_session(), owner);
+                    } else if let Some(command) = ProviderDeviceCommand::from_u8(rng.below(4) as u8)
+                    {
+                        // Pause / Continue / actuators from the owner.
+                        let _ = coordinator.device_command(at, session, command);
+                    }
+                }
+                22 => match rng.below(4) {
+                    0 => coordinator.set_range_lock_enabled(at, rng.chance(70)),
+                    1 => coordinator.clear_steering_position(at),
+                    _ => Mixer::observe_steering_position(
+                        &mut coordinator,
+                        at,
+                        rng.wild_i32(0, 16_383),
+                    ),
+                },
                 _ => {
+                    let owner = coordinator.owner_session();
                     let snapshot = coordinator.render(at);
                     check(&snapshot);
                     let _ = coordinator.take_stop_all_barrier();
                     if coordinator.is_output_inhibited() {
                         assert_eq!(snapshot.software_force, 0);
+                    }
+                    if let Some(engine) = owner
+                        .filter(|owner| coordinator.owner_session() == Some(*owner))
+                        .and_then(|owner| coordinator.session_engine(owner))
+                    {
+                        if !engine.actuators_enabled() {
+                            assert_eq!(snapshot.software_force, 0, "actuators off");
+                        }
+                        if engine.is_paused() && coordinator.range_lock_state() == 0 {
+                            assert_eq!(snapshot.software_force, 0, "paused");
+                        }
+                    }
+                    if !coordinator.is_range_lock_enabled() {
+                        assert_eq!(coordinator.range_lock_state(), 0);
                     }
                     if rng.chance(85) {
                         while coordinator.pop_condition_change().is_some() {}

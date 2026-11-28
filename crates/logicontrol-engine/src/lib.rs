@@ -16,6 +16,7 @@
 #![forbid(unsafe_code)]
 
 pub mod api;
+mod condition_queue;
 pub mod coordinator;
 pub mod engine;
 mod sine_table;

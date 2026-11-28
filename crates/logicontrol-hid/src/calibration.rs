@@ -15,6 +15,7 @@
 //! can be driven on fake time.
 
 use crate::api::{HidError, SteeringCalibrationObservation};
+use crate::input::ValueCapability;
 use logicontrol_common::{CancelToken, Clock, Micros};
 use std::time::Duration;
 
@@ -25,7 +26,11 @@ pub const STABLE_CENTER_DURATION: Micros = Micros::from_millis(350);
 pub const STEERING_USAGE_PAGE: u16 = 0x01;
 /// Generic Desktop / X, the steering axis.
 pub const STEERING_USAGE: u16 = 0x30;
-/// The legacy monitor reads the steering value from link collection 0.
+/// The link collection the legacy monitor assumed for the steering axis.
+///
+/// No longer used: the monitor locates the X axis with [`find_steering_axis`]
+/// and reads it from the link collection the descriptor declares (on the
+/// Driving Force GT that is the top-level collection, 0).
 pub const STEERING_LINK_COLLECTION: u16 = 0;
 
 /// Upper bound of one wait inside [`wait_for_calibration`], so that a
@@ -171,6 +176,21 @@ pub fn steering_bounds(logical_minimum: i32, logical_maximum: i32) -> Result<(u3
         )));
     }
     Ok((logical_minimum as u32, logical_maximum as u32))
+}
+
+/// Locates the steering axis among a device's input value capabilities: the
+/// first capability (in descriptor order) on the Generic Desktop page whose
+/// usage range contains X. Its link_collection is where the value is read
+/// and its logical bounds feed [steering_bounds].
+pub fn find_steering_axis(values: &[ValueCapability]) -> Option<ValueCapability> {
+    values
+        .iter()
+        .find(|cap| {
+            cap.usage_page == STEERING_USAGE_PAGE
+                && (cap.usage_first.min(cap.usage_last)..=cap.usage_first.max(cap.usage_last))
+                    .contains(&STEERING_USAGE)
+        })
+        .copied()
 }
 
 /// A source of steering-axis samples for [`wait_for_calibration`].
@@ -393,6 +413,51 @@ mod tests {
         assert_eq!(steering_bounds(100, 4195), Ok((100, 4195)));
         assert!(steering_bounds(-512, 511).is_err());
         assert!(steering_bounds(10, 10).is_err());
+    }
+
+    fn value_cap(page: u16, link: u16, first: u16, last: u16, max: i32) -> ValueCapability {
+        ValueCapability {
+            usage_page: page,
+            link_collection: link,
+            usage_first: first,
+            usage_last: last,
+            bit_size: 16,
+            logical_minimum: 0,
+            logical_maximum: max,
+        }
+    }
+
+    #[test]
+    fn steering_axis_is_found_in_its_own_link_collection() {
+        let values = [
+            value_cap(0x02, 0, 0x30, 0x30, 1),      // X on another page
+            value_cap(0x01, 3, 0x31, 0x35, 255),    // Y..Rz, not X
+            value_cap(0x01, 2, 0x30, 0x30, 16_383), // the wheel's X in collection 2
+            value_cap(0x01, 0, 0x30, 0x30, 1_023),  // a later X is ignored
+        ];
+        let axis = find_steering_axis(&values).unwrap();
+        assert_eq!(axis.link_collection, 2);
+        assert_eq!(axis.logical_maximum, 16_383);
+        assert_eq!(
+            steering_bounds(axis.logical_minimum, axis.logical_maximum),
+            Ok((0, 16_383))
+        );
+    }
+
+    #[test]
+    fn steering_axis_inside_a_usage_range_and_absent() {
+        let values = [value_cap(0x01, 1, 0x30, 0x32, 1_023)];
+        assert_eq!(
+            find_steering_axis(&values).map(|a| a.link_collection),
+            Some(1)
+        );
+        let inverted = [value_cap(0x01, 0, 0x32, 0x2F, 1_023)];
+        assert!(find_steering_axis(&inverted).is_some());
+        assert_eq!(
+            find_steering_axis(&[value_cap(0x01, 0, 0x31, 0x39, 1)]),
+            None
+        );
+        assert_eq!(find_steering_axis(&[]), None);
     }
 
     /// Scripted samples on a manual clock: each entry is (delay, value).

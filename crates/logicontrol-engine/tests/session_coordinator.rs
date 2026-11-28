@@ -102,10 +102,9 @@ fn owner_lease_expiry_stops_force_destroys_state_and_releases_slots() {
     let snapshot = coordinator.render(us(Coordinator::OWNER_LEASE.as_micros() + 1));
     assert_eq!(snapshot.software_force, 0);
     assert_eq!(coordinator.owner_session(), None);
-    assert_eq!(
-        kinds(&mut coordinator),
-        vec![ConditionChangeKind::Start, ConditionChangeKind::Stop]
-    );
+    // The Start was never drained, so only the Stop remains (the condition
+    // queue coalesces per slot; legacy delivered Start then Stop).
+    assert_eq!(kinds(&mut coordinator), vec![ConditionChangeKind::Stop]);
     assert_eq!(
         coordinator.effect_status(session, handle),
         Err(ResultCode::SessionLost)
@@ -249,10 +248,9 @@ fn device_removal_invalidates_all_handles_and_releases_ownership_and_condition_s
         coordinator.effect_status(observer, observer_handle),
         Err(ResultCode::NotFound)
     );
-    assert_eq!(
-        kinds(&mut coordinator),
-        vec![ConditionChangeKind::Start, ConditionChangeKind::Stop]
-    );
+    // The Start was never drained, so only the Stop remains (the condition
+    // queue coalesces per slot; legacy delivered Start then Stop).
+    assert_eq!(kinds(&mut coordinator), vec![ConditionChangeKind::Stop]);
 }
 
 #[test]

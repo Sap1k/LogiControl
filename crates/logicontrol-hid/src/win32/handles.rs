@@ -6,22 +6,102 @@
 use crate::api::HidError;
 use crate::error::{AbortCause, hid_error_from_win32, map_aborted_io};
 use std::time::Duration;
-use windows::Win32::Devices::DeviceAndDriverInstallation::{
-    HDEVINFO, SetupDiDestroyDeviceInfoList,
-};
+use windows::Win32::Devices::DeviceAndDriverInstallation::HDEVINFO;
 use windows::Win32::Devices::HumanInterfaceDevice::{
     HidD_FreePreparsedData, HidD_GetPreparsedData, PHIDP_PREPARSED_DATA,
 };
 use windows::Win32::Foundation::{
-    CloseHandle, ERROR_IO_PENDING, GetLastError, HANDLE, WAIT_OBJECT_0, WAIT_TIMEOUT,
+    ERROR_IO_PENDING, GetLastError, HANDLE, STATUS_PENDING, WAIT_OBJECT_0, WAIT_TIMEOUT,
 };
 use windows::Win32::Storage::FileSystem::{
     CreateFileW, FILE_FLAGS_AND_ATTRIBUTES, FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING,
     ReadFile,
 };
-use windows::Win32::System::IO::{CancelIoEx, GetOverlappedResult, OVERLAPPED};
+use windows::Win32::System::IO::{
+    CancelIoEx, GetOverlappedResult, GetOverlappedResultEx, OVERLAPPED,
+};
 use windows::Win32::System::Threading::{CreateEventW, ResetEvent, WaitForSingleObject};
-use windows::core::{HSTRING, PCWSTR};
+use windows::core::{HSTRING, Owned, PCWSTR};
+
+/// How long to wait for an overlapped I/O to finish after `CancelIoEx`.
+///
+/// A well-behaved HID driver completes a cancelled request almost at once.
+/// If one does not within this (generous) time, the request is assumed stuck:
+/// its buffer and `OVERLAPPED` are leaked deliberately (the kernel may still
+/// write to them) instead of being freed, and the owner reports an error.
+pub(crate) const CANCELLED_IO_WAIT: Duration = Duration::from_secs(5);
+
+/// What happened to an overlapped I/O after [`cancel_and_wait`].
+#[derive(Copy, Clone, Eq, PartialEq, Debug)]
+pub(crate) enum CancelOutcome {
+    /// The I/O finished: bytes transferred, or its Win32 completion code.
+    Completed(Result<u32, u32>),
+    /// The I/O had still not finished after [`CANCELLED_IO_WAIT`].
+    StillPending,
+}
+
+/// True once the kernel has finished with an `OVERLAPPED` (the
+/// `HasOverlappedIoCompleted` macro: `Internal != STATUS_PENDING`).
+///
+/// # Safety
+/// `overlapped` must point to a live `OVERLAPPED`.
+pub(crate) unsafe fn has_completed(overlapped: *const OVERLAPPED) -> bool {
+    // SAFETY: readable per the caller; volatile because the kernel writes it.
+    let internal = unsafe { std::ptr::addr_of!((*overlapped).Internal).read_volatile() };
+    internal != STATUS_PENDING.0 as u32 as usize
+}
+
+/// The result of an overlapped I/O whose completion has been signalled:
+/// bytes transferred or the Win32 completion code. Does not wait.
+///
+/// # Safety
+/// `overlapped` must describe an I/O issued on `file` and still be live.
+pub(crate) unsafe fn overlapped_result(
+    file: HANDLE,
+    overlapped: *const OVERLAPPED,
+) -> Result<u32, u32> {
+    let mut transferred = 0u32;
+    // SAFETY: per the caller; bWait = false never blocks.
+    unsafe { GetOverlappedResult(file, overlapped, &mut transferred, false) }
+        .map(|()| transferred)
+        .map_err(|error| win32_code(&error))
+}
+
+/// Cancels one overlapped I/O and waits up to [`CANCELLED_IO_WAIT`] for it to
+/// finish. Unlike `GetOverlappedResult(bWait = true)` this cannot hang on a
+/// driver that never completes the cancelled request.
+///
+/// # Safety
+/// `overlapped` must describe an I/O issued on `file` that has not been
+/// reaped, and must stay valid until this returns. If the result is
+/// [`CancelOutcome::StillPending`] the `OVERLAPPED` and the I/O buffer must
+/// never be freed or reused.
+pub(crate) unsafe fn cancel_and_wait(file: HANDLE, overlapped: *const OVERLAPPED) -> CancelOutcome {
+    // SAFETY: valid handle and the OVERLAPPED of our own pending I/O.
+    let _ = unsafe { CancelIoEx(file, Some(overlapped)) };
+    let mut transferred = 0u32;
+    // SAFETY: as above; the wait is bounded and not alertable.
+    let waited = unsafe {
+        GetOverlappedResultEx(
+            file,
+            overlapped,
+            &mut transferred,
+            wait_millis(CANCELLED_IO_WAIT),
+            false,
+        )
+    };
+    // Decide by the OVERLAPPED itself, not by the wait's error code: a failed
+    // wait (rather than a failed I/O) must never let the memory be freed.
+    // SAFETY: still live per the caller.
+    if !unsafe { has_completed(overlapped) } {
+        return CancelOutcome::StillPending;
+    }
+    CancelOutcome::Completed(match waited {
+        Ok(()) => Ok(transferred),
+        // SAFETY: completed, so this does not wait.
+        Err(_) => unsafe { overlapped_result(file, overlapped) },
+    })
+}
 
 /// The calling thread's last Win32 error code.
 pub(crate) fn last_error() -> u32 {
@@ -51,11 +131,13 @@ pub(crate) fn wait_millis(timeout: Duration) -> u32 {
         .min(u32::MAX - 1)
 }
 
-/// An owned kernel handle, closed on drop.
+/// An owned kernel handle, closed on drop (by the `windows` crate's
+/// [`Owned`], which calls `CloseHandle`).
 #[derive(Debug)]
-pub(crate) struct OwnedHandle(HANDLE);
+pub(crate) struct OwnedHandle(Owned<HANDLE>);
 
-// SAFETY: a kernel handle is a process-wide value; any thread may use or close it.
+// SAFETY: a kernel handle is a process-wide value; any thread may use or close
+// it. (`HANDLE` wraps a raw pointer, so `Owned<HANDLE>` is not `Send` itself.)
 unsafe impl Send for OwnedHandle {}
 // SAFETY: every operation this crate performs through a shared reference
 // (I/O, CancelIoEx, waits) is thread-safe on the kernel object.
@@ -67,23 +149,14 @@ impl OwnedHandle {
     /// # Safety
     /// `handle` must be a valid handle owned by the caller and not closed elsewhere.
     pub(crate) unsafe fn from_raw(handle: HANDLE) -> Self {
-        Self(handle)
+        // SAFETY: forwarded from the caller.
+        Self(unsafe { Owned::new(handle) })
     }
 
     pub(crate) fn raw(&self) -> HANDLE {
-        self.0
+        *self.0
     }
 }
-
-impl Drop for OwnedHandle {
-    fn drop(&mut self) {
-        if !self.0.is_invalid() {
-            // SAFETY: we own the handle and close it exactly once.
-            let _ = unsafe { CloseHandle(self.0) };
-        }
-    }
-}
-
 /// Opens a HID interface path with `CreateFileW`, sharing read and write.
 ///
 /// `desired_access` zero opens for attributes/caps only (enumeration).
@@ -166,38 +239,17 @@ impl Drop for PreparsedData {
     }
 }
 
-/// A SetupAPI device information set, destroyed on drop.
-#[derive(Debug)]
-pub(crate) struct DeviceInfoSet(HDEVINFO);
-
-impl DeviceInfoSet {
-    /// # Safety
-    /// `set` must be a valid device information set owned by the caller.
-    pub(crate) unsafe fn from_raw(set: HDEVINFO) -> Self {
-        Self(set)
-    }
-
-    pub(crate) fn raw(&self) -> HDEVINFO {
-        self.0
-    }
-}
-
-impl Drop for DeviceInfoSet {
-    fn drop(&mut self) {
-        if !self.0.is_invalid() {
-            // SAFETY: we own the set and destroy it exactly once.
-            let _ = unsafe { SetupDiDestroyDeviceInfoList(self.0) };
-        }
-    }
-}
-
+/// A SetupAPI device information set, destroyed on drop
+/// (`SetupDiDestroyDeviceInfoList`, via the `windows` crate's [`Owned`]).
+pub(crate) type DeviceInfoSet = Owned<HDEVINFO>;
 /// Reads fixed-length input reports with overlapped `ReadFile`.
 ///
 /// A read that does not complete within the caller's timeout stays pending and
 /// is continued by the next call, so no report is lost to a timeout. The
 /// buffer and `OVERLAPPED` are boxed so that their addresses stay fixed while
-/// the kernel owns them; drop cancels a pending read and waits for it to
-/// complete before freeing them and closing the handle.
+/// the kernel owns them; drop cancels a pending read and waits (bounded by
+/// [`CANCELLED_IO_WAIT`]) for it to complete before freeing them and closing
+/// the handle, and leaks them if the driver never completes it.
 pub(crate) struct OverlappedReader {
     file: OwnedHandle,
     event: Event,
@@ -230,6 +282,7 @@ impl OverlappedReader {
 
     /// Waits up to `timeout` for the next complete report.
     pub(crate) fn read(&mut self, timeout: Duration) -> Result<Option<&mut [u8]>, HidError> {
+        let mut completed_synchronously = false;
         if !self.pending {
             self.event.reset();
             *self.overlapped = OVERLAPPED {
@@ -238,7 +291,8 @@ impl OverlappedReader {
             };
             // SAFETY: the buffer and OVERLAPPED are heap allocations owned by
             // `self` that stay at fixed addresses until the read completes:
-            // `pending` is set below and Drop waits for completion.
+            // `pending` is set below, and Drop either sees the read complete
+            // or leaks both.
             let issued = unsafe {
                 ReadFile(
                     self.file.raw(),
@@ -247,35 +301,35 @@ impl OverlappedReader {
                     Some(&mut *self.overlapped),
                 )
             };
-            if let Err(error) = issued {
-                let code = win32_code(&error);
-                if code != ERROR_IO_PENDING.0 {
-                    return Err(map_aborted_io(code, AbortCause::External));
+            match issued {
+                // Completed at once: reap it below without relying on the
+                // event having been signalled.
+                Ok(()) => completed_synchronously = true,
+                Err(error) if win32_code(&error) == ERROR_IO_PENDING.0 => {}
+                Err(error) => {
+                    return Err(map_aborted_io(win32_code(&error), AbortCause::External));
                 }
             }
-            // Synchronous and asynchronous completion both signal the event.
             self.pending = true;
         }
 
-        // SAFETY: the event handle is valid for the lifetime of `self`.
-        let wait = unsafe { WaitForSingleObject(self.event.raw(), wait_millis(timeout)) };
-        if wait == WAIT_TIMEOUT {
-            return Ok(None);
-        }
-        if wait != WAIT_OBJECT_0 {
-            return Err(HidError::Io(last_error()));
+        if !completed_synchronously {
+            // SAFETY: the event handle is valid for the lifetime of `self`.
+            let wait = unsafe { WaitForSingleObject(self.event.raw(), wait_millis(timeout)) };
+            if wait == WAIT_TIMEOUT {
+                return Ok(None);
+            }
+            if wait != WAIT_OBJECT_0 {
+                // The read stays pending; the next call or Drop deals with it.
+                return Err(HidError::Io(last_error()));
+            }
         }
 
-        let mut transferred = 0u32;
         // SAFETY: the OVERLAPPED belongs to the read issued on this handle,
-        // and the event is signalled, so the call does not block.
-        let completed = unsafe {
-            GetOverlappedResult(self.file.raw(), &*self.overlapped, &mut transferred, false)
-        };
+        // which has completed (synchronously, or its event is signalled).
+        let completed = unsafe { overlapped_result(self.file.raw(), &*self.overlapped) };
         self.pending = false;
-        if let Err(error) = completed {
-            return Err(map_aborted_io(win32_code(&error), AbortCause::External));
-        }
+        let transferred = completed.map_err(|code| map_aborted_io(code, AbortCause::External))?;
         if transferred as usize != self.buffer.len() {
             return Err(HidError::InvalidData(format!(
                 "input report length {transferred} did not match {}",
@@ -288,21 +342,23 @@ impl OverlappedReader {
 
 impl Drop for OverlappedReader {
     fn drop(&mut self) {
-        if self.pending {
-            let mut transferred = 0u32;
-            // SAFETY: the OVERLAPPED identifies our pending read; waiting for
-            // its completion guarantees the kernel no longer references the
-            // buffer or OVERLAPPED when they are freed below.
-            unsafe {
-                let _ = CancelIoEx(self.file.raw(), Some(&*self.overlapped));
-                let _ =
-                    GetOverlappedResult(self.file.raw(), &*self.overlapped, &mut transferred, true);
-            }
-            self.pending = false;
+        if !self.pending {
+            return;
+        }
+
+        // SAFETY: the OVERLAPPED identifies our pending read on this handle.
+        let outcome = unsafe { cancel_and_wait(self.file.raw(), &*self.overlapped) };
+        if outcome == CancelOutcome::StillPending {
+            // The driver never completed the cancelled read: the kernel may
+            // still write into the buffer and OVERLAPPED, so they must never
+            // be freed. Leak them deliberately (a few dozen bytes per stuck
+            // read). Closing the event and file handles is safe: the I/O
+            // manager holds its own references to both objects.
+            std::mem::forget(std::mem::take(&mut self.buffer));
+            std::mem::forget(std::mem::take(&mut self.overlapped));
         }
     }
 }
-
 #[cfg(test)]
 mod tests {
     use super::*;

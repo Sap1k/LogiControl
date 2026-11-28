@@ -65,15 +65,24 @@ struct Registration {
 // context pointer is owned exclusively by this guard.
 unsafe impl Send for Registration {}
 
+/// Unregistration is checked by hand rather than through the `windows`
+/// crate's `Owned<HCMNOTIFICATION>`, whose `Free` discards the result: the
+/// result decides whether freeing the callback context is safe.
 impl Drop for Registration {
     fn drop(&mut self) {
         // SAFETY: `handle` came from a successful CM_Register_Notification and
         // is unregistered exactly once. This guard is never dropped on the
         // callback thread (the callback only sends on a channel), so the call
-        // cannot deadlock.
-        let _ = unsafe { CM_Unregister_Notification(self.handle) };
+        // cannot deadlock: CM_Unregister_Notification waits for callbacks
+        // that are already running to return.
+        let result = unsafe { CM_Unregister_Notification(self.handle) };
+        if result != CR_SUCCESS {
+            // Still registered (or unknown): a callback may still read the
+            // context, so it is leaked deliberately instead of freed.
+            return;
+        }
         // SAFETY: `context` came from Box::into_raw in `subscribe`; no callback
-        // can run after unregistration, so this is the last reference.
+        // can run after a successful unregistration, so this is the last reference.
         drop(unsafe { Box::from_raw(self.context) });
     }
 }

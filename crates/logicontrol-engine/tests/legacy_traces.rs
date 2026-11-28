@@ -3,6 +3,26 @@
 //! Replays every scripted trace in `fixtures/legacy/engine_traces` against the
 //! Rust engine/coordinator and compares every recorded output.
 //!
+//! The traces record the legacy implementation, bugs included. Where a
+//! deliberate fix changes a recorded value, the difference is listed in
+//! [`DEVIATIONS`] (trace, step, field, legacy value, new value, reason). The
+//! player fails on any unlisted difference and on any listed deviation that no
+//! longer occurs. Every difference is collected and printed as a ready-made
+//! table row, so a failing run shows all of them at once. Condition changes
+//! are compared as two whole-list fields per render: `condition_changes`
+//! (`kind@firmware_slot#handle`) and `condition_changes.parameters`.
+//!
+//! Fixes visible in the traces: 1 (a failed claim restores the settings),
+//! 8 (an update cannot change an effect's kind) and 10 (an engaged range lock
+//! keeps the mixer active). No software-force arithmetic differs: the only
+//! force values that change are the 2 500 constant that no longer exists after
+//! the rejected kind change in `condition_slots.json`.
+//!
+//! The range lock is off by default in the Rust coordinator (the legacy
+//! coordinator had no switch); the player turns it on for
+//! `coordinator_range_lock.json`. All of that trace's steps happen at t = 0, so
+//! the staleness timeout never applies.
+//!
 //! Result mapping (legacy name -> Rust):
 //!
 //! | legacy `engine_result` / `broker_result` | Rust |
@@ -102,20 +122,66 @@ fn map_result(
     })
 }
 
+/// One deliberate difference from a legacy trace: at `step` of `trace`, field
+/// `field` (as named by the player) recorded `legacy` and the Rust code
+/// produces `new`. Values are the `Debug` rendering of the compared values.
+struct Deviation {
+    trace: &'static str,
+    step: i64,
+    field: &'static str,
+    legacy: &'static str,
+    new: &'static str,
+    reason: &'static str,
+}
+
+/// Compares fields, applies [`DEVIATIONS`], and collects every difference so
+/// that one run reports all of them.
+struct Checker {
+    used: Vec<bool>,
+    mismatches: Vec<String>,
+    fields: usize,
+}
+
+impl Checker {
+    fn new() -> Self {
+        Self {
+            used: vec![false; DEVIATIONS.len()],
+            mismatches: Vec::new(),
+            fields: 0,
+        }
+    }
+}
+
 struct Ctx<'a> {
     trace: &'a str,
     index: i64,
-    fields: usize,
+    checker: &'a mut Checker,
 }
 
 impl Ctx<'_> {
     fn eq<T: PartialEq + std::fmt::Debug>(&mut self, field: &str, actual: T, expected: T) {
-        assert_eq!(
-            actual, expected,
-            "{} step {}: field `{field}` differs",
-            self.trace, self.index
-        );
-        self.fields += 1;
+        self.checker.fields += 1;
+        let deviation = DEVIATIONS
+            .iter()
+            .position(|d| d.trace == self.trace && d.step == self.index && d.field == field);
+        let (actual_text, expected_text) = (format!("{actual:?}"), format!("{expected:?}"));
+        match deviation {
+            Some(position) => {
+                let d = &DEVIATIONS[position];
+                if expected_text != d.legacy || actual_text != d.new {
+                    self.checker.mismatches.push(format!(
+                        "{} step {}: deviation for `{field}` no longer holds: legacy {expected_text} (listed {}), new {actual_text} (listed {})",
+                        self.trace, self.index, d.legacy, d.new
+                    ));
+                }
+                self.checker.used[position] = true;
+            }
+            None if actual != expected => self.checker.mismatches.push(format!(
+                "    dev(\"{}\", {}, \"{field}\", {expected_text:?}, {actual_text:?}, \"?\"),",
+                self.trace, self.index
+            )),
+            None => {}
+        }
     }
 
     fn result<T>(&mut self, actual: &Result<T, ResultCode>, expected: Option<ResultCode>) {
@@ -123,7 +189,6 @@ impl Ctx<'_> {
         self.eq("result", actual, expected);
     }
 }
-
 fn compare_snapshot(ctx: &mut Ctx, snapshot: &MixerSnapshot, expected: &Value) {
     ctx.eq(
         "timestamp_us",
@@ -165,39 +230,45 @@ fn compare_snapshot(ctx: &mut Ctx, snapshot: &MixerSnapshot, expected: &Value) {
 
 fn compare_changes(ctx: &mut Ctx, changes: &[ConditionSlotChange], expected: &Value) {
     let expected = expected.as_array().expect("condition_changes");
-    ctx.eq("condition_changes.len", changes.len(), expected.len());
-    for (change, expected) in changes.iter().zip(expected) {
-        let kind = match change.change {
-            ConditionChangeKind::Start => "start",
-            ConditionChangeKind::Update => "update",
-            ConditionChangeKind::Stop => "stop",
-        };
-        ctx.eq("change", kind, s(&expected["change"]));
-        ctx.eq("slot", i64::from(change.slot) + 1, i(&expected["slot"]));
-        ctx.eq("handle", i64::from(change.handle), i(&expected["handle"]));
-        match (&change.parameters, &expected["definition"]) {
-            (None, Value::Null) => ctx.eq("definition", true, true),
-            (Some(parameters), definition) if !definition.is_null() => {
-                ctx.eq("prepared", *parameters, parse_condition(definition));
-                ctx.eq(
-                    "prepared.common.gain",
-                    i(&definition["common"]["gain"]),
-                    10_000,
-                );
-                ctx.eq(
-                    "prepared.common.direction",
-                    i(&definition["common"]["direction"]),
-                    10_000,
-                );
-            }
-            (actual, expected) => panic!(
-                "{} step {}: condition definition {actual:?} vs {expected}",
-                ctx.trace, ctx.index
-            ),
-        }
-    }
-}
+    let describe = |kind: &str, slot: i64, handle: i64| format!("{kind}@{slot}#{handle}");
+    let actual_list: Vec<String> = changes
+        .iter()
+        .map(|change| {
+            let kind = match change.change {
+                ConditionChangeKind::Start => "start",
+                ConditionChangeKind::Update => "update",
+                ConditionChangeKind::Stop => "stop",
+            };
+            describe(kind, i64::from(change.slot) + 1, i64::from(change.handle))
+        })
+        .collect();
+    let expected_list: Vec<String> = expected
+        .iter()
+        .map(|e| describe(s(&e["change"]), i(&e["slot"]), i(&e["handle"])))
+        .collect();
+    ctx.eq("condition_changes", actual_list, expected_list);
 
+    let actual_parameters: Vec<_> = changes.iter().map(|change| change.parameters).collect();
+    let expected_parameters: Vec<_> = expected
+        .iter()
+        .map(|e| {
+            let definition = &e["definition"];
+            if definition.is_null() {
+                return None;
+            }
+            // The legacy prepared definition carried a common block with gain
+            // and direction forced to 10 000; check that, then drop it.
+            assert_eq!(i(&definition["common"]["gain"]), 10_000);
+            assert_eq!(i(&definition["common"]["direction"]), 10_000);
+            Some(parse_condition(definition))
+        })
+        .collect();
+    ctx.eq(
+        "condition_changes.parameters",
+        actual_parameters,
+        expected_parameters,
+    );
+}
 fn compare_render(ctx: &mut Ctx, mixer: &mut dyn Mixer, now: Micros, expected: &Value) {
     let snapshot = mixer.render(now);
     let barrier = mixer.take_stop_all_barrier();
@@ -232,9 +303,8 @@ fn engine_result(ctx: &mut Ctx, actual: &Result<impl Sized, ResultCode>, result:
     ctx.result(actual, expected);
 }
 
-fn play_engine(name: &str, trace: &Value) -> usize {
+fn play_engine(name: &str, trace: &Value, checker: &mut Checker) {
     let mut engine = EffectEngine::new();
-    let mut fields = 0;
     for step in trace["steps"].as_array().expect("steps") {
         assert!(
             step.get("exception").is_none(),
@@ -243,7 +313,7 @@ fn play_engine(name: &str, trace: &Value) -> usize {
         let mut ctx = Ctx {
             trace: name,
             index: i(&step["index"]),
-            fields: 0,
+            checker,
         };
         let now = us(i(&step["t_us"]));
         let args = &step["args"];
@@ -325,9 +395,7 @@ fn play_engine(name: &str, trace: &Value) -> usize {
             "render" => compare_render(&mut ctx, &mut engine, now, &step["output"]),
             other => panic!("{name}: unknown engine op {other}"),
         }
-        fields += ctx.fields;
     }
-    fields
 }
 
 /// The `coordinator_profile_resolver` trace's resolver: the mapped path gets
@@ -356,7 +424,7 @@ fn session(value: &Value) -> SessionId {
     SessionId(i(value) as u64)
 }
 
-fn play_coordinator(name: &str, trace: &Value) -> usize {
+fn play_coordinator(name: &str, trace: &Value, checker: &mut Checker) {
     let policy: Box<dyn SettingsPolicy> = match trace["config"].get("runtime_settings_resolver") {
         Some(resolver) => Box::new(TracePolicy {
             mapped_path: s(&resolver["mapped_path"]).to_owned(),
@@ -367,7 +435,11 @@ fn play_coordinator(name: &str, trace: &Value) -> usize {
     };
     let mut coordinator = Coordinator::new(policy);
     coordinator.set_device_ready(Micros::ZERO, true);
-    let mut fields = 0;
+    // The range lock (soft stop) is off by default in the Rust coordinator;
+    // the legacy coordinator had no switch.
+    if name == "coordinator_range_lock.json" {
+        coordinator.set_range_lock_enabled(Micros::ZERO, true);
+    }
 
     for step in trace["steps"].as_array().expect("steps") {
         assert!(
@@ -377,7 +449,7 @@ fn play_coordinator(name: &str, trace: &Value) -> usize {
         let mut ctx = Ctx {
             trace: name,
             index: i(&step["index"]),
-            fields: 0,
+            checker,
         };
         let now = us(i(&step["t_us"]));
         let args = &step["args"];
@@ -623,26 +695,105 @@ fn play_coordinator(name: &str, trace: &Value) -> usize {
                 ctx.eq("result", s(&result["broker_result"]), "ok");
             }
         }
-        fields += ctx.fields;
     }
-    fields
 }
 
 #[test]
-fn every_legacy_engine_trace_replays_exactly() {
+fn every_legacy_engine_trace_replays_exactly_apart_from_listed_deviations() {
     let traces = load_traces();
     assert_eq!(traces.len(), 26, "expected 26 legacy traces");
+    let mut checker = Checker::new();
     let mut steps = 0;
-    let mut fields = 0;
     for (name, trace) in &traces {
-        let count = trace["steps"].as_array().expect("steps").len();
-        fields += match s(&trace["target"]) {
-            "effect_engine" => play_engine(name, trace),
-            "broker_session_coordinator" => play_coordinator(name, trace),
+        steps += trace["steps"].as_array().expect("steps").len();
+        match s(&trace["target"]) {
+            "effect_engine" => play_engine(name, trace, &mut checker),
+            "broker_session_coordinator" => play_coordinator(name, trace, &mut checker),
             other => panic!("{name}: unknown target {other}"),
-        };
-        steps += count;
+        }
     }
     assert_eq!(steps, 1066, "expected 1066 legacy steps");
-    eprintln!("replayed 26 traces, {steps} steps, {fields} compared fields");
+
+    let stale: Vec<String> = DEVIATIONS
+        .iter()
+        .zip(&checker.used)
+        .filter(|(_, used)| !**used)
+        .map(|(d, _)| format!("{} step {} `{}` ({})", d.trace, d.step, d.field, d.reason))
+        .collect();
+    assert!(
+        checker.mismatches.is_empty() && stale.is_empty(),
+        "unlisted differences (as table rows) or broken deviations:\n{}\nlisted deviations that no longer occur:\n{}",
+        checker.mismatches.join("\n"),
+        stale.join("\n")
+    );
+    eprintln!(
+        "replayed 26 traces, {steps} steps, {} compared fields, {} listed deviations",
+        checker.fields,
+        DEVIATIONS.len()
+    );
 }
+
+const fn dev(
+    trace: &'static str,
+    step: i64,
+    field: &'static str,
+    legacy: &'static str,
+    new: &'static str,
+    reason: &'static str,
+) -> Deviation {
+    Deviation {
+        trace,
+        step,
+        field,
+        legacy,
+        new,
+        reason,
+    }
+}
+
+const K8: &str = "fix 8: an update may not change an effect's kind (a DirectInput effect's type is fixed); handle 4 stays a damper playing in slot 2";
+const K10: &str = "fix 10: the unowned wheel needs rendering while the boundary force applies";
+
+/// Every deliberate difference from the legacy traces. See the module
+/// documentation for the fix each reason names.
+#[rustfmt::skip]
+const DEVIATIONS: &[Deviation] = &[
+    // Fix 8 (engine): the kind-changing upsert at step 16 is rejected, so
+    // handle 4 remains a playing damper in slot 2 instead of becoming a
+    // constant force. Every later difference in this trace follows from that:
+    // no 2 500 constant in the mix, slot 2 stays occupied, the spring started
+    // at step 22 gets slot 3, and stop_all stops three slots.
+    dev("condition_slots.json", 16, "result", "None", "Some(InvalidArgument)", K8),
+    dev("condition_slots.json", 16, "assigned_handle", "4", "0", K8),
+    dev("condition_slots.json", 17, "software_force", "2500", "0", K8),
+    dev("condition_slots.json", 17, "condition_slot_mask", "2", "6", K8),
+    dev("condition_slots.json", 17, "unclamped_peak", "2500", "0", K8),
+    dev("condition_slots.json", 17, "condition_changes", "[\"stop@2#4\"]", "[]", K8),
+    dev("condition_slots.json", 17, "condition_changes.parameters", "[None]", "[]", K8),
+    dev("condition_slots.json", 18, "definition", "Some(EffectDefinition { common: EffectCommon { duration_us: 4294967295, start_delay_us: 0, sample_period_us: 0, gain: 10000, direction: 10000, envelope: None, axis: 0 }, parameters: Constant { magnitude: 2500 } })", "Some(EffectDefinition { common: EffectCommon { duration_us: 4294967295, start_delay_us: 0, sample_period_us: 0, gain: 10000, direction: 10000, envelope: None, axis: 0 }, parameters: Condition(ConditionParameters { kind: Inertia, offset: 0, positive_coefficient: 5000, negative_coefficient: -5000, positive_saturation: 10000, negative_saturation: 10000, dead_band: 0 }) })", K8),
+    dev("condition_slots.json", 20, "software_force", "2500", "0", K8),
+    dev("condition_slots.json", 20, "condition_slot_mask", "2", "6", K8),
+    dev("condition_slots.json", 20, "unclamped_peak", "2500", "0", K8),
+    dev("condition_slots.json", 23, "software_force", "2500", "0", K8),
+    dev("condition_slots.json", 23, "condition_slot_mask", "6", "14", K8),
+    dev("condition_slots.json", 23, "unclamped_peak", "2500", "0", K8),
+    dev("condition_slots.json", 24, "software_force", "2500", "0", K8),
+    dev("condition_slots.json", 24, "condition_slot_mask", "6", "14", K8),
+    dev("condition_slots.json", 24, "unclamped_peak", "2500", "0", K8),
+    dev("condition_slots.json", 24, "condition_changes", "[\"start@2#5\"]", "[\"start@3#5\"]", K8),
+    dev("condition_slots.json", 28, "unclamped_peak", "2500", "0", K8),
+    dev("condition_slots.json", 28, "condition_changes", "[\"stop@1#1\", \"stop@2#5\"]", "[\"stop@1#1\", \"stop@2#4\", \"stop@3#5\"]", K8),
+    dev("condition_slots.json", 28, "condition_changes.parameters", "[None, None]", "[None, None, None]", K8),
+    // Fix 1: the claim at step 13 fails (NotFound), so the profile applied
+    // during the attempt is undone and the defaults stay in force.
+    dev("coordinator_profile_resolver.json", 14, "runtime_settings", "RuntimeSettings { range_degrees: 540, master_gain: 5000, periodic_gain: 10000, spring_gain: 10000, damper_gain: 10000, friction_gain: 10000, boundary_force: 2000, idle_autocenter: 0 }", "RuntimeSettings { range_degrees: 900, master_gain: 9000, periodic_gain: 10000, spring_gain: 10000, damper_gain: 10000, friction_gain: 10000, boundary_force: 3000, idle_autocenter: 1500 }", "fix 1: a failed claim restores the previous runtime settings"),
+    // Fix 10: an engaged range lock with a non-zero boundary force must keep
+    // the runtime rendering, owner or not.
+    dev("coordinator_range_lock.json", 8, "has_active_effects", "false", "true", K10),
+    dev("coordinator_range_lock.json", 10, "has_active_effects", "false", "true", K10),
+    dev("coordinator_range_lock.json", 12, "has_active_effects", "false", "true", K10),
+    dev("coordinator_range_lock.json", 18, "has_active_effects", "false", "true", K10),
+    dev("coordinator_range_lock.json", 20, "has_active_effects", "false", "true", K10),
+    dev("coordinator_range_lock.json", 22, "has_active_effects", "false", "true", K10),
+    dev("coordinator_range_lock.json", 48, "has_active_effects", "false", "true", K10),
+];

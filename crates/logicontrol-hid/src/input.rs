@@ -58,9 +58,16 @@ pub trait ReportFieldReader {
     /// usage is absent from this report (`HidP_GetUsageValue` failed).
     fn usage_value(&mut self, usage_page: u16, link_collection: u16, usage: u16) -> Option<u32>;
 
-    /// The pressed usages on a page, at most `capacity` of them, or `None`
-    /// when they cannot be read (`HidP_GetUsages` failed, including
-    /// "buffer too small").
+    /// Every pressed usage on a usage page in a link collection
+    /// (`HidP_GetUsages` reports them all at once, whichever button
+    /// capability they belong to), or `None` when they cannot be read.
+    ///
+    /// `capacity` is the number of usages the descriptor's button
+    /// capabilities declare for this page and collection
+    /// ([`button_group_capacity`]); an implementation must provide room for
+    /// at least that many (the Win32 reader also honours
+    /// `HidP_MaxUsageListLength`) and may return more. It is called once per
+    /// (usage page, link collection) per report.
     fn pressed_usages(
         &mut self,
         usage_page: u16,
@@ -81,22 +88,64 @@ pub fn decode_value(raw: u32, logical_minimum: i32, bit_size: u16) -> i32 {
     ((raw << shift) as i32) >> shift
 }
 
-/// Buffer size the legacy reader passes to `HidP_GetUsages` for one button capability.
+/// Buffer size the legacy reader passed to `HidP_GetUsages` for one button
+/// capability: `min(last - first + 1, 128)`, with an inverted range wrapping
+/// to 128 like the C# original.
 ///
-/// `min(last - first + 1, 128)`, computed like the C# original: an inverted
-/// range wraps to a huge count and is therefore clamped to 128.
+/// No longer used by [`parse_input_report`]: a per-capability buffer is too
+/// small when one page has several capabilities (see [`button_group_capacity`]).
 pub fn button_capacity(capability: &ButtonCapability) -> usize {
     let span = (i32::from(capability.usage_last) - i32::from(capability.usage_first) + 1) as u32;
     span.min(MAX_PRESSED_BUTTONS as u32) as usize
+}
+
+/// Number of usages one button capability declares (an inverted range is
+/// treated as covering the usages between its two ends).
+pub fn button_usage_count(capability: &ButtonCapability) -> usize {
+    usize::from(capability.usage_first.abs_diff(capability.usage_last)) + 1
+}
+
+/// The `capacity` passed to [`ReportFieldReader::pressed_usages`] for one
+/// (usage page, link collection): the sum of the usage counts of every button
+/// capability in that group. Overlapping ranges are counted twice, which only
+/// over-allocates. At least 1.
+pub fn button_group_capacity(
+    descriptor: &InputDescriptor,
+    usage_page: u16,
+    link_collection: u16,
+) -> usize {
+    descriptor
+        .buttons
+        .iter()
+        .filter(|cap| cap.usage_page == usage_page && cap.link_collection == link_collection)
+        .map(button_usage_count)
+        .fold(0usize, usize::saturating_add)
+        .max(1)
+}
+
+/// The distinct (usage page, link collection) pairs of the button
+/// capabilities, in descriptor order.
+fn button_groups(descriptor: &InputDescriptor) -> Vec<(u16, u16)> {
+    let mut groups: Vec<(u16, u16)> = Vec::new();
+    for cap in &descriptor.buttons {
+        let group = (cap.usage_page, cap.link_collection);
+        if !groups.contains(&group) {
+            groups.push(group);
+        }
+    }
+    groups
 }
 
 /// Parses one input report.
 ///
 /// Values are read in capability order, one per usage of each range, until
 /// [`MAX_INPUT_VALUES`] have been collected; absent usages are skipped.
-/// Pressed buttons are de-duplicated, capped at [`MAX_PRESSED_BUTTONS`] in
-/// discovery order and returned in ascending usage order. Button "numbers"
-/// are the HID usages, exactly as the legacy reader reported them.
+/// Pressed buttons are read once per (usage page, link collection) with a
+/// buffer for every declared usage, so no press is dropped; they are
+/// de-duplicated, sorted ascending, and then capped at
+/// [`MAX_PRESSED_BUTTONS`] (the lowest usages are kept). A group whose read
+/// fails is skipped. Button "numbers" are the HID usages, exactly as the
+/// legacy reader reported them (usages from different pages share one list).
 pub fn parse_input_report<R: ReportFieldReader + ?Sized>(
     sequence: u64,
     sampled_at: SystemTime,
@@ -124,18 +173,10 @@ pub fn parse_input_report<R: ReportFieldReader + ?Sized>(
     }
 
     let mut pressed = BTreeSet::new();
-    for capability in &descriptor.buttons {
-        let Some(usages) = reader.pressed_usages(
-            capability.usage_page,
-            capability.link_collection,
-            button_capacity(capability),
-        ) else {
-            continue;
-        };
-        for usage in usages {
-            if pressed.len() < MAX_PRESSED_BUTTONS {
-                pressed.insert(usage);
-            }
+    for (usage_page, link_collection) in button_groups(descriptor) {
+        let capacity = button_group_capacity(descriptor, usage_page, link_collection);
+        if let Some(usages) = reader.pressed_usages(usage_page, link_collection, capacity) {
+            pressed.extend(usages);
         }
     }
 
@@ -143,10 +184,9 @@ pub fn parse_input_report<R: ReportFieldReader + ?Sized>(
         sequence,
         sampled_at,
         values,
-        pressed_buttons: pressed.into_iter().collect(),
+        pressed_buttons: pressed.into_iter().take(MAX_PRESSED_BUTTONS).collect(),
     }
 }
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -276,27 +316,70 @@ mod tests {
     }
 
     #[test]
-    fn buttons_are_deduplicated_sorted_and_failed_reads_skipped() {
+    fn buttons_are_read_once_per_page_and_collection_deduplicated_and_sorted() {
         let descriptor = InputDescriptor {
             values: vec![],
-            // Two capabilities on the same page and collection both return the
-            // full pressed set (HidP_GetUsages is per page, not per capability).
+            // Two capabilities on the same page and collection: HidP_GetUsages
+            // returns the whole pressed set at once.
             buttons: vec![button(1, 16), button(17, 21)],
         };
         let mut reader = MapReader::default();
-        reader.buttons.insert((0x09, 0), vec![17, 3, 1]);
+        reader.buttons.insert((0x09, 0), vec![17, 3, 1, 3]);
         let report = parse_input_report(1, SystemTime::UNIX_EPOCH, &descriptor, &mut reader);
         assert_eq!(report.pressed_buttons, vec![1, 3, 17]);
-        assert_eq!(reader.button_requests, vec![(0x09, 0, 16), (0x09, 0, 5)]);
-
-        // Too many pressed usages for the second capability's buffer: skipped there.
-        reader.buttons.insert((0x09, 0), vec![1, 2, 3, 4, 5, 6]);
-        let report = parse_input_report(2, SystemTime::UNIX_EPOCH, &descriptor, &mut reader);
-        assert_eq!(report.pressed_buttons, vec![1, 2, 3, 4, 5, 6]);
+        assert_eq!(reader.button_requests, vec![(0x09, 0, 21)]);
     }
 
     #[test]
-    fn buttons_are_capped_at_one_hundred_twenty_eight() {
+    fn several_capabilities_on_one_page_never_drop_presses() {
+        // The legacy reader asked with a 5-entry buffer for the second
+        // capability and lost every press when more than 5 were held.
+        let descriptor = InputDescriptor {
+            values: vec![],
+            buttons: vec![button(1, 16), button(17, 21)],
+        };
+        let mut reader = MapReader::default();
+        reader
+            .buttons
+            .insert((0x09, 0), vec![1, 2, 3, 4, 5, 6, 17, 18, 19, 20, 21]);
+        let report = parse_input_report(1, SystemTime::UNIX_EPOCH, &descriptor, &mut reader);
+        assert_eq!(
+            report.pressed_buttons,
+            vec![1, 2, 3, 4, 5, 6, 17, 18, 19, 20, 21]
+        );
+    }
+
+    #[test]
+    fn groups_are_per_link_collection_and_failed_reads_are_skipped() {
+        let mut other_collection = button(1, 4);
+        other_collection.link_collection = 2;
+        let descriptor = InputDescriptor {
+            values: vec![],
+            buttons: vec![button(1, 4), other_collection, button(5, 8)],
+        };
+        let mut reader = MapReader::default();
+        reader.buttons.insert((0x09, 0), vec![8, 2]);
+        // Collection 2 has no entry: its read fails and is skipped.
+        let report = parse_input_report(1, SystemTime::UNIX_EPOCH, &descriptor, &mut reader);
+        assert_eq!(report.pressed_buttons, vec![2, 8]);
+        assert_eq!(reader.button_requests, vec![(0x09, 0, 8), (0x09, 2, 4)]);
+    }
+
+    #[test]
+    fn overlapping_ranges_are_counted_and_deduplicated() {
+        let descriptor = InputDescriptor {
+            values: vec![],
+            buttons: vec![button(1, 10), button(5, 12), button(3, 3)],
+        };
+        assert_eq!(button_group_capacity(&descriptor, 0x09, 0), 10 + 8 + 1);
+        let mut reader = MapReader::default();
+        reader.buttons.insert((0x09, 0), (1..=12).collect());
+        let report = parse_input_report(1, SystemTime::UNIX_EPOCH, &descriptor, &mut reader);
+        assert_eq!(report.pressed_buttons, (1..=12).collect::<Vec<u16>>());
+    }
+
+    #[test]
+    fn buttons_are_capped_at_one_hundred_twenty_eight_after_deduplication() {
         let descriptor = InputDescriptor {
             values: vec![],
             buttons: vec![
@@ -315,14 +398,14 @@ mod tests {
             ],
         };
         let mut reader = MapReader::default();
-        reader.buttons.insert((0x09, 0), (1..=100).collect());
-        reader.buttons.insert((0x0A, 0), (101..=200).collect());
+        // 300 reported usages, 200 distinct.
+        reader
+            .buttons
+            .insert((0x09, 0), (101..=200).chain(1..=100).collect());
+        reader.buttons.insert((0x0A, 0), (50..=149).collect());
         let report = parse_input_report(1, SystemTime::UNIX_EPOCH, &descriptor, &mut reader);
-        assert_eq!(report.pressed_buttons.len(), MAX_PRESSED_BUTTONS);
-        assert_eq!(report.pressed_buttons.first(), Some(&1));
-        assert_eq!(report.pressed_buttons.last(), Some(&128));
+        assert_eq!(report.pressed_buttons, (1..=128).collect::<Vec<u16>>());
     }
-
     #[test]
     fn button_capacity_matches_legacy_arithmetic() {
         assert_eq!(button_capacity(&button(1, 1)), 1);

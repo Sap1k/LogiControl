@@ -2,9 +2,33 @@
 
 //! One provider session's force-feedback effects.
 //!
-//! Ported from the legacy `EffectEngine.cs`. The arithmetic (integer widths,
-//! truncating division, wrapping casts) is reproduced exactly; the legacy
-//! engine traces in `fixtures/legacy/engine_traces` are the oracle.
+//! Rewritten from the legacy `EffectEngine.cs`. The force arithmetic (integer
+//! widths, truncating division, wrapping casts, waveform formulas, clamping) is
+//! the legacy arithmetic, unchanged: those values reach the wheel and were
+//! validated on hardware. The state handling around it is new; the legacy
+//! engine traces in `fixtures/legacy/engine_traces` are still replayed, with
+//! every deliberate difference listed in `tests/legacy_traces.rs`.
+//!
+//! # Playback model
+//!
+//! An effect is [`Downloaded`](EffectPlaybackState::Downloaded),
+//! [`Stopped`](EffectPlaybackState::Stopped),
+//! [`Completed`](EffectPlaybackState::Completed) or *active*. An active effect
+//! carries its start time and iteration count and is delayed or playing; while
+//! the engine is paused every active effect reports
+//! [`Paused`](EffectPlaybackState::Paused), including one started during the
+//! pause.
+//!
+//! Effect time runs on its own timeline that stands still while the engine is
+//! paused (`effect time = now - total paused time`). An effect started during a
+//! pause therefore starts its clock (and its start delay) when playback
+//! continues, exactly like an effect that was already playing resumes where it
+//! stopped.
+//!
+//! A firmware condition slot runs if and only if its effect is active and
+//! playing (its start delay has elapsed), the actuators are enabled and the
+//! engine is not paused. Every state change re-evaluates that rule and emits
+//! the Start or Stop that makes the firmware match.
 //!
 //! # Allocation
 //!
@@ -18,25 +42,14 @@
 //! # Condition-change queue
 //!
 //! Firmware condition changes (Start/Update/Stop for the three firmware
-//! condition slots) are queued for the output stage. The legacy queue held 63
-//! entries and threw `InvalidOperationException` when a 64th was added, which
-//! could tear an operation in half. Here:
-//!
-//! - Operations that can add *Start* or *Update* changes (`upsert`, `start`,
-//!   `continue_playback`, enabling actuators, `set_game_gain`,
-//!   `set_runtime_settings`) first check that their worst case fits within
-//!   [`EffectEngine::CONDITION_QUEUE_ADMISSION_LIMIT`] (63, the legacy usable
-//!   capacity). If it does not, they change nothing and return
-//!   [`ResultCode::InternalError`].
-//! - Operations that only reduce force (`stop`, `destroy`, `stop_all`, `reset`,
-//!   `pause`, disabling actuators) and changes produced by `render` are never
-//!   refused. They use a reserve above the admission limit. Every slot can add
-//!   at most two such changes between two admitted operations (one Start when a
-//!   delayed effect begins, one Stop), so the reserve of
-//!   [`EffectEngine::CONDITION_QUEUE_RESERVE`] entries is never exhausted; if it
-//!   ever were, the queue grows instead of dropping a change.
+//! condition slots) are queued for the output stage and coalesced per slot
+//! (see `condition_queue.rs`): at most one Stop followed by at most one
+//! Start/Update per slot is pending, so the queue holds at most six changes,
+//! can never overflow, and no operation is ever refused because of it. The
+//! legacy engine held 63 entries and threw when a 64th was added.
 
 use crate::api::{ConditionChangeKind, ConditionSlotChange, MixerSnapshot};
+use crate::condition_queue::ConditionQueue;
 use crate::sine_table::{SINE_TABLE, SINE_TABLE_BITS};
 use logicontrol_common::Micros;
 use logicontrol_protocol::ipc::ResultCode;
@@ -47,7 +60,6 @@ use logicontrol_protocol::{
     ConditionKind, ConditionParameters, EffectCommon, EffectDefinition, EffectParameters,
     EffectPlaybackState, RuntimeSettings, Waveform,
 };
-use std::collections::VecDeque;
 
 /// Lowest raw steering position (on the `0..=16_383` axis) that engages the left range lock.
 pub const RANGE_LOCK_ENGAGE_LOW: i32 = 256;
@@ -94,28 +106,80 @@ pub(crate) fn next_range_lock_state(state: i32, range_degrees: i32, raw_position
     }
 }
 
+/// The one rule for what a session's mix sends to the wheel, shared by the
+/// engine and the coordinator.
+///
+/// - Actuators off: nothing at all, not even the range-lock boundary force.
+/// - Range lock engaged (`boundary` is `Some`): the boundary force. It is a
+///   safety end-stop, not a game effect, so it stays in force while the game
+///   has paused playback.
+/// - Paused: nothing (game effects are frozen).
+/// - Otherwise the game's software mix.
+pub(crate) fn compose_output(
+    game_force: i32,
+    boundary: Option<i32>,
+    paused: bool,
+    actuators_enabled: bool,
+) -> i32 {
+    match (actuators_enabled, boundary) {
+        (false, _) => 0,
+        (true, Some(boundary)) => boundary,
+        (true, None) if paused => 0,
+        (true, None) => game_force,
+    }
+}
+
+/// Where an active effect is on its timeline.
+#[derive(Copy, Clone, Eq, PartialEq, Debug)]
+enum Phase {
+    /// Waiting for its start delay.
+    Delayed,
+    /// Past its start delay (set when started without delay, or by the first
+    /// render at or after the start time).
+    Playing,
+}
+
+#[derive(Copy, Clone, Eq, PartialEq, Debug)]
+enum Playback {
+    Downloaded,
+    Stopped,
+    Completed,
+    Active {
+        /// Start time on the effect timeline (start delay included).
+        start: i64,
+        /// At least 1.
+        iterations: u32,
+        phase: Phase,
+    },
+}
+
+impl Playback {
+    fn is_active(self) -> bool {
+        matches!(self, Self::Active { .. })
+    }
+}
+
+/// A firmware condition slot reserved by an effect.
+#[derive(Copy, Clone, Eq, PartialEq, Debug)]
+struct SlotBinding {
+    /// Zero-based firmware condition slot, `0..3`.
+    slot: u8,
+    /// True while the firmware has been told to run it (a Start was queued
+    /// and no Stop since).
+    running: bool,
+}
+
 #[derive(Clone, Debug)]
 struct Entry {
     handle: u32,
     definition: EffectDefinition,
-    state: EffectPlaybackState,
-    state_before_pause: EffectPlaybackState,
-    /// Effect start time in microseconds (start delay included).
-    start: i64,
-    iterations: u32,
-    /// Zero-based firmware condition slot.
-    condition_slot: Option<u8>,
-    condition_started: bool,
+    playback: Playback,
+    condition: Option<SlotBinding>,
 }
 
 impl Entry {
-    fn is_active(&self) -> bool {
-        matches!(
-            self.state,
-            EffectPlaybackState::Delayed
-                | EffectPlaybackState::Playing
-                | EffectPlaybackState::Paused
-        )
+    fn is_condition(&self) -> bool {
+        matches!(self.definition.parameters, EffectParameters::Condition(_))
     }
 }
 
@@ -129,13 +193,15 @@ pub struct EffectEngine {
     entries: [Option<Entry>; MAXIMUM_EFFECTS_PER_SESSION],
     /// Index into `entries` of the effect owning each condition slot.
     condition_owners: [Option<usize>; CONDITION_SLOT_COUNT],
-    condition_queue: VecDeque<ConditionSlotChange>,
+    condition_queue: ConditionQueue,
     next_handle: u32,
     settings: RuntimeSettings,
     game_gain: i32,
-    paused: bool,
+    /// Real time at which playback was paused, while paused.
+    paused_at: Option<i64>,
+    /// Total paused time: effect time is `now - time_offset` (wrapping).
+    time_offset: i64,
     actuators_enabled: bool,
-    paused_at: i64,
     unclamped_peak: i64,
     clipped_ticks: u64,
     rendered_ticks: u64,
@@ -152,9 +218,12 @@ impl Default for EffectEngine {
 impl EffectEngine {
     /// Effect slots per session.
     pub const EFFECT_CAPACITY: usize = MAXIMUM_EFFECTS_PER_SESSION;
-    /// Admitted operations never leave more than this many condition changes queued.
+    /// Retained for API compatibility; no longer used. The condition queue
+    /// coalesces per slot, holds at most six changes and never refuses an
+    /// operation.
     pub const CONDITION_QUEUE_ADMISSION_LIMIT: usize = 63;
-    /// Extra room for force-reducing operations and render-time changes.
+    /// Retained for API compatibility; no longer used (see
+    /// [`Self::CONDITION_QUEUE_ADMISSION_LIMIT`]).
     pub const CONDITION_QUEUE_RESERVE: usize = 17;
 
     /// Creates an engine with default runtime settings, game gain 10 000,
@@ -163,15 +232,13 @@ impl EffectEngine {
         Self {
             entries: [const { None }; MAXIMUM_EFFECTS_PER_SESSION],
             condition_owners: [None; CONDITION_SLOT_COUNT],
-            condition_queue: VecDeque::with_capacity(
-                Self::CONDITION_QUEUE_ADMISSION_LIMIT + Self::CONDITION_QUEUE_RESERVE,
-            ),
+            condition_queue: ConditionQueue::new(),
             next_handle: 1,
             settings: RuntimeSettings::DEFAULT,
             game_gain: 10_000,
-            paused: false,
+            paused_at: None,
+            time_offset: 0,
             actuators_enabled: true,
-            paused_at: 0,
             unclamped_peak: 0,
             clipped_ticks: 0,
             rendered_ticks: 0,
@@ -192,28 +259,33 @@ impl EffectEngine {
 
     /// True between [`Self::pause`] and [`Self::continue_playback`]; effect time is frozen.
     pub fn is_paused(&self) -> bool {
-        self.paused
+        self.paused_at.is_some()
     }
 
-    /// False after the game disabled the actuators: output is zero and firmware
-    /// conditions are stopped, but effect time keeps running.
+    /// False after the game disabled the actuators: output is zero (including
+    /// the range-lock boundary force) and firmware conditions are stopped, but
+    /// effect time keeps running.
     pub fn actuators_enabled(&self) -> bool {
         self.actuators_enabled
     }
 
     /// Number of downloaded (created and not destroyed) effects, `0..=16`.
     pub fn downloaded_effect_count(&self) -> u32 {
-        self.entries.iter().filter(|entry| entry.is_some()).count() as u32
+        self.entries.iter().flatten().count() as u32
     }
 
-    /// Number of condition changes waiting for [`Self::pop_condition_change`].
+    /// Number of condition changes waiting for [`Self::pop_condition_change`],
+    /// `0..=6` (at most one Stop and one Start/Update per slot).
     pub fn pending_condition_changes(&self) -> usize {
         self.condition_queue.len()
     }
 
     /// True while any effect is delayed, playing or paused.
     pub fn has_active_effects(&self) -> bool {
-        self.entries.iter().flatten().any(Entry::is_active)
+        self.entries
+            .iter()
+            .flatten()
+            .any(|entry| entry.playback.is_active())
     }
 
     /// Validates a complete definition without changing state.
@@ -224,9 +296,10 @@ impl EffectEngine {
     /// Creates (`handle == 0`) or replaces an effect. Returns the effect's handle.
     ///
     /// With `validate_only` the definition is only validated and `handle` is
-    /// returned unchanged. Errors: `InvalidArgument` (invalid definition),
-    /// `DeviceFull` (16 effects exist), `NotFound` (stale handle),
-    /// `InternalError` (condition queue full, nothing changed).
+    /// returned unchanged. Replacing a started firmware condition queues an
+    /// Update. Errors: `InvalidArgument` (invalid definition, or a replacement
+    /// of a different kind: a DirectInput effect's type is fixed for its
+    /// lifetime), `DeviceFull` (16 effects exist), `NotFound` (stale handle).
     pub fn upsert(
         &mut self,
         handle: u32,
@@ -248,49 +321,21 @@ impl EffectEngine {
             self.entries[free] = Some(Entry {
                 handle: new_handle,
                 definition,
-                state: EffectPlaybackState::Downloaded,
-                state_before_pause: EffectPlaybackState::Downloaded,
-                start: 0,
-                iterations: 0,
-                condition_slot: None,
-                condition_started: false,
+                playback: Playback::Downloaded,
+                condition: None,
             });
             return Ok(new_handle);
         }
 
         let index = self.find_entry(handle).ok_or(ResultCode::NotFound)?;
-        let needs_change = self.entries[index]
-            .as_ref()
-            .is_some_and(|entry| entry.condition_slot.is_some() && entry.condition_started);
-        self.ensure_queue_room(usize::from(needs_change))?;
-
-        let kind_changed = self.entries[index]
-            .as_ref()
-            .is_some_and(|entry| entry.definition.kind() != definition.kind());
-        if kind_changed {
-            self.release_condition(index);
+        let entry = self.entries[index].as_mut().ok_or(ResultCode::NotFound)?;
+        if entry.definition.kind() != definition.kind() {
+            return Err(ResultCode::InvalidArgument);
         }
 
-        let prepared = match &definition.parameters {
-            EffectParameters::Condition(condition) => {
-                Some(self.prepare_condition(&definition.common, condition))
-            }
-            _ => None,
-        };
-        let mut update = None;
-        if let Some(entry) = self.entries[index].as_mut() {
-            entry.definition = definition;
-            if let (Some(slot), true) = (entry.condition_slot, entry.condition_started) {
-                update = Some(ConditionSlotChange {
-                    change: ConditionChangeKind::Update,
-                    slot,
-                    handle: entry.handle,
-                    parameters: prepared,
-                });
-            }
-        }
-        if let Some(change) = update {
-            self.enqueue(change);
+        entry.definition = definition;
+        if entry.condition.is_some_and(|binding| binding.running) {
+            self.queue_condition(index, ConditionChangeKind::Update);
         }
 
         Ok(handle)
@@ -301,9 +346,10 @@ impl EffectEngine {
     /// `iterations == 0` is treated as 1 (legacy engine behaviour). With
     /// `restart == false` an effect that is already delayed, playing or paused
     /// is left alone. With `solo` every effect is stopped first (and a StopAll
-    /// barrier requested). Errors: `NotFound`, `DeviceFull` (no free condition
-    /// slot; a solo stop has already happened), `InternalError` (condition
-    /// queue full or start time overflow; nothing changed).
+    /// barrier requested). While paused the effect is queued to start when
+    /// playback continues: its clock and start delay begin then.
+    /// Errors (nothing changed): `NotFound`, `DeviceFull` (no free condition
+    /// slot), `InternalError` (start time overflow).
     pub fn start(
         &mut self,
         now: Micros,
@@ -313,84 +359,64 @@ impl EffectEngine {
         restart: bool,
     ) -> Result<(), ResultCode> {
         let index = self.find_entry(handle).ok_or(ResultCode::NotFound)?;
-        let (active, start_delay) = match self.entries[index].as_ref() {
-            Some(entry) => (entry.is_active(), entry.definition.common.start_delay_us),
-            None => return Err(ResultCode::NotFound),
-        };
-        if !restart && active {
+        let entry = self.entries[index].as_ref().ok_or(ResultCode::NotFound)?;
+        if !restart && entry.playback.is_active() {
             return Ok(());
         }
 
-        let need = if solo {
-            self.started_condition_count()
-        } else {
-            0
-        } + 1;
-        self.ensure_queue_room(need)?;
+        let start_delay = entry.definition.common.start_delay_us;
         // Legacy: `checked(now + StartDelayMicroseconds)` threw OverflowException.
-        let start = now
-            .as_micros()
+        let start = self
+            .effect_time(now)
             .checked_add(i64::from(start_delay))
             .ok_or(ResultCode::InternalError)?;
+        let needs_slot = entry.is_condition() && (solo || entry.condition.is_none());
+        if needs_slot && !solo && self.free_condition_slot().is_none() {
+            return Err(ResultCode::DeviceFull);
+        }
 
         if solo {
+            // Frees every condition slot, so the allocation below succeeds.
             self.stop_all();
         }
 
-        let is_condition = matches!(
-            self.entries[index]
-                .as_ref()
-                .map(|e| &e.definition.parameters),
-            Some(EffectParameters::Condition(_))
-        );
-        let has_slot = self.entries[index]
-            .as_ref()
-            .is_some_and(|entry| entry.condition_slot.is_some());
-        if is_condition && !has_slot {
-            let owner = self
-                .condition_owners
-                .iter()
-                .position(Option::is_none)
-                .ok_or(ResultCode::DeviceFull)?;
-            self.condition_owners[owner] = Some(index);
+        if needs_slot {
+            let slot = self.free_condition_slot().ok_or(ResultCode::DeviceFull)?;
+            self.condition_owners[slot] = Some(index);
             if let Some(entry) = self.entries[index].as_mut() {
-                entry.condition_slot = Some(owner as u8);
+                entry.condition = Some(SlotBinding {
+                    slot: slot as u8,
+                    running: false,
+                });
             }
         }
 
-        let activate = {
-            let actuators = self.actuators_enabled;
-            let paused = self.paused;
-            let Some(entry) = self.entries[index].as_mut() else {
-                return Err(ResultCode::NotFound);
+        if let Some(entry) = self.entries[index].as_mut() {
+            entry.playback = Playback::Active {
+                start,
+                iterations: iterations.max(1),
+                phase: if start_delay == 0 {
+                    Phase::Playing
+                } else {
+                    Phase::Delayed
+                },
             };
-            entry.start = start;
-            entry.iterations = if iterations == 0 { 1 } else { iterations };
-            entry.state = if start_delay == 0 {
-                EffectPlaybackState::Playing
-            } else {
-                EffectPlaybackState::Delayed
-            };
-            entry.state == EffectPlaybackState::Playing && actuators && !paused
-        };
-        if activate {
-            self.activate_condition(index);
         }
-
+        self.sync_condition(index);
         Ok(())
     }
 
     /// Stops an effect and releases its condition slot. Never refused.
     pub fn stop(&mut self, handle: u32) -> Result<(), ResultCode> {
         let index = self.find_entry(handle).ok_or(ResultCode::NotFound)?;
-        self.stop_entry(index);
+        self.finish_entry(index, Playback::Stopped);
         Ok(())
     }
 
     /// Stops and removes an effect. Never refused.
     pub fn destroy(&mut self, handle: u32) -> Result<(), ResultCode> {
         let index = self.find_entry(handle).ok_or(ResultCode::NotFound)?;
-        self.stop_entry(index);
+        self.finish_entry(index, Playback::Stopped);
         self.entries[index] = None;
         Ok(())
     }
@@ -400,7 +426,7 @@ impl EffectEngine {
         self.stop_all_barrier_pending = true;
         for index in 0..self.entries.len() {
             if self.entries[index].is_some() {
-                self.stop_entry(index);
+                self.finish_entry(index, Playback::Stopped);
             }
         }
     }
@@ -411,115 +437,70 @@ impl EffectEngine {
         self.entries.fill(None);
     }
 
-    /// Pauses playback at `now`: delayed and playing effects freeze and their
-    /// firmware conditions stop. Never refused.
+    /// Pauses playback at `now`: effect time freezes and running firmware
+    /// conditions stop. Never refused.
     pub fn pause(&mut self, now: Micros) {
-        if self.paused {
+        if self.paused_at.is_some() {
             return;
         }
 
-        self.paused = true;
-        self.paused_at = now.as_micros();
-        for index in 0..self.entries.len() {
-            let pausable = self.entries[index].as_ref().is_some_and(|entry| {
-                matches!(
-                    entry.state,
-                    EffectPlaybackState::Playing | EffectPlaybackState::Delayed
-                )
-            });
-            if pausable {
-                self.deactivate_condition(index);
-                if let Some(entry) = self.entries[index].as_mut() {
-                    entry.state_before_pause = entry.state;
-                    entry.state = EffectPlaybackState::Paused;
-                }
-            }
-        }
+        self.paused_at = Some(now.as_micros());
+        self.sync_all_conditions();
     }
 
-    /// Continues after [`Self::pause`]; effect time resumes where it stopped.
+    /// Continues after [`Self::pause`]; effect time resumes where it stopped,
+    /// and effects started during the pause begin now. Never refused.
     pub fn continue_playback(&mut self, now: Micros) -> Result<(), ResultCode> {
-        if !self.paused {
+        let Some(paused_at) = self.paused_at.take() else {
             return Ok(());
-        }
+        };
 
-        self.ensure_queue_room(self.unstarted_condition_count())?;
-        let pause_duration = now.as_micros().wrapping_sub(self.paused_at);
-        self.paused = false;
-        for index in 0..self.entries.len() {
-            let mut activate = false;
-            if let Some(entry) = self.entries[index].as_mut()
-                && entry.state == EffectPlaybackState::Paused
-            {
-                entry.start = entry.start.wrapping_add(pause_duration);
-                entry.state = entry.state_before_pause;
-                activate = entry.state == EffectPlaybackState::Playing && self.actuators_enabled;
-            }
-            if activate {
-                self.activate_condition(index);
-            }
-        }
-
+        self.time_offset = self
+            .time_offset
+            .wrapping_add(now.as_micros().wrapping_sub(paused_at));
+        self.sync_all_conditions();
         Ok(())
     }
 
-    /// Enables or disables the actuators. Disabling is never refused; enabling
-    /// fails with `InternalError` (nothing changed) when the condition queue is full.
+    /// Enables or disables the actuators, stopping or restarting firmware
+    /// conditions accordingly. Never refused.
     pub fn set_actuators_enabled(&mut self, enabled: bool) -> Result<(), ResultCode> {
-        if self.actuators_enabled == enabled {
-            return Ok(());
+        if self.actuators_enabled != enabled {
+            self.actuators_enabled = enabled;
+            self.sync_all_conditions();
         }
-
-        if enabled {
-            self.ensure_queue_room(self.unstarted_condition_count())?;
-        }
-
-        self.actuators_enabled = enabled;
-        for index in 0..self.entries.len() {
-            let Some(entry) = self.entries[index].as_ref() else {
-                continue;
-            };
-            if !enabled {
-                self.deactivate_condition(index);
-            } else if !self.paused && entry.state == EffectPlaybackState::Playing {
-                self.activate_condition(index);
-            }
-        }
-
         Ok(())
     }
 
     /// Sets the game's device gain (`0..=10_000`, else `InvalidArgument`) and
-    /// refreshes started firmware conditions.
+    /// refreshes running firmware conditions.
     pub fn set_game_gain(&mut self, gain: i32) -> Result<(), ResultCode> {
         if !(0..=10_000).contains(&gain) {
             return Err(ResultCode::InvalidArgument);
         }
 
-        self.ensure_queue_room(self.started_condition_count())?;
         self.game_gain = gain;
-        self.refresh_active_conditions();
+        self.refresh_running_conditions();
         Ok(())
     }
 
     /// Replaces the runtime settings (validated, else `InvalidArgument`) and
-    /// refreshes started firmware conditions. A range of 900 degrees or more
+    /// refreshes running firmware conditions. A range of 900 degrees or more
     /// clears the range lock.
     pub fn set_runtime_settings(&mut self, settings: RuntimeSettings) -> Result<(), ResultCode> {
         validate_runtime_settings(&settings).map_err(|_| ResultCode::InvalidArgument)?;
-        self.ensure_queue_room(self.started_condition_count())?;
         self.apply_runtime_settings(settings);
         Ok(())
     }
 
-    /// Applies already-validated settings without the queue admission check.
+    /// Applies already-validated settings.
     pub(crate) fn apply_runtime_settings(&mut self, settings: RuntimeSettings) {
         self.settings = settings;
         if settings.range_degrees >= 900 {
             self.range_lock_state = 0;
         }
 
-        self.refresh_active_conditions();
+        self.refresh_running_conditions();
     }
 
     /// Feeds the raw steering position (`0..=16_383`, else `InvalidArgument`)
@@ -539,64 +520,77 @@ impl EffectEngine {
 
     /// Playback state of an effect, or `None` for an unknown handle.
     pub fn state(&self, handle: u32) -> Option<EffectPlaybackState> {
-        self.find_entry(handle)
-            .and_then(|index| self.entries[index].as_ref())
-            .map(|entry| entry.state)
+        let entry = self.entries[self.find_entry(handle)?].as_ref()?;
+        Some(match entry.playback {
+            Playback::Downloaded => EffectPlaybackState::Downloaded,
+            Playback::Stopped => EffectPlaybackState::Stopped,
+            Playback::Completed => EffectPlaybackState::Completed,
+            Playback::Active { .. } if self.is_paused() => EffectPlaybackState::Paused,
+            Playback::Active {
+                phase: Phase::Delayed,
+                ..
+            } => EffectPlaybackState::Delayed,
+            Playback::Active {
+                phase: Phase::Playing,
+                ..
+            } => EffectPlaybackState::Playing,
+        })
     }
 
     /// Stored definition of an effect, or `None` for an unknown handle.
     pub fn definition(&self, handle: u32) -> Option<&EffectDefinition> {
-        self.find_entry(handle)
-            .and_then(|index| self.entries[index].as_ref())
+        self.entries[self.find_entry(handle)?]
+            .as_ref()
             .map(|entry| &entry.definition)
     }
 
     /// Advances playback to `now` (frozen at the pause time while paused) and
-    /// returns the software-mixed force. Never allocates.
+    /// returns the output force (see `compose_output`). Never allocates.
     pub fn render(&mut self, now: Micros) -> MixerSnapshot {
-        let now = if self.paused {
-            self.paused_at
-        } else {
-            now.as_micros()
-        };
+        let paused = self.is_paused();
+        let timestamp = self.paused_at.unwrap_or(now.as_micros());
+        let effect_now = self.effect_time(now);
         let mut mixed: i64 = 0;
         let mut active: u32 = 0;
         let mut condition_mask: u8 = 0;
 
         for index in 0..self.entries.len() {
-            let (slot, start) = match self.entries[index].as_ref() {
-                Some(entry) if entry.is_active() => (entry.condition_slot, entry.start),
-                _ => continue,
+            let Some(entry) = self.entries[index].as_mut() else {
+                continue;
+            };
+            let Playback::Active {
+                start,
+                iterations,
+                ref mut phase,
+            } = entry.playback
+            else {
+                continue;
             };
 
             active += 1;
+            let slot = entry.condition.map(|binding| binding.slot);
             if let Some(slot) = slot {
                 condition_mask |= 1 << slot;
             }
 
-            let paused_entry = self.entries[index]
-                .as_ref()
-                .is_some_and(|entry| entry.state == EffectPlaybackState::Paused);
-            if paused_entry || now < start {
+            if paused || effect_now < start {
                 continue;
             }
 
-            if let Some(entry) = self.entries[index].as_mut() {
-                entry.state = EffectPlaybackState::Playing;
-            }
-            if slot.is_some() && self.actuators_enabled {
-                self.activate_condition(index);
+            if *phase == Phase::Delayed {
+                *phase = Phase::Playing;
+                self.sync_condition(index);
             }
 
-            let elapsed = now.wrapping_sub(start);
+            let elapsed = effect_now.wrapping_sub(start);
             let Some(entry) = self.entries[index].as_ref() else {
                 continue;
             };
             let duration = entry.definition.common.duration_us;
             if duration != EffectCommon::INFINITE_DURATION {
-                let total = u64::from(duration) * u64::from(entry.iterations);
+                let total = u64::from(duration) * u64::from(iterations);
                 if elapsed as u64 >= total {
-                    self.complete_entry(index);
+                    self.finish_entry(index, Playback::Completed);
                     active -= 1;
                     if let Some(slot) = slot {
                         condition_mask &= !(1 << slot);
@@ -621,19 +615,15 @@ impl EffectEngine {
         }
 
         self.rendered_ticks = self.rendered_ticks.wrapping_add(1);
-        let output = if self.actuators_enabled && !self.paused {
-            if self.range_lock_state == 0 {
-                scaled.clamp(-10_000, 10_000) as i32
-            } else {
-                self.range_lock_state
-                    .wrapping_mul(self.settings.boundary_force)
-            }
-        } else {
-            0
-        };
+        let output = compose_output(
+            scaled.clamp(-10_000, 10_000) as i32,
+            self.boundary_force(),
+            paused,
+            self.actuators_enabled,
+        );
 
         MixerSnapshot {
-            timestamp: Micros(now),
+            timestamp: Micros(timestamp),
             software_force: output,
             active_effect_count: active,
             condition_slot_mask: condition_mask,
@@ -645,12 +635,41 @@ impl EffectEngine {
 
     /// Pops the oldest pending firmware condition change. Never allocates.
     pub fn pop_condition_change(&mut self) -> Option<ConditionSlotChange> {
-        self.condition_queue.pop_front()
+        self.condition_queue.pop()
     }
 
     /// Returns true once after [`Self::stop_all`] or [`Self::reset`] (including a solo start).
     pub fn take_stop_all_barrier(&mut self) -> bool {
         std::mem::take(&mut self.stop_all_barrier_pending)
+    }
+
+    /// Moves every pending condition change into `target` (used by the
+    /// coordinator when this engine stops owning the wheel).
+    pub(crate) fn move_condition_changes_into(&mut self, target: &mut ConditionQueue) {
+        self.condition_queue.move_into(target);
+    }
+
+    /// The engine's own range-lock boundary force, while engaged.
+    fn boundary_force(&self) -> Option<i32> {
+        (self.range_lock_state != 0).then(|| {
+            self.range_lock_state
+                .saturating_mul(self.settings.boundary_force)
+                .clamp(-10_000, 10_000)
+        })
+    }
+
+    /// True while rendering can produce output: an active effect, or an
+    /// engaged range lock whose boundary force reaches the wheel.
+    fn needs_rendering(&self) -> bool {
+        self.has_active_effects()
+            || self.actuators_enabled && self.boundary_force().is_some_and(|force| force != 0)
+    }
+
+    /// Current time on the effect timeline (frozen while paused).
+    fn effect_time(&self, now: Micros) -> i64 {
+        self.paused_at
+            .unwrap_or(now.as_micros())
+            .wrapping_sub(self.time_offset)
     }
 
     fn evaluate_software(&self, definition: &EffectDefinition, elapsed: i64) -> i64 {
@@ -692,112 +711,103 @@ impl EffectEngine {
         raw
     }
 
-    fn stop_entry(&mut self, index: usize) {
-        self.release_condition(index);
-        if let Some(entry) = self.entries[index].as_mut() {
-            entry.state = EffectPlaybackState::Stopped;
-        }
-    }
-
-    fn complete_entry(&mut self, index: usize) {
-        self.release_condition(index);
-        if let Some(entry) = self.entries[index].as_mut() {
-            entry.state = EffectPlaybackState::Completed;
-        }
-    }
-
-    fn release_condition(&mut self, index: usize) {
-        let Some(slot) = self.entries[index]
-            .as_ref()
-            .and_then(|entry| entry.condition_slot)
-        else {
-            return;
-        };
-
-        self.deactivate_condition(index);
-        self.condition_owners[usize::from(slot)] = None;
-        if let Some(entry) = self.entries[index].as_mut() {
-            entry.condition_slot = None;
-        }
-    }
-
-    fn activate_condition(&mut self, index: usize) {
-        let change = {
-            let Some(entry) = self.entries[index].as_ref() else {
-                return;
-            };
-            let Some(slot) = entry.condition_slot else {
-                return;
-            };
-            if entry.condition_started {
-                return;
-            }
-
-            let parameters = match &entry.definition.parameters {
-                EffectParameters::Condition(condition) => {
-                    Some(self.prepare_condition(&entry.definition.common, condition))
-                }
-                _ => None,
-            };
-            ConditionSlotChange {
-                change: ConditionChangeKind::Start,
-                slot,
-                handle: entry.handle,
-                parameters,
-            }
-        };
-
-        if let Some(entry) = self.entries[index].as_mut() {
-            entry.condition_started = true;
-        }
-        self.enqueue(change);
-    }
-
-    fn deactivate_condition(&mut self, index: usize) {
+    /// Ends an effect's playback (`Stopped` or `Completed`) and releases its
+    /// condition slot, stopping the firmware condition if it was running.
+    fn finish_entry(&mut self, index: usize, outcome: Playback) {
         let Some(entry) = self.entries[index].as_mut() else {
             return;
         };
-        let Some(slot) = entry.condition_slot else {
+        entry.playback = outcome;
+        self.sync_condition(index);
+        let Some(entry) = self.entries[index].as_mut() else {
             return;
         };
-        if !entry.condition_started {
-            return;
+        if let Some(binding) = entry.condition.take() {
+            self.condition_owners[usize::from(binding.slot)] = None;
         }
-
-        entry.condition_started = false;
-        let change = ConditionSlotChange {
-            change: ConditionChangeKind::Stop,
-            slot,
-            handle: entry.handle,
-            parameters: None,
-        };
-        self.enqueue(change);
     }
 
-    fn refresh_active_conditions(&mut self) {
-        for index in 0..self.entries.len() {
-            let change = match self.entries[index].as_ref() {
-                Some(entry) if entry.condition_started => {
-                    let Some(slot) = entry.condition_slot else {
-                        continue;
-                    };
-                    let parameters = match &entry.definition.parameters {
-                        EffectParameters::Condition(condition) => {
-                            Some(self.prepare_condition(&entry.definition.common, condition))
-                        }
-                        _ => None,
-                    };
-                    ConditionSlotChange {
-                        change: ConditionChangeKind::Update,
-                        slot,
-                        handle: entry.handle,
-                        parameters,
-                    }
-                }
-                _ => continue,
-            };
-            self.enqueue(change);
+    /// Whether the effect's firmware condition must run now.
+    fn condition_should_run(&self, entry: &Entry) -> bool {
+        matches!(
+            entry.playback,
+            Playback::Active {
+                phase: Phase::Playing,
+                ..
+            }
+        ) && self.actuators_enabled
+            && !self.is_paused()
+    }
+
+    /// Emits the Start or Stop that makes the firmware slot of `index` match
+    /// [`Self::condition_should_run`].
+    fn sync_condition(&mut self, index: usize) {
+        let Some(entry) = self.entries[index].as_ref() else {
+            return;
+        };
+        let Some(binding) = entry.condition else {
+            return;
+        };
+        let should_run = self.condition_should_run(entry);
+        if should_run == binding.running {
+            return;
         }
+
+        let kind = if should_run {
+            ConditionChangeKind::Start
+        } else {
+            ConditionChangeKind::Stop
+        };
+        self.queue_condition(index, kind);
+        if let Some(binding) = self.entries[index]
+            .as_mut()
+            .and_then(|entry| entry.condition.as_mut())
+        {
+            binding.running = should_run;
+        }
+    }
+
+    fn sync_all_conditions(&mut self) {
+        for index in 0..self.entries.len() {
+            self.sync_condition(index);
+        }
+    }
+
+    /// Queues an Update for every running firmware condition.
+    fn refresh_running_conditions(&mut self) {
+        for index in 0..self.entries.len() {
+            let running = self.entries[index]
+                .as_ref()
+                .and_then(|entry| entry.condition)
+                .is_some_and(|binding| binding.running);
+            if running {
+                self.queue_condition(index, ConditionChangeKind::Update);
+            }
+        }
+    }
+
+    /// Queues a change for the condition slot bound to `index`.
+    fn queue_condition(&mut self, index: usize, kind: ConditionChangeKind) {
+        let Some(entry) = self.entries[index].as_ref() else {
+            return;
+        };
+        let Some(binding) = entry.condition else {
+            return;
+        };
+        let parameters = match (&entry.definition.parameters, kind) {
+            (_, ConditionChangeKind::Stop) => None,
+            (EffectParameters::Condition(condition), _) => {
+                Some(self.prepare_condition(&entry.definition.common, condition))
+            }
+            _ => None,
+        };
+        let change = ConditionSlotChange {
+            change: kind,
+            slot: binding.slot,
+            handle: entry.handle,
+            parameters,
+        };
+        self.condition_queue.push(change);
     }
 
     /// Scales condition parameters by direction, effect gain, game gain, master
@@ -835,39 +845,8 @@ impl EffectEngine {
         }
     }
 
-    fn enqueue(&mut self, change: ConditionSlotChange) {
-        // Never drops: see the module documentation for why the preallocated
-        // reserve suffices; `push_back` would grow rather than lose a change.
-        self.condition_queue.push_back(change);
-    }
-
-    fn ensure_queue_room(&self, need: usize) -> Result<(), ResultCode> {
-        if self.condition_queue.len().saturating_add(need) > Self::CONDITION_QUEUE_ADMISSION_LIMIT {
-            Err(ResultCode::InternalError)
-        } else {
-            Ok(())
-        }
-    }
-
-    /// Number of started firmware conditions (each can produce one change).
-    pub(crate) fn started_condition_count(&self) -> usize {
-        self.entries
-            .iter()
-            .flatten()
-            .filter(|entry| entry.condition_slot.is_some() && entry.condition_started)
-            .count()
-    }
-
-    fn unstarted_condition_count(&self) -> usize {
-        self.entries
-            .iter()
-            .flatten()
-            .filter(|entry| entry.condition_slot.is_some() && !entry.condition_started)
-            .count()
-    }
-
-    pub(crate) fn has_room_for(&self, need: usize) -> bool {
-        self.ensure_queue_room(need).is_ok()
+    fn free_condition_slot(&self) -> Option<usize> {
+        self.condition_owners.iter().position(Option::is_none)
     }
 
     fn find_entry(&self, handle: u32) -> Option<usize> {
@@ -924,11 +903,21 @@ impl crate::api::Mixer for EffectEngine {
         false
     }
 
+    /// Active effects, or an engaged range lock whose boundary force reaches
+    /// the wheel.
     fn has_active_effects(&self) -> bool {
-        EffectEngine::has_active_effects(self)
+        self.needs_rendering()
     }
 
     fn drain_events(&mut self, _out: &mut Vec<crate::api::CoordinatorEvent>) {}
+
+    /// Delegates to [`EffectEngine::observe_steering_position`] (out-of-range
+    /// positions are ignored). The standalone engine's range lock is the
+    /// legacy one: always enabled and without the coordinator's staleness
+    /// timeout. The coordinator never feeds its session engines.
+    fn observe_steering_position(&mut self, _now: Micros, raw_position: i32) {
+        let _ = EffectEngine::observe_steering_position(self, raw_position);
+    }
 }
 
 fn evaluate_ramp(common: &EffectCommon, start: i32, end: i32, local: i64) -> i64 {

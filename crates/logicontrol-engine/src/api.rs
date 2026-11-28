@@ -94,4 +94,14 @@ pub trait Mixer: Send {
 
     /// Moves pending [`CoordinatorEvent`]s into `out`, oldest first.
     fn drain_events(&mut self, out: &mut Vec<CoordinatorEvent>);
+
+    /// Feeds the wheel's raw steering position observed at `now` to the range
+    /// lock (soft stop). `raw_position` is on the `0..=16_383` scale (see
+    /// [`MAXIMUM_RAW_STEERING_POSITION`](crate::MAXIMUM_RAW_STEERING_POSITION));
+    /// out-of-range values are ignored. The default does nothing. The
+    /// coordinator ignores positions while its range lock is disabled (the
+    /// default); see `Coordinator::set_range_lock_enabled`.
+    fn observe_steering_position(&mut self, now: Micros, raw_position: i32) {
+        let _ = (now, raw_position);
+    }
 }

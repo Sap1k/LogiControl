@@ -69,7 +69,7 @@ impl HidEnumerator for Win32HidEnumerator {
         }
         .map_err(|error| HidError::Io(win32_code(&error)))?;
         // SAFETY: SetupDiGetClassDevsW succeeded; we own the set.
-        let set = unsafe { DeviceInfoSet::from_raw(raw_set) };
+        let set = unsafe { DeviceInfoSet::new(raw_set) };
 
         let mut devices = Vec::new();
         for index in 0..MAX_INTERFACES {
@@ -96,7 +96,7 @@ fn enumerate_interface(set: &DeviceInfoSet, hid_guid: &GUID, index: u32) -> Inte
     };
     // SAFETY: valid set and GUID; `interface` has its cbSize set.
     let found =
-        unsafe { SetupDiEnumDeviceInterfaces(set.raw(), None, hid_guid, index, &mut interface) };
+        unsafe { SetupDiEnumDeviceInterfaces(**set, None, hid_guid, index, &mut interface) };
     if let Err(error) = found {
         return if win32_code(&error) == ERROR_NO_MORE_ITEMS.0 {
             Interface::End
@@ -108,7 +108,7 @@ fn enumerate_interface(set: &DeviceInfoSet, hid_guid: &GUID, index: u32) -> Inte
     let mut required = 0u32;
     // SAFETY: a size query: no detail buffer, valid out pointer for the size.
     let query = unsafe {
-        SetupDiGetDeviceInterfaceDetailW(set.raw(), &interface, None, 0, Some(&mut required), None)
+        SetupDiGetDeviceInterfaceDetailW(**set, &interface, None, 0, Some(&mut required), None)
     };
     let insufficient =
         matches!(&query, Err(error) if win32_code(error) == ERROR_INSUFFICIENT_BUFFER.0);
@@ -138,7 +138,7 @@ fn enumerate_interface(set: &DeviceInfoSet, hid_guid: &GUID, index: u32) -> Inte
     // `devinfo` has its cbSize set.
     let filled = unsafe {
         SetupDiGetDeviceInterfaceDetailW(
-            set.raw(),
+            **set,
             &interface,
             Some(detail),
             required,
@@ -237,7 +237,7 @@ fn read_device(
 fn read_instance_id(set: &DeviceInfoSet, devinfo: &SP_DEVINFO_DATA) -> String {
     let mut buffer = [0u16; INSTANCE_ID_UNITS];
     // SAFETY: valid set and devinfo; the binding passes the buffer's pointer and length.
-    match unsafe { SetupDiGetDeviceInstanceIdW(set.raw(), devinfo, Some(&mut buffer), None) } {
+    match unsafe { SetupDiGetDeviceInstanceIdW(**set, devinfo, Some(&mut buffer), None) } {
         Ok(()) => utf16_until_nul(&buffer),
         Err(_) => String::new(),
     }
@@ -258,33 +258,53 @@ fn read_device_instance_id(devinst: u32) -> Option<String> {
     Some(utf16_until_nul(&buffer[..length]))
 }
 
-/// `CM_Get_DevNode_PropertyW` in the legacy two-call pattern (size query, then read).
+/// Attempts at reading one property: the property can change size between the
+/// size query and the read (for example while a device re-enumerates).
+const PROPERTY_READ_ATTEMPTS: usize = 3;
+
+/// `CM_Get_DevNode_PropertyW` in the two-call pattern (size query, then read).
+///
+/// If the property grew between the two calls (`CR_BUFFER_SMALL` on the read)
+/// the read is retried with the new size, a bounded number of times; the
+/// legacy enumerator treated that race as "absent". The returned length is
+/// never more than the buffer, whatever the API reports.
 fn read_property(devinst: u32, key: &DEVPROPKEY) -> Option<(u32, Vec<u8>)> {
     let mut property_type = DEVPROPTYPE::default();
     let mut size = 0u32;
     // SAFETY: a size query with no buffer; valid key and out pointers.
     let result =
         unsafe { CM_Get_DevNode_PropertyW(devinst, key, &mut property_type, None, &mut size, 0) };
-    if result != CR_BUFFER_SMALL || size == 0 || size > MAX_PROPERTY_BYTES {
+    if result != CR_BUFFER_SMALL {
         return None;
     }
-    let mut buffer = vec![0u8; size as usize];
-    // SAFETY: `buffer` has `size` writable bytes, which is what `size` tells the API.
-    let result = unsafe {
-        CM_Get_DevNode_PropertyW(
-            devinst,
-            key,
-            &mut property_type,
-            Some(buffer.as_mut_ptr()),
-            &mut size,
-            0,
-        )
-    };
-    if result != CR_SUCCESS {
-        return None;
+    for _ in 0..PROPERTY_READ_ATTEMPTS {
+        if size == 0 || size > MAX_PROPERTY_BYTES {
+            return None;
+        }
+        let mut buffer = vec![0u8; size as usize];
+        let mut written = size;
+        // SAFETY: `buffer` has `size` writable bytes, which is what `written` tells the API.
+        let result = unsafe {
+            CM_Get_DevNode_PropertyW(
+                devinst,
+                key,
+                &mut property_type,
+                Some(buffer.as_mut_ptr()),
+                &mut written,
+                0,
+            )
+        };
+        match result {
+            CR_SUCCESS => {
+                buffer.truncate((written as usize).min(buffer.len()));
+                return Some((property_type.0, buffer));
+            }
+            // Grew in the meantime: `written` now holds the required size.
+            CR_BUFFER_SMALL if written > size => size = written,
+            _ => return None,
+        }
     }
-    buffer.truncate(size as usize);
-    Some((property_type.0, buffer))
+    None
 }
 
 fn read_guid(devinst: u32, key: &DEVPROPKEY) -> Option<Uuid> {

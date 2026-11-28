@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-use super::handles::{Event, OwnedHandle, last_error, open_device, wait_millis, win32_code};
+use super::handles::{
+    CancelOutcome, Event, OwnedHandle, cancel_and_wait, last_error, open_device, overlapped_result,
+    wait_millis, win32_code,
+};
 use crate::api::{HidDeviceInfo, HidError, HidTransport, HidTransportFactory};
 use crate::error::{AbortCause, map_aborted_io};
 use crate::guard::check_hardware_access;
@@ -13,7 +16,8 @@ use windows::Win32::Foundation::{
     ERROR_IO_PENDING, GENERIC_WRITE, HANDLE, WAIT_OBJECT_0, WAIT_TIMEOUT,
 };
 use windows::Win32::Storage::FileSystem::{FILE_FLAG_OVERLAPPED, WriteFile};
-use windows::Win32::System::IO::{CancelIoEx, GetOverlappedResult, OVERLAPPED};
+use windows::Win32::System::IO::{CancelIoEx, OVERLAPPED};
+use windows::Win32::System::Threading::WaitForSingleObject;
 
 /// Opens output handles on real devices (port of `WindowsHidTransport.OpenForOutput`).
 #[derive(Copy, Clone, Debug, Default)]
@@ -35,6 +39,7 @@ impl Win32HidTransportFactory {
             device: device.clone(),
             raw,
             write_event: Event::manual_reset()?,
+            dead: false,
             shared: Arc::new(Shared {
                 file: Mutex::new(Some(file)),
                 cancel_generation: AtomicU64::new(0),
@@ -90,12 +95,30 @@ unsafe impl Send for RawHandle {}
 /// overlapped `WriteFile` bounded by a timeout. The two paths are separate
 /// functions and never substitute for one another. Dropping the transport
 /// cancels in-flight I/O and closes the handle.
+///
+/// If a timed-out or failed write is cancelled and the driver still has not
+/// completed it after [`CANCELLED_IO_WAIT`](super::handles::CANCELLED_IO_WAIT),
+/// its buffer and `OVERLAPPED` are leaked, that call fails with
+/// [`HidError::Timeout`] (or the wait's [`HidError::Io`]) and every later call
+/// fails with [`HidError::NotConnected`]: reopen the device.
 #[derive(Debug)]
 pub struct Win32HidTransport {
     device: HidDeviceInfo,
     raw: RawHandle,
     write_event: Event,
+    /// Set when a cancelled write never completed (see [`CANCELLED_IO_WAIT`]):
+    /// the transport must not be used again.
+    ///
+    /// [`CANCELLED_IO_WAIT`]: super::handles::CANCELLED_IO_WAIT
+    dead: bool,
     shared: Arc<Shared>,
+}
+
+/// The heap-pinned state of one overlapped write: the kernel owns it until
+/// the write completes, and it is leaked if the write never does.
+struct PendingWrite {
+    overlapped: OVERLAPPED,
+    buffer: Vec<u8>,
 }
 
 impl Win32HidTransport {
@@ -116,6 +139,9 @@ impl HidTransport for Win32HidTransport {
     }
 
     fn set_output_report(&mut self, report: &[u8]) -> Result<(), HidError> {
+        if self.dead {
+            return Err(HidError::NotConnected);
+        }
         validate_output_report(report, &self.device)?;
         let generation = self.shared.cancel_generation.load(Ordering::SeqCst);
         let length = u32::try_from(report.len())
@@ -132,75 +158,87 @@ impl HidTransport for Win32HidTransport {
     }
 
     fn write_output_report(&mut self, report: &[u8], timeout: Duration) -> Result<(), HidError> {
+        if self.dead {
+            return Err(HidError::NotConnected);
+        }
         validate_output_report(report, &self.device)?;
         let generation = self.shared.cancel_generation.load(Ordering::SeqCst);
         let handle = self.raw.0;
-        // The buffer and OVERLAPPED live on this stack frame; every path below
-        // that follows a successful issue waits for completion before returning.
-        let buffer = report.to_vec();
+        let length = report.len();
+        // Boxed so that its address is fixed while the kernel owns it, and so
+        // that it can be leaked if the write never completes.
         self.write_event.reset();
-        let mut overlapped = OVERLAPPED {
-            hEvent: self.write_event.raw(),
-            ..OVERLAPPED::default()
-        };
+        let mut io = Box::new(PendingWrite {
+            overlapped: OVERLAPPED {
+                hEvent: self.write_event.raw(),
+                ..OVERLAPPED::default()
+            },
+            buffer: report.to_vec(),
+        });
+        let PendingWrite { overlapped, buffer } = &mut *io;
 
-        // SAFETY: `buffer` and `overlapped` outlive the I/O: we wait for its
-        // completion with GetOverlappedResult(bwait = true) below.
-        let issued = unsafe { WriteFile(handle, Some(&buffer), None, Some(&mut overlapped)) };
-        if let Err(error) = issued {
-            let code = win32_code(&error);
-            if code != ERROR_IO_PENDING.0 {
-                // The write was never started; nothing is pending.
-                return Err(map_aborted_io(code, self.abort_cause(generation, false)));
+        // SAFETY: `buffer` and `overlapped` live in `io`, which is freed only
+        // after the write has completed (below) or is leaked.
+        let issued = unsafe { WriteFile(handle, Some(buffer.as_slice()), None, Some(overlapped)) };
+        let synchronous = match issued {
+            Ok(()) => true,
+            Err(error) if win32_code(&error) == ERROR_IO_PENDING.0 => false,
+            // The write was never started; nothing is pending.
+            Err(error) => {
+                return Err(map_aborted_io(
+                    win32_code(&error),
+                    self.abort_cause(generation, false),
+                ));
             }
-        }
-
-        // A canceller that ran between reading the generation and issuing the
-        // write would have missed it; cancel it here instead.
-        if self.shared.cancel_generation.load(Ordering::SeqCst) != generation {
-            // SAFETY: valid handle and the OVERLAPPED of our own pending write.
-            let _ = unsafe { CancelIoEx(handle, Some(&overlapped)) };
-        }
-
-        // SAFETY: the event handle is valid for the lifetime of `self`.
-        let wait = unsafe {
-            windows::Win32::System::Threading::WaitForSingleObject(
-                self.write_event.raw(),
-                wait_millis(timeout),
-            )
         };
-        let mut timed_out = false;
-        let mut wait_error = None;
-        if wait == WAIT_TIMEOUT {
-            timed_out = true;
-            // SAFETY: valid handle and the OVERLAPPED of our own pending write.
-            let _ = unsafe { CancelIoEx(handle, Some(&overlapped)) };
-        } else if wait != WAIT_OBJECT_0 {
-            wait_error = Some(last_error());
-            // SAFETY: as above.
-            let _ = unsafe { CancelIoEx(handle, Some(&overlapped)) };
-        }
 
-        let mut written = 0u32;
-        // SAFETY: waits (bwait = true) until the kernel has finished with
-        // `buffer` and `overlapped`, which are still alive.
-        let completed = unsafe { GetOverlappedResult(handle, &overlapped, &mut written, true) };
-        if let Some(code) = wait_error {
-            return Err(HidError::Io(code));
-        }
-        match completed {
-            Ok(()) if written as usize == buffer.len() => Ok(()),
-            Ok(()) => Err(HidError::InvalidData(format!(
-                "short HID write: {written} of {} bytes",
-                buffer.len()
+        let mut timed_out = false;
+        let completion = if synchronous {
+            // SAFETY: our own write, already complete; does not wait.
+            unsafe { overlapped_result(handle, overlapped) }
+        } else {
+            // A canceller that ran between reading the generation and issuing
+            // the write would have missed it; cancel it here instead.
+            if self.shared.cancel_generation.load(Ordering::SeqCst) != generation {
+                // SAFETY: valid handle and the OVERLAPPED of our own pending write.
+                let _ = unsafe { CancelIoEx(handle, Some(&*overlapped)) };
+            }
+
+            // SAFETY: the event handle is valid for the lifetime of `self`.
+            let wait = unsafe { WaitForSingleObject(self.write_event.raw(), wait_millis(timeout)) };
+            if wait == WAIT_OBJECT_0 {
+                // SAFETY: our own write, signalled complete; does not wait.
+                unsafe { overlapped_result(handle, overlapped) }
+            } else {
+                let wait_error = (wait != WAIT_TIMEOUT).then(last_error);
+                timed_out = wait_error.is_none();
+                // SAFETY: our own pending write; `io` is leaked below if it
+                // is still pending.
+                match unsafe { cancel_and_wait(handle, overlapped) } {
+                    CancelOutcome::StillPending => {
+                        self.dead = true;
+                        std::mem::forget(io);
+                        return Err(wait_error.map_or(HidError::Timeout, HidError::Io));
+                    }
+                    CancelOutcome::Completed(_) if wait_error.is_some() => {
+                        return Err(wait_error.map_or(HidError::Timeout, HidError::Io));
+                    }
+                    CancelOutcome::Completed(result) => result,
+                }
+            }
+        };
+
+        match completion {
+            Ok(written) if written as usize == length => Ok(()),
+            Ok(written) => Err(HidError::InvalidData(format!(
+                "short HID write: {written} of {length} bytes"
             ))),
-            Err(error) => Err(map_aborted_io(
-                win32_code(&error),
+            Err(code) => Err(map_aborted_io(
+                code,
                 self.abort_cause(generation, timed_out),
             )),
         }
     }
-
     fn canceller(&self) -> Box<dyn Fn() + Send + Sync> {
         let shared = Arc::clone(&self.shared);
         Box::new(move || shared.cancel_all())

@@ -333,7 +333,10 @@ fn closing_a_released_session_still_delivers_its_pending_condition_stops() {
 }
 
 #[test]
-fn condition_queue_overflow_refuses_without_loss_or_panic() {
+fn condition_queue_never_refuses_and_keeps_only_meaningful_changes() {
+    // Legacy refused (here: threw) once 63 changes were queued. The queue now
+    // coalesces per slot, so nothing is ever refused and nothing that matters
+    // to the firmware is lost.
     let mut engine = EffectEngine::new();
     let mut handles = Vec::new();
     for _ in 0..3 {
@@ -341,90 +344,79 @@ fn condition_queue_overflow_refuses_without_loss_or_panic() {
         engine.start(us(0), handle, 1, false, true).unwrap();
         handles.push(handle);
     }
-    // 3 Starts queued; each gain change adds 3 Updates. 63 is the admission limit.
-    let mut accepted = 0;
-    let mut gain = 10_000;
-    loop {
-        gain -= 1;
-        match engine.set_game_gain(gain) {
-            Ok(()) => accepted += 1,
-            Err(code) => {
-                assert_eq!(code, ResultCode::InternalError);
-                break;
-            }
-        }
+    for gain in (0..10_000).rev() {
+        assert_eq!(engine.set_game_gain(gain), Ok(()));
+        assert!(engine.pending_condition_changes() <= 6);
     }
-    assert_eq!(accepted, 20);
-    assert_eq!(engine.pending_condition_changes(), 63);
-    assert_eq!(
-        engine.game_gain(),
-        gain + 1,
-        "refused gain left state unchanged"
-    );
     assert_eq!(
         engine.set_runtime_settings(RuntimeSettings::DEFAULT),
-        Err(ResultCode::InternalError)
+        Ok(())
     );
-    let refused = engine.upsert(handles[0], spring(), false);
-    assert_eq!(refused, Err(ResultCode::InternalError));
+    assert_eq!(engine.upsert(handles[0], spring(), false), Ok(handles[0]));
 
-    // Force-reducing operations are never refused and nothing is dropped.
+    // Three Starts, each carrying the latest parameters (game gain 0).
+    let changes: Vec<_> = std::iter::from_fn(|| engine.pop_condition_change()).collect();
+    assert_eq!(changes.len(), 3);
+    for (slot, change) in changes.iter().enumerate() {
+        assert_eq!(change.change, ConditionChangeKind::Start);
+        assert_eq!(usize::from(change.slot), slot);
+        assert_eq!(change.parameters.unwrap().positive_coefficient, 0);
+    }
+
+    // Force-reducing operations: Stops are always delivered.
+    engine.set_game_gain(10_000).unwrap();
     engine.stop(handles[0]).unwrap();
     engine.pause(us(0));
     engine.stop_all();
-    assert_eq!(engine.pending_condition_changes(), 66);
     let changes: Vec<_> = std::iter::from_fn(|| engine.pop_condition_change()).collect();
-    assert_eq!(changes.len(), 66);
+    assert_eq!(changes.len(), 3);
     assert!(
-        changes[..3]
-            .iter()
-            .all(|c| c.change == ConditionChangeKind::Start)
-    );
-    assert!(
-        changes[3..63]
-            .iter()
-            .all(|c| c.change == ConditionChangeKind::Update)
-    );
-    assert!(
-        changes[63..]
+        changes
             .iter()
             .all(|c| c.change == ConditionChangeKind::Stop)
     );
-    // After draining, operations are admitted again.
-    assert_eq!(engine.set_game_gain(10_000), Ok(()));
 }
 
 #[test]
-fn coordinator_settings_change_is_refused_atomically_when_a_queue_is_full() {
+fn coordinator_settings_change_is_never_refused() {
     let mut coordinator = Coordinator::default();
     let session = coordinator.open_session(us(0), None).unwrap();
     for _ in 0..3 {
         start_spring(&mut coordinator, session);
     }
-    let mut gain = 10_000;
-    while coordinator.set_gain(us(0), session, gain).is_ok() {
-        gain -= 1;
+    for gain in (9_000..10_000).rev() {
+        assert_eq!(coordinator.set_gain(us(0), session, gain), Ok(()));
     }
-    let before = coordinator.runtime_settings();
     let changed = RuntimeSettings {
         master_gain: 1_234,
         ..RuntimeSettings::DEFAULT
     };
-    assert_eq!(
-        coordinator.set_runtime_settings(us(0), changed),
-        Err(ResultCode::InternalError)
+    assert_eq!(coordinator.set_runtime_settings(us(0), changed), Ok(()));
+    assert_eq!(coordinator.runtime_settings(), changed);
+    let changes = drain_changes(&mut coordinator);
+    assert_eq!(changes.len(), 3);
+    assert!(
+        changes
+            .iter()
+            .all(|c| c.change == ConditionChangeKind::Start)
     );
-    assert_eq!(coordinator.runtime_settings(), before);
-    // Safety paths still work and deliver every queued change.
+    // Safety paths still work and deliver a Stop for every running slot.
     coordinator.emergency_stop(us(0));
     let changes = drain_changes(&mut coordinator);
-    assert_eq!(changes.len(), 66);
+    assert_eq!(changes.len(), 3);
+    assert!(
+        changes
+            .iter()
+            .all(|c| c.change == ConditionChangeKind::Stop)
+    );
     assert!(coordinator.take_stop_all_barrier());
 }
 
 #[test]
 fn many_ownership_cycles_without_draining_never_overflow() {
-    // The legacy drain queue threw after 31 releases without a pop.
+    // The legacy drain queue threw after 31 releases without a pop. Now the
+    // released changes coalesce per firmware slot: a Start the firmware never
+    // received is superseded by the later Stop.
     let mut coordinator = Coordinator::default();
     let a = coordinator.open_session(us(0), None).unwrap();
     let b = coordinator.open_session(us(0), None).unwrap();
@@ -445,13 +437,30 @@ fn many_ownership_cycles_without_draining_never_overflow() {
         coordinator.stop_effect(us(0), b, hb).unwrap();
     }
     let changes = drain_changes(&mut coordinator);
-    assert_eq!(changes.len(), 120);
-    for pair in changes.chunks(2) {
-        assert_eq!(pair[0].change, ConditionChangeKind::Start);
-        assert_eq!(pair[1].change, ConditionChangeKind::Stop);
-    }
-}
+    assert_eq!(changes.len(), 1);
+    assert_eq!(changes[0].change, ConditionChangeKind::Stop);
+    assert_eq!(changes[0].slot, 0);
 
+    // With a final Start pending, the Stop precedes it.
+    coordinator
+        .start_effect(us(0), a, ha, 1, false, true)
+        .unwrap();
+    coordinator.stop_effect(us(0), a, ha).unwrap();
+    coordinator
+        .start_effect(us(0), b, hb, 1, false, true)
+        .unwrap();
+    let changes: Vec<_> = drain_changes(&mut coordinator)
+        .into_iter()
+        .map(|c| (c.change, c.handle))
+        .collect();
+    assert_eq!(
+        changes,
+        vec![
+            (ConditionChangeKind::Stop, ha),
+            (ConditionChangeKind::Start, hb)
+        ]
+    );
+}
 #[test]
 fn start_time_overflow_is_an_error_not_a_panic() {
     let mut engine = EffectEngine::new();
