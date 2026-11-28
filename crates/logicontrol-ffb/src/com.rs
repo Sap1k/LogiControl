@@ -46,12 +46,11 @@ use windows::Win32::System::Com::{IClassFactory, IClassFactory_Impl};
 use windows::core::{BOOL, GUID, IUnknown, Interface, Ref, Result, implement};
 
 /// CLSID of the LogiControl effect driver, `{32FC17A4-0050-419A-BB41-59B228B5CFF4}`
-/// (`LogiControlFfb.cpp:28-30`).
-///
-/// This must equal the provider CLSID in the protocol crate's provider
-/// registration table (and `registration_plan.json`); the two are unified
-/// into one constant by a later package.
-pub const CLSID_LOGICONTROL_FFB: GUID = GUID::from_u128(0x32fc17a4_0050_419a_bb41_59b228b5cff4);
+/// (`LogiControlFfb.cpp:28-30`): the protocol crate's
+/// [`PROVIDER_CLSID`](logicontrol_protocol::provider_registry::PROVIDER_CLSID),
+/// the one the setup tool registers.
+pub const CLSID_LOGICONTROL_FFB: GUID =
+    GUID::from_u128(logicontrol_protocol::provider_registry::PROVIDER_CLSID.as_u128());
 /// `IID_IUnknown`.
 pub const IID_IUNKNOWN: GUID = IUnknown::IID;
 /// `IID_IClassFactory`.

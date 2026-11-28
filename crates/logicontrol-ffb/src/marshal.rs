@@ -18,13 +18,14 @@ use crate::di::{
     self, DICONDITION, DICONSTANTFORCE, DICUSTOMFORCE, DIEFF_CARTESIAN, DIEFFECT, DIENVELOPE,
     DIEP_ALLPARAMS, DIEP_AXES, DIEP_DIRECTION, DIEP_DURATION, DIEP_ENVELOPE, DIEP_GAIN,
     DIEP_NODOWNLOAD, DIEP_NORESTART, DIEP_SAMPLEPERIOD, DIEP_START, DIEP_STARTDELAY,
-    DIEP_TYPESPECIFICPARAMS, DIPERIODIC, DIRAMPFORCE, effect_id,
+    DIEP_TYPESPECIFICPARAMS, DIPERIODIC, DIRAMPFORCE,
 };
 use crate::hresult::{DIERR_INVALIDPARAM, DIERR_UNSUPPORTED, E_OUTOFMEMORY, HRESULT};
 use logicontrol_protocol::model::{
     ConditionKind, ConditionParameters, EffectCommon, EffectDefinition, EffectEnvelope,
-    EffectParameters, EffectUpdateMask, NOMINAL_MAX, Waveform,
+    EffectParameters, EffectUpdateMask, ForceEffectKind, NOMINAL_MAX, Waveform,
 };
+use logicontrol_protocol::provider_registry::kind_for_effect_id;
 use logicontrol_protocol::validate::MAXIMUM_CUSTOM_SAMPLES;
 
 /// The `DownloadEffect` flags the provider accepts (`LogiControlFfb.cpp:270`).
@@ -63,6 +64,10 @@ const fn unsigned_magnitude(value: u32) -> bool {
 /// The definition `MarshalEffect` starts from for `effect_id`: the
 /// `EffectDefinition{}` defaults with the kind and its `SetKind` presets
 /// (`EffectMarshaller.cpp:26-46`).
+///
+/// The effect ID is translated with the protocol crate's registration table
+/// ([`kind_for_effect_id`]), the same table the setup tool registers; an ID
+/// it does not know is `DIERR_UNSUPPORTED`.
 pub fn default_definition(effect_id: u32) -> Result<EffectDefinition, HRESULT> {
     let mut common = EffectCommon {
         duration_us: EffectCommon::INFINITE_DURATION,
@@ -91,23 +96,25 @@ pub fn default_definition(effect_id: u32) -> Result<EffectDefinition, HRESULT> {
             dead_band: 0,
         })
     };
-    let parameters = match effect_id {
-        effect_id::CONSTANT => EffectParameters::Constant { magnitude: 0 },
-        effect_id::RAMP => EffectParameters::Ramp { start: 0, end: 0 },
-        effect_id::SQUARE => periodic(Waveform::Square),
-        effect_id::SINE => periodic(Waveform::Sine),
-        effect_id::TRIANGLE => periodic(Waveform::Triangle),
-        effect_id::SAWTOOTH_UP => periodic(Waveform::SawtoothUp),
-        effect_id::SAWTOOTH_DOWN => periodic(Waveform::SawtoothDown),
-        effect_id::SPRING => condition(ConditionKind::Spring),
-        effect_id::DAMPER => condition(ConditionKind::Damper),
-        effect_id::INERTIA => condition(ConditionKind::Inertia),
-        effect_id::FRICTION => condition(ConditionKind::Friction),
-        effect_id::CUSTOM_FORCE => {
+    let Some(kind) = kind_for_effect_id(effect_id) else {
+        return Err(DIERR_UNSUPPORTED);
+    };
+    let parameters = match kind {
+        ForceEffectKind::Constant => EffectParameters::Constant { magnitude: 0 },
+        ForceEffectKind::Ramp => EffectParameters::Ramp { start: 0, end: 0 },
+        ForceEffectKind::Square => periodic(Waveform::Square),
+        ForceEffectKind::Sine => periodic(Waveform::Sine),
+        ForceEffectKind::Triangle => periodic(Waveform::Triangle),
+        ForceEffectKind::SawtoothUp => periodic(Waveform::SawtoothUp),
+        ForceEffectKind::SawtoothDown => periodic(Waveform::SawtoothDown),
+        ForceEffectKind::Spring => condition(ConditionKind::Spring),
+        ForceEffectKind::Damper => condition(ConditionKind::Damper),
+        ForceEffectKind::Inertia => condition(ConditionKind::Inertia),
+        ForceEffectKind::Friction => condition(ConditionKind::Friction),
+        ForceEffectKind::Custom => {
             common.sample_period_us = 1;
             EffectParameters::Custom { samples: vec![0] }
         }
-        _ => return Err(DIERR_UNSUPPORTED),
     };
     Ok(EffectDefinition { common, parameters })
 }

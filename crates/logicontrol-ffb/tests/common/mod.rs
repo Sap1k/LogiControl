@@ -10,11 +10,15 @@ use core::ffi::c_void;
 use logicontrol_ffb::backend::{BackendFactory, ProviderBackend};
 use logicontrol_ffb::com;
 use logicontrol_ffb::hresult::HRESULT;
+use logicontrol_ipc::InstanceName;
+pub use logicontrol_ipc::testing::{Action, RecordedRequest, ScriptedServer};
 use logicontrol_protocol::ipc::ResultCode;
+use logicontrol_protocol::ipc::{Role, device_state_flags, opcode};
 use logicontrol_protocol::model::{
     EffectDefinition, EffectPlaybackState, EffectUpdateMask, ProviderDeviceCommand,
     ProviderDeviceState,
 };
+use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -52,6 +56,62 @@ pub fn layout_fixture() -> serde_json::Value {
 pub fn parse_hex(text: &str) -> u32 {
     u32::from_str_radix(text.trim_start_matches("0x").trim_start_matches("0X"), 16)
         .unwrap_or_else(|e| panic!("{text}: {e}"))
+}
+
+// ---------------------------------------------------------------------------
+// Effect IDs.
+
+/// DirectInput effect IDs, looked up in the protocol crate's registration
+/// table (the single source of truth; pinned against the fixtures by
+/// `fixtures.rs`).
+pub mod effect_id {
+    use logicontrol_protocol::model::ForceEffectKind;
+    use logicontrol_protocol::provider_registry::EFFECT_REGISTRATIONS;
+
+    fn of(kind: ForceEffectKind) -> u32 {
+        EFFECT_REGISTRATIONS
+            .iter()
+            .find(|registration| registration.kind == kind)
+            .map(|registration| registration.effect_id)
+            .unwrap_or_else(|| panic!("{kind:?} is not registered"))
+    }
+
+    pub fn constant() -> u32 {
+        of(ForceEffectKind::Constant)
+    }
+    pub fn ramp() -> u32 {
+        of(ForceEffectKind::Ramp)
+    }
+    pub fn square() -> u32 {
+        of(ForceEffectKind::Square)
+    }
+    pub fn sine() -> u32 {
+        of(ForceEffectKind::Sine)
+    }
+    pub fn triangle() -> u32 {
+        of(ForceEffectKind::Triangle)
+    }
+    pub fn sawtooth_up() -> u32 {
+        of(ForceEffectKind::SawtoothUp)
+    }
+    pub fn sawtooth_down() -> u32 {
+        of(ForceEffectKind::SawtoothDown)
+    }
+    pub fn spring() -> u32 {
+        of(ForceEffectKind::Spring)
+    }
+    pub fn damper() -> u32 {
+        of(ForceEffectKind::Damper)
+    }
+    pub fn inertia() -> u32 {
+        of(ForceEffectKind::Inertia)
+    }
+    pub fn friction() -> u32 {
+        of(ForceEffectKind::Friction)
+    }
+    pub fn custom_force() -> u32 {
+        of(ForceEffectKind::Custom)
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -557,8 +617,20 @@ impl Driver {
 
 /// `DllGetClassObject` with `fake` as the backend factory.
 pub fn factory_with(fake: &Fake) -> Factory {
+    factory_from(fake.factory())
+}
+
+/// A driver backed by `backends`, created through the real class factory.
+pub fn driver_from(backends: Arc<dyn BackendFactory>) -> Driver {
+    let factory = factory_from(backends);
+    let driver = factory.create_driver();
+    assert_eq!(factory.release(), 0);
+    driver
+}
+
+/// `DllGetClassObject` with an explicit backend factory.
+pub fn factory_from(factory: Arc<dyn BackendFactory>) -> Factory {
     let mut object = core::ptr::null_mut();
-    let factory = fake.factory();
     // SAFETY: valid GUID pointers and out slot.
     let hr = unsafe {
         com::get_class_object(&CLSID, &iid_class_factory(), &mut object, move || factory)
@@ -574,6 +646,95 @@ pub fn driver_with(fake: &Fake) -> Driver {
     let driver = factory.create_driver();
     assert_eq!(factory.release(), 0);
     driver
+}
+
+// ---------------------------------------------------------------------------
+// Scripted broker.
+
+/// Actions queued per opcode; a queued action overrides the well-behaved
+/// default answer of [`broker_handler`] once.
+#[derive(Clone, Default)]
+pub struct Script(Arc<Mutex<HashMap<u16, VecDeque<Action>>>>);
+
+impl Script {
+    pub fn push(&self, opcode: u16, action: Action) {
+        self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .entry(opcode)
+            .or_default()
+            .push_back(action);
+    }
+
+    fn pop(&self, opcode: u16) -> Option<Action> {
+        self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get_mut(&opcode)
+            .and_then(VecDeque::pop_front)
+    }
+}
+
+/// QueryDeviceState flags the default broker reports: ready, actuators on.
+pub const BROKER_DEVICE_FLAGS: u32 =
+    device_state_flags::READY | device_state_flags::ACTUATORS_ENABLED;
+
+/// A broker that accepts everything: UpsertEffect allocates handles from 1
+/// (one counter across connections, like the legacy engine), effects report
+/// `Playing`, the device is ready with actuators on and one effect.
+pub fn broker_handler(script: Script) -> impl FnMut(&RecordedRequest) -> Action + Send + 'static {
+    let mut next_handle = 1u32;
+    move |request| {
+        if let Some(action) = script.pop(request.header.opcode) {
+            return action;
+        }
+        match request.header.opcode {
+            opcode::UPSERT_EFFECT => {
+                let requested = request
+                    .payload
+                    .get(0..4)
+                    .map_or(0, |b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]));
+                let handle = if requested == 0 {
+                    next_handle += 1;
+                    next_handle - 1
+                } else {
+                    requested
+                };
+                Action::ok(handle.to_le_bytes().to_vec())
+            }
+            opcode::QUERY_EFFECT_STATUS => {
+                Action::ok(vec![EffectPlaybackState::Playing as u8, 0, 0, 0])
+            }
+            opcode::QUERY_DEVICE_STATE => {
+                let mut payload = BROKER_DEVICE_FLAGS.to_le_bytes().to_vec();
+                payload.extend_from_slice(&1u32.to_le_bytes());
+                Action::ok(payload)
+            }
+            _ => Action::ok_empty(),
+        }
+    }
+}
+
+/// A provider-pipe broker on `instance` (or a fresh unique one).
+pub fn start_broker(instance: Option<InstanceName>) -> (ScriptedServer, Script) {
+    let script = Script::default();
+    let mut builder = ScriptedServer::builder(Role::Provider);
+    if let Some(instance) = instance {
+        builder = builder.instance(instance);
+    }
+    let server = builder
+        .start(broker_handler(script.clone()))
+        .expect("scripted broker");
+    (server, script)
+}
+
+/// Opcodes of the requests recorded on `connection`, in order.
+pub fn opcodes(requests: &[RecordedRequest], connection: u32) -> Vec<u16> {
+    requests
+        .iter()
+        .filter(|r| r.connection == connection)
+        .map(|r| r.header.opcode)
+        .collect()
 }
 
 // ---------------------------------------------------------------------------

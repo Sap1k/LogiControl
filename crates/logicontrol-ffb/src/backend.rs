@@ -4,11 +4,11 @@
 //!
 //! The driver speaks only protocol types to its backend: nothing that crosses
 //! this trait is derived from a native pointer layout. The real implementation
-//! (the IPC v2 provider-pipe client) is supplied by a later work package by
-//! replacing [`default_backend_factory`]; until then every operation fails with
-//! [`ResultCode::SessionLost`], which the game sees as `DIERR_INPUTLOST`, the
-//! same result the legacy provider returned when no broker was running.
+//! is the IPC v2 provider-pipe client in [`crate::pipe`], which
+//! [`default_backend_factory`] returns. [`DisconnectedBackend`] ("no broker")
+//! remains as the fallback the driver swaps in while it tears an object down.
 
+use crate::pipe::{PipeBackendConfig, PipeBackendFactory};
 use logicontrol_protocol::ipc::ResultCode;
 use logicontrol_protocol::model::{
     EffectDefinition, EffectPlaybackState, EffectUpdateMask, ProviderDeviceCommand,
@@ -119,12 +119,12 @@ pub trait BackendFactory: Send + Sync {
     fn create(&self) -> Box<dyn ProviderBackend>;
 }
 
-/// **The seam the IPC wiring package replaces.** Returns the factory the
-/// exported `DllGetClassObject` uses. Today it yields [`DisconnectedBackend`]s
-/// ("broker not connected"); the IPC package changes this function to return a
-/// factory of real provider-pipe clients.
+/// Returns the factory the exported `DllGetClassObject` uses: provider-pipe
+/// clients ([`PipeBackend`](crate::pipe::PipeBackend)) with the production
+/// configuration (pipe from `LOGICONTROL_IPC_INSTANCE` or the production name,
+/// monotonic clock, 100 ms heartbeat). Building it performs no I/O.
 pub fn default_backend_factory() -> Arc<dyn BackendFactory> {
-    Arc::new(DisconnectedBackendFactory)
+    Arc::new(PipeBackendFactory::new(PipeBackendConfig::production()))
 }
 
 /// Factory of [`DisconnectedBackend`]s.

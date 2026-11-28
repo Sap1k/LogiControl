@@ -6,9 +6,9 @@
 
 mod common;
 
-use common::{Fake, driver_with, fixture, layout_fixture, parse_hex};
+use common::{Fake, driver_with, effect_id, fixture, layout_fixture, parse_hex};
 use logicontrol_ffb::com::{CLSID_LOGICONTROL_FFB, IID_IDIRECTINPUTEFFECTDRIVER};
-use logicontrol_ffb::di::{self, effect_id};
+use logicontrol_ffb::di;
 use logicontrol_ffb::driver::{
     DRIVER_VERSION, FIRMWARE_REVISION, device_command, device_load, device_state_flags,
     effect_status_flags,
@@ -229,6 +229,12 @@ fn interface_and_class_ids_match() {
         "{32FC17A4-0050-419A-BB41-59B228B5CFF4}"
     );
 
+    // One source of truth: the CLSID the DLL answers is the one setup registers.
+    assert_eq!(
+        guid_text(&CLSID_LOGICONTROL_FFB),
+        logicontrol_protocol::provider_registry::PROVIDER_CLSID_STRING
+    );
+
     let plan = fixture_registration_clsid();
     assert_eq!(plan, "{32FC17A4-0050-419A-BB41-59B228B5CFF4}");
 }
@@ -347,18 +353,18 @@ fn effect_ids_map_to_kinds_and_presets() {
     }
     // The ids in the table are exactly the ones the provider knows.
     let known = [
-        effect_id::CONSTANT,
-        effect_id::RAMP,
-        effect_id::SQUARE,
-        effect_id::SINE,
-        effect_id::TRIANGLE,
-        effect_id::SAWTOOTH_UP,
-        effect_id::SAWTOOTH_DOWN,
-        effect_id::SPRING,
-        effect_id::DAMPER,
-        effect_id::INERTIA,
-        effect_id::FRICTION,
-        effect_id::CUSTOM_FORCE,
+        effect_id::constant(),
+        effect_id::ramp(),
+        effect_id::square(),
+        effect_id::sine(),
+        effect_id::triangle(),
+        effect_id::sawtooth_up(),
+        effect_id::sawtooth_down(),
+        effect_id::spring(),
+        effect_id::damper(),
+        effect_id::inertia(),
+        effect_id::friction(),
+        effect_id::custom_force(),
     ];
     for id in 0..=0x200u32 {
         assert_eq!(
@@ -420,7 +426,7 @@ fn mask_for_single_flag(flag: u32) -> EffectUpdateMask {
         ..Default::default()
     };
     // SAFETY: every pointer in `effect` is valid for its declared size.
-    unsafe { marshal_effect(effect_id::CONSTANT, &effect, flag) }
+    unsafe { marshal_effect(effect_id::constant(), &effect, flag) }
         .expect("valid single-flag update")
         .mask
 }

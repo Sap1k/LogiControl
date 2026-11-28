@@ -16,8 +16,7 @@ crate-type = ["cdylib", "rlib"]
 [dependencies]
 logicontrol-common = { workspace = true }
 logicontrol-protocol = { workspace = true }
-# Not used yet: the IPC wiring package plugs the named-pipe client into
-# `backend::ProviderBackend` through this dependency.
+# The provider-pipe client behind `pipe::PipeBackend`.
 logicontrol-ipc = { workspace = true }
 windows = { workspace = true, features = [
     "Win32_Foundation",
@@ -36,7 +35,13 @@ windows-core = { version = "0.62" }
 serde_json = { workspace = true }
 # Test-only: guard pages (VirtualAlloc/VirtualProtect) prove that hostile
 # inputs are rejected without reading past the caller's buffers.
-windows = { workspace = true, features = ["Win32_System_Memory"] }
+windows = { workspace = true, features = [
+    "Win32_System_Memory",
+    # The loader test lists this process's threads by name.
+    "Win32_System_Diagnostics_ToolHelp",
+] }
+# Test-only: scripted provider-pipe servers on unique instance names.
+logicontrol-ipc = { workspace = true, features = ["testing"] }
 
 [lints]
 workspace = true

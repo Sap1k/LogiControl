@@ -5,8 +5,8 @@
 //!
 //! The DLL contains only COM/DirectInput ABI translation, validation and deep
 //! copying; the broker owns effect state and HID output. Broker access goes
-//! through [`backend::ProviderBackend`], whose real (IPC v2) implementation is
-//! plugged in by a later package at [`backend::default_backend_factory`].
+//! through [`backend::ProviderBackend`]; its IPC v2 implementation is
+//! [`pipe::PipeBackend`], returned by [`backend::default_backend_factory`].
 //!
 //! Load-time behaviour: there is no `DllMain` logic and no static
 //! initialisation. Nothing runs until DirectInput calls one of the two
@@ -19,7 +19,8 @@
 //!   object and lock counters.
 //! - [`driver`]: `IDirectInputEffectDriver` semantics.
 //! - [`marshal`]: `DIEFFECT` → `EffectDefinition` (the trust boundary).
-//! - [`backend`]: the broker seam and the default "not connected" backend.
+//! - [`backend`]: the broker seam and the "not connected" fallback backend.
+//! - [`pipe`]: the IPC v2 provider-pipe backend and its heartbeat thread.
 //! - [`di`]: DirectInput structs and constants with layout assertions.
 //! - [`hresult`]: every HRESULT returned, and `ResultCode` mapping.
 //! - [`guard`]: the panic policy (no unwinding across the ABI).
@@ -31,14 +32,11 @@ pub mod driver;
 pub mod guard;
 pub mod hresult;
 pub mod marshal;
+pub mod pipe;
 
 use core::ffi::c_void;
 use hresult::HRESULT;
 use windows::core::GUID;
-
-// Declared for the IPC wiring package, which implements `ProviderBackend` on
-// top of it; referenced here only so the manifest dependency is not unused.
-use logicontrol_ipc as _;
 
 /// COM entry point: returns the class factory for
 /// [`com::CLSID_LOGICONTROL_FFB`], backed by

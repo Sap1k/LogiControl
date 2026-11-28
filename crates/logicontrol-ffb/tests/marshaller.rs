@@ -7,8 +7,7 @@
 
 mod common;
 
-use common::{GuardedPage, poison};
-use logicontrol_ffb::di::effect_id;
+use common::{GuardedPage, effect_id, poison};
 use logicontrol_ffb::hresult::{DIERR_INVALIDPARAM, DIERR_UNSUPPORTED, HRESULT};
 use logicontrol_ffb::marshal::{MarshalledEffect, marshal_download, marshal_effect};
 use logicontrol_protocol::model::{
@@ -51,7 +50,7 @@ fn gain_only_update_does_not_dereference_unselected_fields() {
     gain_only.rglDirection = poison();
     gain_only.lpEnvelope = poison();
     gain_only.lpvTypeSpecificParams = poison();
-    let result = marshal(effect_id::CONSTANT, &gain_only, DIEP_GAIN).expect("gain-only update");
+    let result = marshal(effect_id::constant(), &gain_only, DIEP_GAIN).expect("gain-only update");
     assert_eq!(result.definition.common.gain, 7500);
     assert_eq!(result.mask, EffectUpdateMask::GAIN);
 }
@@ -82,7 +81,7 @@ fn complete_periodic_effect_marshals() {
         dwStartDelay: 10_000,
         ..Default::default()
     };
-    let result = marshal(effect_id::TRIANGLE, &all, DIEP_ALLPARAMS).expect("complete periodic");
+    let result = marshal(effect_id::triangle(), &all, DIEP_ALLPARAMS).expect("complete periodic");
     let definition = &result.definition;
     assert_eq!(definition.kind(), ForceEffectKind::Triangle);
     assert_eq!(definition.common.axis, 42);
@@ -116,7 +115,11 @@ fn complete_periodic_effect_marshals() {
 fn cartesian_direction_is_normalized_to_its_one_axis_sign() {
     let inputs = [1, 10_000, 0, -1, -10_000];
     let expected = [10_000, 10_000, 10_000, -10_000, -10_000];
-    for id in [effect_id::CONSTANT, effect_id::SINE, effect_id::SPRING] {
+    for id in [
+        effect_id::constant(),
+        effect_id::sine(),
+        effect_id::spring(),
+    ] {
         for (input, expected) in inputs.into_iter().zip(expected) {
             let mut input = input;
             let direction_only = DIEFFECT {
@@ -147,7 +150,7 @@ fn out_of_range_cartesian_direction_is_rejected() {
             ..empty_effect()
         };
         assert_eq!(
-            rejected(effect_id::CONSTANT, &invalid, DIEP_DIRECTION),
+            rejected(effect_id::constant(), &invalid, DIEP_DIRECTION),
             DIERR_INVALIDPARAM
         );
     }
@@ -168,7 +171,7 @@ fn oversized_custom_force_data_is_rejected() {
         ..empty_effect()
     };
     assert_eq!(
-        rejected(effect_id::CUSTOM_FORCE, &custom, DIEP_TYPESPECIFICPARAMS),
+        rejected(effect_id::custom_force(), &custom, DIEP_TYPESPECIFICPARAMS),
         DIERR_INVALIDPARAM
     );
     let mut malicious = DICUSTOMFORCE {
@@ -180,7 +183,7 @@ fn oversized_custom_force_data_is_rejected() {
         ..custom
     };
     assert_eq!(
-        rejected(effect_id::CUSTOM_FORCE, &custom, DIEP_TYPESPECIFICPARAMS),
+        rejected(effect_id::custom_force(), &custom, DIEP_TYPESPECIFICPARAMS),
         DIERR_INVALIDPARAM
     );
 }
@@ -204,12 +207,12 @@ fn custom_sample_periods_must_agree_and_valid_custom_effect_marshals() {
     };
     let flags = DIEP_SAMPLEPERIOD | DIEP_TYPESPECIFICPARAMS;
     assert_eq!(
-        rejected(effect_id::CUSTOM_FORCE, &custom, flags),
+        rejected(effect_id::custom_force(), &custom, flags),
         DIERR_INVALIDPARAM
     );
 
     custom.dwSamplePeriod = 2000;
-    let result = marshal(effect_id::CUSTOM_FORCE, &custom, flags).expect("valid custom");
+    let result = marshal(effect_id::custom_force(), &custom, flags).expect("valid custom");
     assert_eq!(result.definition.common.sample_period_us, 2000);
     assert_eq!(
         result.definition.parameters,
@@ -225,11 +228,11 @@ fn custom_sample_periods_must_agree_and_valid_custom_effect_marshals() {
     // A zero DIEFFECT sample period does not conflict; the custom one wins and
     // the sample-period bit is added even without DIEP_SAMPLEPERIOD.
     custom.dwSamplePeriod = 0;
-    let result = marshal(effect_id::CUSTOM_FORCE, &custom, flags).expect("zero period");
+    let result = marshal(effect_id::custom_force(), &custom, flags).expect("zero period");
     assert_eq!(result.definition.common.sample_period_us, 2000);
     custom.dwSamplePeriod = 999;
     let result =
-        marshal(effect_id::CUSTOM_FORCE, &custom, DIEP_TYPESPECIFICPARAMS).expect("no flag");
+        marshal(effect_id::custom_force(), &custom, DIEP_TYPESPECIFICPARAMS).expect("no flag");
     assert_eq!(result.definition.common.sample_period_us, 2000);
     assert_eq!(
         result.mask,
@@ -242,7 +245,8 @@ fn custom_sample_periods_must_agree_and_valid_custom_effect_marshals() {
 #[test]
 fn null_effect_is_invalid() {
     // SAFETY: a null pointer is part of the contract.
-    let result = unsafe { marshal_effect(effect_id::CONSTANT, core::ptr::null(), DIEP_ALLPARAMS) };
+    let result =
+        unsafe { marshal_effect(effect_id::constant(), core::ptr::null(), DIEP_ALLPARAMS) };
     assert_eq!(result.unwrap_err(), DIERR_INVALIDPARAM);
 }
 
@@ -253,7 +257,7 @@ fn short_dw_size_is_rejected_before_reading_the_rest() {
         // Only the dwSize field exists; the guard page follows it.
         let pointer = page.place(&size).cast::<DIEFFECT>();
         // SAFETY: 4 readable bytes; the provider must not read more.
-        let result = unsafe { marshal_effect(effect_id::CONSTANT, pointer, DIEP_ALLPARAMS) };
+        let result = unsafe { marshal_effect(effect_id::constant(), pointer, DIEP_ALLPARAMS) };
         assert_eq!(result.unwrap_err(), DIERR_INVALIDPARAM, "dwSize {size}");
     }
     // A larger dwSize is accepted (legacy checks `<` only).
@@ -264,7 +268,7 @@ fn short_dw_size_is_rejected_before_reading_the_rest() {
         lpvTypeSpecificParams: (&raw mut magnitude).cast(),
         ..Default::default()
     };
-    assert!(marshal(effect_id::CONSTANT, &effect, DIEP_TYPESPECIFICPARAMS).is_ok());
+    assert!(marshal(effect_id::constant(), &effect, DIEP_TYPESPECIFICPARAMS).is_ok());
 }
 
 #[test]
@@ -275,7 +279,7 @@ fn exact_size_effect_at_a_guard_page_is_read_in_bounds() {
         ..empty_effect()
     });
     // SAFETY: a complete DIEFFECT ends exactly at the guard page.
-    let result = unsafe { marshal_effect(effect_id::RAMP, pointer, DIEP_GAIN) }.expect("gain");
+    let result = unsafe { marshal_effect(effect_id::ramp(), pointer, DIEP_GAIN) }.expect("gain");
     assert_eq!(result.definition.common.gain, 1234);
 }
 
@@ -290,11 +294,11 @@ fn axis_count_other_than_one_is_rejected_without_reading_arrays() {
             ..empty_effect()
         };
         assert_eq!(
-            rejected(effect_id::CONSTANT, &effect, DIEP_AXES),
+            rejected(effect_id::constant(), &effect, DIEP_AXES),
             DIERR_INVALIDPARAM
         );
         assert_eq!(
-            rejected(effect_id::CONSTANT, &effect, DIEP_DIRECTION),
+            rejected(effect_id::constant(), &effect, DIEP_DIRECTION),
             DIERR_INVALIDPARAM
         );
     }
@@ -304,11 +308,11 @@ fn axis_count_other_than_one_is_rejected_without_reading_arrays() {
         ..empty_effect()
     };
     assert_eq!(
-        rejected(effect_id::CONSTANT, &null_arrays, DIEP_AXES),
+        rejected(effect_id::constant(), &null_arrays, DIEP_AXES),
         DIERR_INVALIDPARAM
     );
     assert_eq!(
-        rejected(effect_id::CONSTANT, &null_arrays, DIEP_DIRECTION),
+        rejected(effect_id::constant(), &null_arrays, DIEP_DIRECTION),
         DIERR_INVALIDPARAM
     );
 }
@@ -326,7 +330,7 @@ fn one_axis_arrays_are_read_exactly_once_at_a_guard_page() {
         rglDirection: direction,
         ..empty_effect()
     };
-    let result = marshal(effect_id::SINE, &effect, DIEP_AXES | DIEP_DIRECTION).expect("axes");
+    let result = marshal(effect_id::sine(), &effect, DIEP_AXES | DIEP_DIRECTION).expect("axes");
     assert_eq!(result.definition.common.axis, 7);
     assert_eq!(result.definition.common.direction, -10_000);
 }
@@ -341,7 +345,7 @@ fn non_cartesian_direction_is_rejected() {
         ..empty_effect()
     };
     assert_eq!(
-        rejected(effect_id::CONSTANT, &effect, DIEP_DIRECTION),
+        rejected(effect_id::constant(), &effect, DIEP_DIRECTION),
         DIERR_INVALIDPARAM
     );
 }
@@ -353,7 +357,7 @@ fn gain_above_nominal_max_is_rejected() {
         ..empty_effect()
     };
     assert_eq!(
-        rejected(effect_id::CONSTANT, &effect, DIEP_GAIN),
+        rejected(effect_id::constant(), &effect, DIEP_GAIN),
         DIERR_INVALIDPARAM
     );
 }
@@ -370,7 +374,7 @@ fn envelope_size_and_levels_are_checked() {
         ..empty_effect()
     };
     assert_eq!(
-        rejected(effect_id::CONSTANT, &effect, DIEP_ENVELOPE),
+        rejected(effect_id::constant(), &effect, DIEP_ENVELOPE),
         DIERR_INVALIDPARAM
     );
 
@@ -385,7 +389,7 @@ fn envelope_size_and_levels_are_checked() {
         lpEnvelope: page.place(&good),
         ..empty_effect()
     };
-    let result = marshal(effect_id::CONSTANT, &effect, DIEP_ENVELOPE).expect("envelope");
+    let result = marshal(effect_id::constant(), &effect, DIEP_ENVELOPE).expect("envelope");
     assert_eq!(
         result.definition.common.envelope,
         Some(EffectEnvelope {
@@ -408,13 +412,13 @@ fn envelope_size_and_levels_are_checked() {
             ..empty_effect()
         };
         assert_eq!(
-            rejected(effect_id::CONSTANT, &effect, DIEP_ENVELOPE),
+            rejected(effect_id::constant(), &effect, DIEP_ENVELOPE),
             DIERR_INVALIDPARAM
         );
     }
 
     // A null envelope with DIEP_ENVELOPE removes it but still sets the mask bit.
-    let result = marshal(effect_id::CONSTANT, &empty_effect(), DIEP_ENVELOPE).expect("null");
+    let result = marshal(effect_id::constant(), &empty_effect(), DIEP_ENVELOPE).expect("null");
     assert_eq!(result.definition.common.envelope, None);
     assert_eq!(result.mask, EffectUpdateMask::ENVELOPE);
 }
@@ -422,18 +426,18 @@ fn envelope_size_and_levels_are_checked() {
 #[test]
 fn type_specific_size_must_match_exactly() {
     let cases: [(u32, usize); 12] = [
-        (effect_id::CONSTANT, size_of::<DICONSTANTFORCE>()),
-        (effect_id::RAMP, size_of::<DIRAMPFORCE>()),
-        (effect_id::SQUARE, size_of::<DIPERIODIC>()),
-        (effect_id::SINE, size_of::<DIPERIODIC>()),
-        (effect_id::TRIANGLE, size_of::<DIPERIODIC>()),
-        (effect_id::SAWTOOTH_UP, size_of::<DIPERIODIC>()),
-        (effect_id::SAWTOOTH_DOWN, size_of::<DIPERIODIC>()),
-        (effect_id::SPRING, size_of::<DICONDITION>()),
-        (effect_id::DAMPER, size_of::<DICONDITION>()),
-        (effect_id::INERTIA, size_of::<DICONDITION>()),
-        (effect_id::FRICTION, size_of::<DICONDITION>()),
-        (effect_id::CUSTOM_FORCE, size_of::<DICUSTOMFORCE>()),
+        (effect_id::constant(), size_of::<DICONSTANTFORCE>()),
+        (effect_id::ramp(), size_of::<DIRAMPFORCE>()),
+        (effect_id::square(), size_of::<DIPERIODIC>()),
+        (effect_id::sine(), size_of::<DIPERIODIC>()),
+        (effect_id::triangle(), size_of::<DIPERIODIC>()),
+        (effect_id::sawtooth_up(), size_of::<DIPERIODIC>()),
+        (effect_id::sawtooth_down(), size_of::<DIPERIODIC>()),
+        (effect_id::spring(), size_of::<DICONDITION>()),
+        (effect_id::damper(), size_of::<DICONDITION>()),
+        (effect_id::inertia(), size_of::<DICONDITION>()),
+        (effect_id::friction(), size_of::<DICONDITION>()),
+        (effect_id::custom_force(), size_of::<DICUSTOMFORCE>()),
     ];
     let mut page = GuardedPage::new();
     for (id, size) in cases {
@@ -486,27 +490,43 @@ fn type_specific_ranges_are_checked() {
             .flat_map(|v| (*v as u32).to_le_bytes())
             .collect()
     };
-    check(effect_id::CONSTANT, words(&[10_000]), true);
-    check(effect_id::CONSTANT, words(&[-10_000]), true);
-    check(effect_id::CONSTANT, words(&[10_001]), false);
-    check(effect_id::RAMP, words(&[-10_000, 10_000]), true);
-    check(effect_id::RAMP, words(&[0, -10_001]), false);
-    check(effect_id::SINE, words(&[10_000, -10_000, 35_999, 1]), true);
-    check(effect_id::SINE, words(&[10_001, 0, 0, 1]), false);
-    check(effect_id::SINE, words(&[0, 10_001, 0, 1]), false);
-    check(effect_id::SINE, words(&[0, 0, 36_000, 1]), false);
-    check(effect_id::SINE, words(&[0, 0, 0, 0]), false);
+    check(effect_id::constant(), words(&[10_000]), true);
+    check(effect_id::constant(), words(&[-10_000]), true);
+    check(effect_id::constant(), words(&[10_001]), false);
+    check(effect_id::ramp(), words(&[-10_000, 10_000]), true);
+    check(effect_id::ramp(), words(&[0, -10_001]), false);
     check(
-        effect_id::SPRING,
+        effect_id::sine(),
+        words(&[10_000, -10_000, 35_999, 1]),
+        true,
+    );
+    check(effect_id::sine(), words(&[10_001, 0, 0, 1]), false);
+    check(effect_id::sine(), words(&[0, 10_001, 0, 1]), false);
+    check(effect_id::sine(), words(&[0, 0, 36_000, 1]), false);
+    check(effect_id::sine(), words(&[0, 0, 0, 0]), false);
+    check(
+        effect_id::spring(),
         words(&[10_000, -10_000, 10_000, 10_000, 0, 10_000]),
         true,
     );
-    check(effect_id::SPRING, words(&[0, 0, 0, 0, 0, -1]), false);
-    check(effect_id::DAMPER, words(&[0, 0, 0, 0, 0, 10_001]), false);
-    check(effect_id::INERTIA, words(&[0, 0, 0, 10_001, 0, 0]), false);
-    check(effect_id::FRICTION, words(&[0, 0, 0, 0, 10_001, 0]), false);
-    check(effect_id::FRICTION, words(&[0, 10_001, 0, 0, 0, 0]), false);
-    check(effect_id::FRICTION, words(&[-10_001, 0, 0, 0, 0, 0]), false);
+    check(effect_id::spring(), words(&[0, 0, 0, 0, 0, -1]), false);
+    check(effect_id::damper(), words(&[0, 0, 0, 0, 0, 10_001]), false);
+    check(effect_id::inertia(), words(&[0, 0, 0, 10_001, 0, 0]), false);
+    check(
+        effect_id::friction(),
+        words(&[0, 0, 0, 0, 10_001, 0]),
+        false,
+    );
+    check(
+        effect_id::friction(),
+        words(&[0, 10_001, 0, 0, 0, 0]),
+        false,
+    );
+    check(
+        effect_id::friction(),
+        words(&[-10_001, 0, 0, 0, 0, 0]),
+        false,
+    );
 }
 
 #[test]
@@ -520,10 +540,10 @@ fn condition_parameters_are_copied_per_kind() {
         lDeadBand: 6,
     };
     for (id, kind) in [
-        (effect_id::SPRING, ConditionKind::Spring),
-        (effect_id::DAMPER, ConditionKind::Damper),
-        (effect_id::INERTIA, ConditionKind::Inertia),
-        (effect_id::FRICTION, ConditionKind::Friction),
+        (effect_id::spring(), ConditionKind::Spring),
+        (effect_id::damper(), ConditionKind::Damper),
+        (effect_id::inertia(), ConditionKind::Inertia),
+        (effect_id::friction(), ConditionKind::Friction),
     ] {
         let effect = DIEFFECT {
             cbTypeSpecificParams: size_of::<DICONDITION>() as u32,
@@ -587,7 +607,7 @@ fn custom_force_shape_is_checked_before_samples_are_read() {
             ..empty_effect()
         };
         assert_eq!(
-            rejected(effect_id::CUSTOM_FORCE, &effect, DIEP_TYPESPECIFICPARAMS),
+            rejected(effect_id::custom_force(), &effect, DIEP_TYPESPECIFICPARAMS),
             DIERR_INVALIDPARAM,
             "{parameters:?}"
         );
@@ -611,7 +631,7 @@ fn maximum_custom_samples_are_read_exactly_at_a_guard_page() {
         ..empty_effect()
     };
     let result =
-        marshal(effect_id::CUSTOM_FORCE, &effect, DIEP_TYPESPECIFICPARAMS).expect("4096 samples");
+        marshal(effect_id::custom_force(), &effect, DIEP_TYPESPECIFICPARAMS).expect("4096 samples");
     assert_eq!(
         result.definition.parameters,
         EffectParameters::Custom {
@@ -629,7 +649,7 @@ fn maximum_custom_samples_are_read_exactly_at_a_guard_page() {
         ..empty_effect()
     };
     assert_eq!(
-        rejected(effect_id::CUSTOM_FORCE, &effect, DIEP_TYPESPECIFICPARAMS),
+        rejected(effect_id::custom_force(), &effect, DIEP_TYPESPECIFICPARAMS),
         DIERR_INVALIDPARAM
     );
 }
@@ -655,7 +675,7 @@ fn unknown_effect_ids_are_unsupported() {
 fn download_flags_outside_the_accepted_set_are_rejected_first() {
     for flags in [0x400u32, 0x800, 0x0100_0000, 0x1000_0000, u32::MAX] {
         // SAFETY: the effect pointer is poisoned; flags are checked before it is read.
-        let result = unsafe { marshal_download(effect_id::CONSTANT, poison(), flags) };
+        let result = unsafe { marshal_download(effect_id::constant(), poison(), flags) };
         assert_eq!(result.unwrap_err(), DIERR_INVALIDPARAM, "flags {flags:#x}");
     }
 }
@@ -665,7 +685,7 @@ fn download_control_flags_are_decoded() {
     let effect = empty_effect();
     let decode = |flags| {
         // SAFETY: complete DIEFFECT with nothing selected that carries pointers.
-        unsafe { marshal_download(effect_id::CONSTANT, &effect, flags) }.expect("flags")
+        unsafe { marshal_download(effect_id::constant(), &effect, flags) }.expect("flags")
     };
     let plain = decode(0);
     assert!(!plain.validate_only && !plain.start && plain.restart);
@@ -684,7 +704,7 @@ fn trigger_flags_are_accepted_and_ignored() {
         ..empty_effect()
     };
     let result = marshal(
-        effect_id::CONSTANT,
+        effect_id::constant(),
         &effect,
         DIEP_TRIGGERBUTTON | DIEP_TRIGGERREPEATINTERVAL,
     )

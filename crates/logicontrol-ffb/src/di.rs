@@ -21,24 +21,6 @@ pub use windows::Win32::Devices::HumanInterfaceDevice::{
     DISFFC_RESET, DISFFC_SETACTUATORSOFF, DISFFC_SETACTUATORSON, DISFFC_STOPALL,
 };
 
-/// `DIEFFECTATTRIBUTES.dwEffectId` values registered for each effect GUID
-/// (`EffectMarshaller.h:11-22`). DirectInput passes the registered id to
-/// `DownloadEffect`; any other value is `DIERR_UNSUPPORTED`.
-pub mod effect_id {
-    pub const CONSTANT: u32 = 0;
-    pub const RAMP: u32 = 1;
-    pub const SQUARE: u32 = 2;
-    pub const SINE: u32 = 3;
-    pub const TRIANGLE: u32 = 4;
-    pub const SAWTOOTH_UP: u32 = 5;
-    pub const SAWTOOTH_DOWN: u32 = 6;
-    pub const SPRING: u32 = 7;
-    pub const DAMPER: u32 = 8;
-    pub const INERTIA: u32 = 9;
-    pub const FRICTION: u32 = 10;
-    pub const CUSTOM_FORCE: u32 = 0x100;
-}
-
 /// One struct field as laid out in memory.
 #[derive(Copy, Clone, Debug, Eq, PartialEq)]
 pub struct FieldLayout {

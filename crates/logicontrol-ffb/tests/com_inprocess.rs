@@ -195,7 +195,8 @@ fn dll_get_class_object_and_can_unload_now_track_objects_and_locks() {
     assert_eq!(counters(), (0, 0));
     assert_eq!(unload_now(), S_OK);
 
-    // The real export, with the default ("not connected") backend.
+    // The real export, with the default (provider-pipe) backend. Creating
+    // drivers performs no I/O; nothing here calls a broker operation.
     let mut object = core::ptr::null_mut();
     // SAFETY: valid GUIDs and out slot.
     let hr = unsafe { DllGetClassObject(&CLSID, &iid_class_factory(), &mut object) };
