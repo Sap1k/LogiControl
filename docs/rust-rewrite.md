@@ -241,6 +241,24 @@ Everything here is automated-test-only and is listed for hardware validation in
   separate. UI preferences and window placement persist. The system accent
   colour, per-monitor DPI and the correct tray icon size are used.
 
+## Installing the provider from the UI
+
+The control panel must let a non-developer get from "just unzipped" to
+"force feedback works" without a terminal. It shows whether the DirectInput
+provider is installed (using `logicontrol-setup`'s read-only status), and
+offers Install, Repair and Uninstall. Those launch `LogiControl.Setup.exe`
+elevated through the normal Windows consent prompt and read its result file.
+Messages are plain sentences: what will change, what was done, what was put
+back on uninstall. A provider registered by something else is explained and
+replaced only after the user confirms; it is backed up and restored on
+uninstall. The first-run experience leads with this step when the provider
+is not installed.
+
+Packaged file names, all in one folder: `LogiControl.exe` (UI),
+`LogiControl.Broker.exe`, `LogiControl.Setup.exe`, `LogiControl.Ffb.x64.dll`,
+`LogiControl.Ffb.x86.dll`. Development builds use cargo's own names; lookups
+try the packaged names first.
+
 ## Physical safety in the UI
 
 The force test is hold-to-run. It is renewed every 100 ms and the broker's
