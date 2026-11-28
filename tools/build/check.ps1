@@ -11,12 +11,17 @@
 .PARAMETER SkipX86
     Skip the i686-pc-windows-msvc build and tests.
 
+.PARAMETER SkipX64
+    Skip the x86_64 clippy and tests. CI runs the x64 and x86 halves as two
+    parallel jobs; fmt and the hardware access guard always run.
+
 .PARAMETER Package
     Limit clippy and tests to these packages (default: the whole workspace).
 #>
 [CmdletBinding()]
 param(
     [switch] $SkipX86,
+    [switch] $SkipX64,
     [string[]] $Package = @()
 )
 
@@ -68,8 +73,10 @@ Invoke-Step 'hardware access guard' {
     $global:LASTEXITCODE = 0
 }
 
-Invoke-Step 'cargo clippy (x64)' { cargo clippy @scope --all-targets --locked -- -D warnings }
-Invoke-Step 'cargo test (x64)' { cargo test @scope --locked }
+if (-not $SkipX64) {
+    Invoke-Step 'cargo clippy (x64)' { cargo clippy @scope --all-targets --locked -- -D warnings }
+    Invoke-Step 'cargo test (x64)' { cargo test @scope --locked }
+}
 
 if (-not $SkipX86) {
     [string[]] $x86Scope = $x86Packages |

@@ -1,0 +1,109 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# cargo-deny configuration: https://embarkstudios.github.io/cargo-deny/
+#
+#   cargo deny check                 # everything
+#   cargo deny check advisories      # RustSec advisories only
+#   cargo deny check bans licenses sources
+#
+# CI runs advisories in its own job (see .github/workflows/ci.yml and
+# docs/releasing.md). The licence allow-list below was built from
+# `cargo deny list` for the current Cargo.lock, not from a generic template:
+# add a licence only when a new dependency needs it and it is compatible with
+# distributing a GPL-3.0-or-later binary.
+
+[graph]
+# LogiControl only ships Windows binaries; dependencies that are only used on
+# other platforms (Wayland, X11, macOS, ...) are not part of the product.
+targets = ["x86_64-pc-windows-msvc", "i686-pc-windows-msvc"]
+all-features = false
+no-default-features = false
+
+[output]
+feature-depth = 1
+
+[advisories]
+# Vulnerabilities and unsound advisories are always errors, for any crate in
+# the graph. "Unmaintained" notices are errors only for crates the workspace
+# depends on directly: transitive ones (for example chrono and pin-utils inside
+# Slint, RUSTSEC-2026-0543 and RUSTSEC-2026-0441 at the time of writing) are
+# outside our control and are tracked upstream. Yanked versions are errors.
+unmaintained = "workspace"
+yanked = "deny"
+# To accept an advisory, add its ID here with a reason and a review date:
+# ignore = [{ id = "RUSTSEC-0000-0000", reason = "...; revisit YYYY-MM" }]
+ignore = []
+
+[licenses]
+# The confidence needed to identify a licence from a LICENSE file's text.
+confidence-threshold = 0.9
+# Dev-dependencies (proptest, tempfile, i-slint-backend-testing, ...) are not
+# shipped and are not checked (cargo-deny's default include-dev = false).
+allow = [
+    # Permissive licences. All are GPL-3.0 compatible (FSF licence list).
+    "0BSD",          # adler2
+    "Apache-2.0",    # many crates, mostly as "MIT OR Apache-2.0"
+    "BSD-2-Clause",  # arrayref
+    "BSD-3-Clause",  # tiny-skia, num_enum, moxcms, pxfm
+    "BSL-1.0",       # clipboard-win, error-code (Boost Software License 1.0)
+    "CC0-1.0",       # imgref (public-domain dedication)
+    "ISC",           # libloading
+    "MIT",
+    "Unicode-3.0",   # ICU4X data and unicode-ident (Unicode License v3)
+    "Unlicense",     # memchr, byteorder-lite (public-domain dedication)
+    "Zlib",          # bytemuck, foldhash, slotmap, tinyvec, zune-*, ...
+    # GPL-3.0-or-later (the project's own licence) would also be fine for a
+    # third-party crate; it is not listed because no dependency uses it yet and
+    # cargo-deny warns about unused entries. Workspace crates are covered by
+    # [licenses.private] below.
+]
+# GPL-3.0-only is compatible with a GPL-3.0-or-later project only as long as
+# the combined binary is distributed under GPL-3.0, which is what we do. It is
+# allowed for Slint alone: Slint is offered as
+#   "GPL-3.0-only OR LicenseRef-Slint-Royalty-free-2.0 OR LicenseRef-Slint-Software-3.0"
+# and LogiControl uses it under the GPL-3.0-only option. The two LicenseRef
+# options are deliberately not allowed, so cargo-deny (and cargo-about) select
+# GPL-3.0-only. Any other GPL-3.0-only crate needs an explicit decision.
+exceptions = [
+    { crate = "slint", allow = ["GPL-3.0-only"] },
+    { crate = "slint-build", allow = ["GPL-3.0-only"] },
+    { crate = "slint-macros", allow = ["GPL-3.0-only"] },
+    { crate = "i-slint-backend-selector", allow = ["GPL-3.0-only"] },
+    { crate = "i-slint-backend-winit", allow = ["GPL-3.0-only"] },
+    { crate = "i-slint-common", allow = ["GPL-3.0-only"] },
+    { crate = "i-slint-compiler", allow = ["GPL-3.0-only"] },
+    { crate = "i-slint-core", allow = ["GPL-3.0-only"] },
+    { crate = "i-slint-core-macros", allow = ["GPL-3.0-only"] },
+    { crate = "i-slint-renderer-femtovg", allow = ["GPL-3.0-only"] },
+    { crate = "i-slint-renderer-software", allow = ["GPL-3.0-only"] },
+]
+
+[licenses.private]
+# Workspace crates have publish = false; their licence is the workspace's.
+ignore = true
+
+[bans]
+# Duplicate versions are common in the Slint and windows-sys graphs; report
+# them without failing.
+multiple-versions = "warn"
+# Version requirements like "*" are errors, except for path dependencies
+# between the (unpublished) workspace crates.
+wildcards = "deny"
+allow-wildcard-paths = true
+highlight = "all"
+workspace-default-features = "allow"
+external-default-features = "allow"
+deny = [
+    # docs/rust-rewrite.md: no async runtime anywhere; threads and channels only.
+    { crate = "tokio", reason = "no async runtimes (docs/rust-rewrite.md)" },
+    { crate = "async-std", reason = "no async runtimes (docs/rust-rewrite.md)" },
+    { crate = "smol", reason = "no async runtimes (docs/rust-rewrite.md)" },
+]
+
+[sources]
+# Only crates.io. A git or alternative-registry dependency must be added here
+# deliberately.
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = []

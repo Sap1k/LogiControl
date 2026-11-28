@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<!-- Template for cargo-about (about.toml). Rendered by tools/release/package.ps1. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LogiControl third-party licences</title>
+<style>
+  body { font-family: "Segoe UI", system-ui, sans-serif; max-width: 960px; margin: 2em auto; padding: 0 1em; line-height: 1.45; color: #1b1b1b; background: #fff; }
+  @media (prefers-color-scheme: dark) { body { color: #e6e6e6; background: #1e1e1e; } a { color: #8ab4f8; } pre { background: #2a2a2a !important; } }
+  h1 { font-size: 1.6em; }
+  h2 { font-size: 1.3em; margin-top: 2em; border-bottom: 1px solid #8884; padding-bottom: .2em; }
+  ul.used-by { columns: 2; }
+  pre { white-space: pre-wrap; background: #f4f4f4; padding: 1em; font-size: .85em; overflow-x: auto; }
+</style>
+</head>
+<body>
+<h1>Third-party licences</h1>
+<p>LogiControl is free software licensed under the GNU General Public License,
+version 3 or (at your option) any later version; see <code>LICENSE</code>.
+The binaries in this package also contain the following Rust crates, under the
+licences listed below. Slint is used under the terms of the GNU General Public
+License version 3. Provenance of protocol behaviour and other non-crate sources
+is described in <code>THIRD_PARTY_NOTICES.md</code>.</p>
+
+<h2>Overview</h2>
+<ul>
+{{#each overview}}
+  <li><a href="#{{id}}">{{name}}</a> ({{count}})</li>
+{{/each}}
+</ul>
+
+<h2>Licence texts</h2>
+{{#each licenses}}
+<section>
+  <h3 id="{{id}}">{{name}}</h3>
+  <p>Used by:</p>
+  <ul class="used-by">
+  {{#each used_by}}
+    <li><a href="{{#if crate.repository}}{{crate.repository}}{{else}}https://crates.io/crates/{{crate.name}}{{/if}}">{{crate.name}} {{crate.version}}</a></li>
+  {{/each}}
+  </ul>
+  <pre>{{text}}</pre>
+</section>
+{{/each}}
+</body>
+</html>

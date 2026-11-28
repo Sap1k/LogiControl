@@ -1,0 +1,154 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# Release: push a tag vX.Y.Z that matches [workspace.package] version in
+# Cargo.toml. See docs/releasing.md for the full procedure.
+#
+#   verify   tag == workspace version
+#   ci       the whole CI workflow (checks, cargo-deny with advisories as
+#            errors, release build + package + smoke test)
+#   publish  build provenance attestation and a DRAFT GitHub Release with the
+#            zip, its .sha256 and generated notes
+#
+# workflow_dispatch is a dry run: verify + ci only. Nothing is attested or
+# published; the package is available as the run's "logicontrol-package"
+# artifact.
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  LOGICONTROL_FORBID_HID: "1"
+  # Releases are created as drafts so the maintainer reviews them before they
+  # become public. Set to "false" to publish immediately (docs/releasing.md).
+  RELEASE_DRAFT: "true"
+
+defaults:
+  run:
+    shell: pwsh
+
+jobs:
+  verify:
+    name: verify version
+    runs-on: windows-latest
+    timeout-minutes: 15
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Install Rust toolchain (rust-toolchain.toml)
+        run: |
+          rustup toolchain install --no-self-update
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Compare tag and workspace version
+        id: version
+        env:
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          Import-Module ./tools/release/LogiControl.Release.psm1
+          $version = Get-WorkspaceVersion
+          Write-Host "Workspace version: $version"
+          if ($env:REF_TYPE -eq 'tag') {
+            if ($env:REF_NAME -cne "v$version") {
+              Write-Host "::error::Tag $env:REF_NAME does not match the workspace version $version (expected v$version)."
+              exit 1
+            }
+          } else {
+            Write-Host "::notice::Dry run on $env:REF_NAME: nothing will be published."
+          }
+          "version=$version" >> $env:GITHUB_OUTPUT
+
+  ci:
+    name: CI
+    needs: verify
+    uses: ./.github/workflows/ci.yml
+    permissions:
+      contents: read
+
+  publish:
+    name: attest and publish (draft)
+    needs: [verify, ci]
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write       # create the release and upload assets
+      id-token: write       # Sigstore certificate for the attestation
+      attestations: write   # store the attestation
+    steps:
+      - name: Download the smoke-tested package
+        uses: actions/download-artifact@v8
+        with:
+          name: logicontrol-package
+          path: dist
+
+      - name: Check the downloaded files
+        id: files
+        env:
+          VERSION: ${{ needs.verify.outputs.version }}
+        run: |
+          $zip = "dist/LogiControl-$env:VERSION-windows-x64.zip"
+          $sha = "$zip.sha256"
+          foreach ($f in @($zip, $sha)) {
+            if (-not (Test-Path -LiteralPath $f -PathType Leaf)) { throw "Missing $f" }
+          }
+          $expected = ((Get-Content -LiteralPath $sha -Raw).Trim() -split '\s+')[0]
+          $actual = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($expected -ne $actual) { throw "Checksum mismatch: $expected vs $actual" }
+          Get-ChildItem dist | Format-Table Name, Length
+          "zip=$zip" >> $env:GITHUB_OUTPUT
+          "sha=$sha" >> $env:GITHUB_OUTPUT
+
+      - name: Generate build provenance attestation
+        uses: actions/attest@v4
+        with:
+          subject-path: ${{ steps.files.outputs.zip }}
+
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+          VERSION: ${{ needs.verify.outputs.version }}
+          ZIP: ${{ steps.files.outputs.zip }}
+          SHA: ${{ steps.files.outputs.sha }}
+          REPO: ${{ github.repository }}
+        run: |
+          $notes = @"
+          > [!WARNING]
+          > The binaries are **not code-signed**. Windows SmartScreen will warn when they are first run.
+          > Verify the download before running it:
+          >
+          > ``````powershell
+          > gh attestation verify LogiControl-$env:VERSION-windows-x64.zip --repo $env:REPO
+          > (Get-FileHash LogiControl-$env:VERSION-windows-x64.zip -Algorithm SHA256).Hash
+          > ``````
+          >
+          > LogiControl has not been validated on physical hardware for this release unless the notes below say so.
+          "@
+          $arguments = @(
+            'release', 'create', $env:TAG, $env:ZIP, $env:SHA,
+            '--repo', $env:REPO,
+            '--verify-tag',
+            '--title', "LogiControl $env:VERSION",
+            '--generate-notes',
+            '--notes', $notes
+          )
+          if ($env:RELEASE_DRAFT -eq 'true') { $arguments += '--draft' }
+          if ($env:VERSION -match '-') { $arguments += '--prerelease' }
+          gh @arguments
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
