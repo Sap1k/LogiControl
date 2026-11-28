@@ -1,0 +1,30 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+[package]
+name = "logicontrol-broker"
+description = "LogiControl broker: the per-user process that owns force-feedback output."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "logicontrol-broker"
+path = "src/main.rs"
+
+[dependencies]
+logicontrol-common = { workspace = true }
+logicontrol-protocol = { workspace = true, features = ["control"] }
+# The only crate allowed to enable real hardware access (`win32`).
+logicontrol-hid = { workspace = true, features = ["win32", "testing"] }
+logicontrol-service = { workspace = true }
+logicontrol-client = { workspace = true }
+serde_json = { workspace = true }
+windows = { workspace = true, features = [
+    "Win32_Foundation",
+    "Win32_System_Console",
+] }
+
+[lints]
+workspace = true

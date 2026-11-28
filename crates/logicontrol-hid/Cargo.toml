@@ -1,0 +1,37 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+[package]
+name = "logicontrol-hid"
+description = "HID device access for LogiControl: traits, the Windows inbox-HID implementation, and test fakes."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[features]
+default = []
+# Real hardware access through hid.dll / SetupAPI / CfgMgr. Only the
+# `logicontrol-broker` binary may enable this feature; `tools/build/check.ps1`
+# enforces that. Tests never execute this code.
+win32 = ["dep:windows"]
+# Scripted fakes for tests in this and other crates.
+testing = []
+
+[dependencies]
+logicontrol-common = { workspace = true }
+logicontrol-protocol = { workspace = true }
+uuid = { workspace = true }
+windows = { workspace = true, optional = true, features = [
+    "Win32_Foundation",
+    "Win32_Devices_HumanInterfaceDevice",
+    "Win32_Devices_DeviceAndDriverInstallation",
+    "Win32_Devices_Properties",
+    "Win32_Storage_FileSystem",
+    "Win32_System_IO",
+    "Win32_System_Threading",
+    "Win32_Security",
+] }
+
+[lints]
+workspace = true

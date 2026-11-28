@@ -1,0 +1,29 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+[package]
+name = "logicontrol-protocol"
+description = "OS-independent LogiControl definitions: wheel catalog, Logitech report encoders, effect models, IPC v2."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[features]
+# The DirectInput provider DLL depends on this crate with default features only,
+# so serde and friends stay behind `control`.
+default = []
+control = ["dep:serde", "dep:time", "uuid/serde", "logicontrol-common/serde"]
+
+[dependencies]
+logicontrol-common = { workspace = true }
+uuid = { workspace = true }
+serde = { workspace = true, optional = true }
+time = { workspace = true, optional = true }
+
+[dev-dependencies]
+serde_json = { workspace = true }
+proptest = { workspace = true }
+
+[lints]
+workspace = true
