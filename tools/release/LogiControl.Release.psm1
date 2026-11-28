@@ -41,6 +41,7 @@ function Get-PackageBinaries {
 function Get-PackageDocuments {
     @(
         [pscustomobject]@{ Source = 'LICENSE';                         Target = 'LICENSE' }
+        [pscustomobject]@{ Source = 'COPYING';                         Target = 'COPYING' }
         [pscustomobject]@{ Source = 'README.md';                       Target = 'README.md' }
         [pscustomobject]@{ Source = 'THIRD_PARTY_NOTICES.md';          Target = 'THIRD_PARTY_NOTICES.md' }
         [pscustomobject]@{ Source = 'third_party\dfgt-control\LICENSE'; Target = 'third_party/dfgt-control/LICENSE' }
