@@ -125,6 +125,11 @@ change inside your own crate (for example an extension trait) and report it.
    - Write idiomatic Rust: model state with enums and ownership, make invalid
      states unrepresentable, prefer the design that fits the problem over the
      shape of the C# or C++ it replaces.
+   - Use what the ecosystem provides instead of hand-rolling it. COM objects
+     are implemented with the `windows` crate's `#[implement]` macro and its
+     generated `_Impl` traits, not with hand-written vtables. If a standard
+     facility seems unsuitable, say why in your report and ask before
+     replacing it with bespoke code.
    - Fix bugs you find in the legacy behaviour instead of reproducing them.
      Describe each fix in your report (what legacy did, what the Rust code
      does, why).
