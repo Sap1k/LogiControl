@@ -14,9 +14,14 @@ logicontrol-common = { workspace = true }
 logicontrol-protocol = { workspace = true }
 logicontrol-hid = { workspace = true }
 uuid = { workspace = true }
+# Lock-free snapshot reads for the IPC threads (`DeviceManagerHandle::snapshot`).
+# Already in Cargo.lock through other workspace crates; no build script.
+arc-swap = { version = "1.9" }
 
 [dev-dependencies]
 logicontrol-hid = { workspace = true, features = ["testing"] }
+proptest = { workspace = true }
+serde_json = { workspace = true }
 
 [lints]
 workspace = true

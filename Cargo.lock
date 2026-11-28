@@ -2667,9 +2667,12 @@ dependencies = [
 name = "logicontrol-devices"
 version = "0.3.0"
 dependencies = [
+ "arc-swap",
  "logicontrol-common",
  "logicontrol-hid",
  "logicontrol-protocol",
+ "proptest",
+ "serde_json",
  "uuid",
 ]
 
