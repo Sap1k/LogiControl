@@ -40,7 +40,10 @@ pub struct MixerSnapshot {
     pub active_effect_count: u32,
     /// Bit `n` set means condition slot `n` is occupied.
     pub condition_slot_mask: u8,
-    /// Largest unclamped magnitude seen since the mixer was created.
+    /// Largest unclamped magnitude seen by the engine that produced this snapshot.
+    /// For the coordinator this and the two counters below come from the current
+    /// owner's engine and are zero while the wheel is unowned, Emergency Stop is
+    /// latched, or the force test is running.
     pub unclamped_peak: i64,
     pub clipped_ticks: u64,
     pub rendered_ticks: u64,
