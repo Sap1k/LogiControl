@@ -2,14 +2,14 @@
 
 //! `IDirectInputEffectDriver` semantics (port of the `EffectDriver` class in
 //! `native/LogiControl.Ffb/src/LogiControlFfb.cpp`), independent of the COM
-//! vtable plumbing in [`crate::com`].
+//! object in [`crate::com`].
 //!
 //! One mutex guards the device identity and the backend together, so the
 //! identity check and the broker call it authorises are atomic with respect to
 //! `DeviceID` on another thread (the object is registered `Both` and may be
 //! called from any thread concurrently).
 
-use crate::backend::ProviderBackend;
+use crate::backend::{DisconnectedBackend, ProviderBackend};
 use crate::di::{
     self, DIDEVICESTATE, DIDRIVERVERSIONS, DIEFFECT, DIEGES_PLAYING, DIES_NODOWNLOAD, DIES_SOLO,
     DIGFFS_ACTUATORSOFF, DIGFFS_ACTUATORSON, DIGFFS_PAUSED, DIGFFS_POWERON, DIGFFS_SAFETYSWITCHOFF,
@@ -60,11 +60,16 @@ pub const fn device_state_flags(state: &ProviderDeviceState) -> u32 {
     flags
 }
 
-/// `dwLoad` as a percentage of the 16 effect slots, with the legacy unsigned
-/// 32-bit arithmetic (`LogiControlFfb.cpp:258`).
+/// `dwLoad` as a percentage of the 16 effect slots, `min(100, count * 100 / 16)`
+/// (`LogiControlFfb.cpp:258`).
+///
+/// Deliberate difference: the legacy C++ multiplied in unsigned 32 bits, so a
+/// count above `u32::MAX / 100` wrapped (for example 42 949 673 reported 0 %).
+/// The product is computed in 64 bits here; for every count up to 16, the
+/// only counts a valid broker reports, the result is unchanged.
 pub const fn device_load(downloaded_effect_count: u32) -> u32 {
-    let load = downloaded_effect_count.wrapping_mul(100) / MAXIMUM_EFFECTS_PER_SESSION as u32;
-    if load < 100 { load } else { 100 }
+    let load = downloaded_effect_count as u64 * 100 / MAXIMUM_EFFECTS_PER_SESSION as u64;
+    if load < 100 { load as u32 } else { 100 }
 }
 
 /// `GetEffectStatus` flags for a playback state (`LogiControlFfb.cpp:346`).
@@ -169,7 +174,9 @@ impl DriverCore {
     ///
     /// `begin == 0` closes the broker session and forgets the identity.
     /// Otherwise only the device path and external ID are recorded; the
-    /// broker is contacted lazily by the first call that needs it.
+    /// broker is contacted lazily by the first call that needs it. A new
+    /// path different from the recorded one first closes the session bound
+    /// to the old path.
     ///
     /// # Safety
     ///
@@ -208,6 +215,12 @@ impl DriverCore {
         let path = unsafe { read_device_path(interface) };
         if path.is_empty() {
             return E_INVALIDARG;
+        }
+        if state.device_path != path {
+            // Deliberate difference: the legacy driver kept a session bound to
+            // the previous path open and kept sending to it. Close it so the
+            // next call binds the new device.
+            close_backend(&mut state);
         }
         state.device_path = path;
         state.external_id = u64::from(external_id);
@@ -446,8 +459,26 @@ impl DriverCore {
     }
 }
 
+impl DriverCore {
+    /// Final teardown, called by the COM object's `Drop` inside a panic
+    /// guard: closes the broker session (legacy destructor) and drops the
+    /// backend now, leaving a [`DisconnectedBackend`] in its place, so that no
+    /// backend code runs in this value's own drop glue.
+    pub fn shutdown(&mut self) {
+        let state = self.state.get_mut().unwrap_or_else(PoisonError::into_inner);
+        close_backend(state);
+        state.device_path.clear();
+        state.external_id = UNINITIALIZED_DEVICE_ID;
+        drop(std::mem::replace(
+            &mut state.backend,
+            Box::new(DisconnectedBackend),
+        ));
+    }
+}
+
 impl Drop for DriverCore {
-    /// The final `Release` closes the broker session (legacy destructor).
+    /// Closes the broker session if [`shutdown`](Self::shutdown) has not
+    /// already done so (`close` is idempotent).
     fn drop(&mut self) {
         let state = self.state.get_mut().unwrap_or_else(PoisonError::into_inner);
         close_backend(state);

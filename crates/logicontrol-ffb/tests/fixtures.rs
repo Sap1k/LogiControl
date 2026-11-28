@@ -534,12 +534,22 @@ fn force_feedback_state_flags_and_load_match() {
             as_u64(&example["dwLoad"])
         );
     }
-    // Unsigned 32-bit wrap-around, as in the legacy C++.
-    assert_eq!(
-        device_load(u32::MAX),
-        (u32::MAX.wrapping_mul(100) / 16).min(100)
-    );
-    assert_eq!(device_load(42_949_673), 0);
+    // Recorded deviation from the legacy formula: the C++ multiplied in
+    // unsigned 32 bits, so counts above u32::MAX / 100 wrapped. The Rust
+    // driver multiplies in 64 bits and saturates at 100 %. Every fixture
+    // example above (counts 0..=16, the only values a valid broker reports)
+    // is unchanged.
+    let legacy = |count: u32| (count.wrapping_mul(100) / 16).min(100);
+    // count u32::MAX: legacy 100 (the wrapped product still exceeds 1600), new 100.
+    assert_eq!(legacy(u32::MAX), 100);
+    assert_eq!(device_load(u32::MAX), 100);
+    // count 42 949 673: legacy 0 (42 949 673 * 100 wraps to 4), new 100.
+    assert_eq!(legacy(42_949_673), 0);
+    assert_eq!(device_load(42_949_673), 100);
+    // Agreement wherever the legacy product did not wrap.
+    for count in [0, 1, 15, 16, 17, 1000, u32::MAX / 100] {
+        assert_eq!(device_load(count), legacy(count), "count {count}");
+    }
 }
 
 #[test]

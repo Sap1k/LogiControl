@@ -1,46 +1,49 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! The in-process COM server: class factory, effect-driver object, global
-//! object/lock counters (port of `ClassFactory`, `EffectDriver` refcounting,
-//! `DllGetClassObject` and `DllCanUnloadNow` in `LogiControlFfb.cpp`).
+//! The in-process COM server: class factory, effect-driver object, and the
+//! global object/lock counters behind `DllCanUnloadNow` (port of
+//! `ClassFactory`, `EffectDriver`, `DllGetClassObject` and `DllCanUnloadNow`
+//! in `LogiControlFfb.cpp`).
 //!
-//! # Why hand-written vtables instead of `#[implement]`
+//! Both COM objects are written with the `windows` crate's `#[implement]`
+//! macro. The macro generates the vtables, `QueryInterface`, reference
+//! counting and the heap allocation; the types here are thin adapters that
+//! run each method body under [`guard::result`], delegate to [`DriverCore`],
+//! and convert the HRESULT.
 //!
-//! The vtables below are the `windows` crate's own `IClassFactory_Vtbl` and
-//! `IDirectInputEffectDriver_Vtbl` structs (so their layout and function
-//! signatures are exactly the crate's, generated from the Windows metadata),
-//! filled with functions written here. `windows`' `#[implement]` macro was not
-//! used because, inside a game process, it would:
+//! # Panic containment
 //!
-//! - answer `QueryInterface` for `IInspectable`, `IAgileObject` and `IMarshal`
-//!   (the latter calling `CoCreateFreeThreadedMarshaler`) and for weak
-//!   reference tear-offs, where the legacy provider answered only `IUnknown`
-//!   and its one interface;
-//! - answer a private `DYNAMIC_CAST_IID` by writing a two-pointer value into
-//!   the caller's one-pointer out parameter;
-//! - run the generated `QueryInterface`/`AddRef`/`Release` shims, and the
-//!   `Drop` that `Release` triggers, outside any panic guard;
-//! - route failures through `windows_core::Error`, which reads and sets the
-//!   thread's COM error object (`GetErrorInfo`/`SetErrorInfo` in oleaut32).
+//! Unwinding out of an `extern "system"` frame aborts the host game. Every
+//! `_Impl` method body below runs inside [`guard::result`], the exports run
+//! inside [`guard::hresult`], and both `Drop` implementations catch panics
+//! themselves. The macro-generated `QueryInterface`/`AddRef`/`Release` shims
+//! contain no code of this crate apart from the `Drop` that the final
+//! `Release` runs (guarded); see the note on [`Driver`] for the two places in
+//! `windows-core` itself that can still abort.
 //!
-//! Here every vtable entry runs inside [`guard`], answers exactly what the
-//! legacy object answered, and the DLL imports no COM runtime function.
+//! # What `QueryInterface` answers
+//!
+//! Both objects answer `IUnknown`, their own interface, `IInspectable`,
+//! `IAgileObject`, `IMarshal` (a wrapper around the free-threaded marshaler)
+//! and `IWeakReferenceSource`. The legacy provider answered only `IUnknown`
+//! and its one interface. The objects are registered `ThreadingModel=Both`
+//! and are internally synchronised, so being agile is accurate. Any other IID
+//! is `E_NOINTERFACE` with a null out-pointer.
 
 use crate::backend::BackendFactory;
 use crate::di::{DIDEVICESTATE, DIDRIVERVERSIONS, DIEFFECT, DIEFFESCAPE, DIHIDFFINITINFO};
 use crate::driver::DriverCore;
 use crate::guard;
-use crate::hresult::{
-    CLASS_E_CLASSNOTAVAILABLE, CLASS_E_NOAGGREGATION, E_NOINTERFACE, E_OUTOFMEMORY, E_POINTER,
-    E_UNEXPECTED, HRESULT, S_FALSE, S_OK,
-};
+use crate::hresult::{CLASS_E_CLASSNOTAVAILABLE, CLASS_E_NOAGGREGATION, E_POINTER, HRESULT};
+use crate::hresult::{S_FALSE, S_OK};
 use core::ffi::c_void;
-use std::alloc::{Layout, alloc};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicI32, AtomicU32, Ordering, fence};
-use windows::Win32::Devices::HumanInterfaceDevice::IDirectInputEffectDriver_Vtbl;
-use windows::Win32::System::Com::IClassFactory_Vtbl;
-use windows::core::{BOOL, GUID, IUnknown_Vtbl};
+use std::sync::atomic::{AtomicU32, Ordering};
+use windows::Win32::Devices::HumanInterfaceDevice::{
+    IDirectInputEffectDriver, IDirectInputEffectDriver_Impl,
+};
+use windows::Win32::System::Com::{IClassFactory, IClassFactory_Impl};
+use windows::core::{BOOL, GUID, IUnknown, Interface, Ref, Result, implement};
 
 /// CLSID of the LogiControl effect driver, `{32FC17A4-0050-419A-BB41-59B228B5CFF4}`
 /// (`LogiControlFfb.cpp:28-30`).
@@ -50,21 +53,24 @@ use windows::core::{BOOL, GUID, IUnknown_Vtbl};
 /// into one constant by a later package.
 pub const CLSID_LOGICONTROL_FFB: GUID = GUID::from_u128(0x32fc17a4_0050_419a_bb41_59b228b5cff4);
 /// `IID_IUnknown`.
-pub const IID_IUNKNOWN: GUID = GUID::from_u128(0x00000000_0000_0000_c000_000000000046);
+pub const IID_IUNKNOWN: GUID = IUnknown::IID;
 /// `IID_IClassFactory`.
-pub const IID_ICLASSFACTORY: GUID = GUID::from_u128(0x00000001_0000_0000_c000_000000000046);
+pub const IID_ICLASSFACTORY: GUID = IClassFactory::IID;
 /// `IID_IDirectInputEffectDriver`.
-pub const IID_IDIRECTINPUTEFFECTDRIVER: GUID =
-    GUID::from_u128(0x02538130_898f_11d0_9ad0_00a0c9a06e35);
+pub const IID_IDIRECTINPUTEFFECTDRIVER: GUID = IDirectInputEffectDriver::IID;
 
-/// Live effect-driver objects (`g_objects`). Class factories are not counted,
-/// exactly as in the legacy provider.
-static OBJECTS: AtomicI32 = AtomicI32::new(0);
-/// `IClassFactory::LockServer` balance (`g_locks`).
-static LOCKS: AtomicI32 = AtomicI32::new(0);
+/// Live COM objects of this DLL: class factories and effect drivers.
+///
+/// Incremented by the constructors and decremented by the `Drop` of the
+/// implementation structs. (Deliberate difference: the legacy provider did
+/// not count class factories, so the DLL could be unloaded while a caller
+/// still held one.)
+static OBJECTS: AtomicU32 = AtomicU32::new(0);
+/// `IClassFactory::LockServer` balance, never below zero.
+static LOCKS: AtomicU32 = AtomicU32::new(0);
 
-/// `DllCanUnloadNow`: `S_OK` when no driver object is alive and no server
-/// lock is held, otherwise `S_FALSE` (`LogiControlFfb.cpp:443-445`).
+/// `DllCanUnloadNow`: `S_OK` when no COM object of this DLL is alive and no
+/// server lock is held, otherwise `S_FALSE` (`LogiControlFfb.cpp:443-445`).
 pub fn can_unload_now() -> HRESULT {
     if OBJECTS.load(Ordering::SeqCst) == 0 && LOCKS.load(Ordering::SeqCst) == 0 {
         S_OK
@@ -73,486 +79,227 @@ pub fn can_unload_now() -> HRESULT {
     }
 }
 
-/// Current `(objects, locks)` counters, for tests and diagnostics.
-pub fn counters() -> (i32, i32) {
+/// Current `(objects, locks)` counters, for tests and diagnostics. `objects`
+/// counts class factories and effect drivers.
+pub fn counters() -> (u32, u32) {
     (OBJECTS.load(Ordering::SeqCst), LOCKS.load(Ordering::SeqCst))
 }
 
-/// Allocates without aborting the host on out-of-memory (the legacy code used
-/// `new (std::nothrow)`).
-fn try_box<T>(value: T) -> Option<Box<T>> {
-    let layout = Layout::new::<T>();
-    if layout.size() == 0 {
-        return Some(Box::new(value));
-    }
-    // SAFETY: the layout has a non-zero size.
-    let memory = unsafe { alloc(layout) }.cast::<T>();
-    if memory.is_null() {
-        return None;
-    }
-    // SAFETY: `memory` is a fresh allocation with `T`'s layout; writing the
-    // value initialises it, after which `Box` owns it with the same layout.
-    unsafe {
-        memory.write(value);
-        Some(Box::from_raw(memory))
-    }
+fn object_created() {
+    OBJECTS.fetch_add(1, Ordering::SeqCst);
 }
 
-/// Writes `value` to a caller-supplied out pointer if it is non-null.
+fn object_destroyed() {
+    // Saturating: a counter bug must not make the DLL look busy forever, nor
+    // wrap to "idle" while objects are alive.
+    let _ = OBJECTS.try_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1));
+}
+
+/// Clears a caller-supplied out pointer if it is non-null (COM requires a
+/// null out-pointer on failure).
 ///
 /// # Safety
 ///
-/// `out` must be null or valid for writes of one pointer.
-unsafe fn store(out: *mut *mut c_void, value: *mut c_void) {
+/// `out` must be null or valid for writes of one pointer (no alignment
+/// requirement).
+unsafe fn clear(out: *mut *mut c_void) {
     if !out.is_null() {
         // SAFETY: non-null and writable by the caller contract.
-        unsafe { out.write_unaligned(value) };
-    }
-}
-
-/// Reads an interface ID, or `None` for a null pointer.
-///
-/// # Safety
-///
-/// `iid` must be null or valid for reads of a `GUID`.
-unsafe fn read_guid(iid: *const GUID) -> Option<GUID> {
-    if iid.is_null() {
-        None
-    } else {
-        // SAFETY: non-null and readable by the caller contract.
-        Some(unsafe { iid.read_unaligned() })
-    }
-}
-
-/// Shared `AddRef`.
-fn add_ref(count: &AtomicU32) -> u32 {
-    count.fetch_add(1, Ordering::Relaxed).wrapping_add(1)
-}
-
-/// Shared `Release`: returns the remaining count; `true` when the caller must
-/// destroy the object.
-fn release(count: &AtomicU32) -> (u32, bool) {
-    let remaining = count.fetch_sub(1, Ordering::Release).wrapping_sub(1);
-    if remaining == 0 {
-        fence(Ordering::Acquire);
-        (0, true)
-    } else {
-        (remaining, false)
+        unsafe { out.write_unaligned(core::ptr::null_mut()) };
     }
 }
 
 // ---------------------------------------------------------------------------
 // Effect driver object.
 
-/// Keeps [`OBJECTS`] in step with the driver object's lifetime. Declared last
-/// in [`DriverObject`] so the count drops after the backend has been closed.
-struct ObjectCount;
-
-impl ObjectCount {
-    fn new() -> Self {
-        OBJECTS.fetch_add(1, Ordering::SeqCst);
-        Self
-    }
-}
-
-impl Drop for ObjectCount {
-    fn drop(&mut self) {
-        OBJECTS.fetch_sub(1, Ordering::SeqCst);
-    }
-}
-
-/// The COM object behind an `IDirectInputEffectDriver` pointer. The vtable
-/// pointer is the first field, so the object's address is the interface
-/// pointer (and its `IUnknown` identity).
-#[repr(C)]
-struct DriverObject {
-    vtbl: &'static IDirectInputEffectDriver_Vtbl,
-    references: AtomicU32,
+/// The COM object behind an `IDirectInputEffectDriver` pointer.
+///
+/// Every method locks the [`DriverCore`] (one mutex for identity and
+/// backend), runs the legacy semantics and converts the HRESULT. Positive
+/// success codes cannot be returned through `Result<()>`; none are needed,
+/// because the legacy driver returned only `S_OK` or failures, and so does
+/// `DriverCore`.
+///
+/// Panics: method bodies run under [`guard::result`]; the generated
+/// `IUnknown` shims contain no user code that can panic except the `Drop`
+/// run by the final `Release`, which catches panics itself. Two paths inside
+/// `windows-core` can still abort the process and are outside this crate's
+/// control: the heap allocation when an object is created (Rust aborts on
+/// out-of-memory, where the legacy C++ used `new (std::nothrow)`), and the
+/// `IMarshal` query, which asserts that `CoCreateFreeThreadedMarshaler`
+/// succeeded.
+#[implement(IDirectInputEffectDriver)]
+struct Driver {
     core: DriverCore,
-    _count: ObjectCount,
 }
 
-static DRIVER_VTBL: IDirectInputEffectDriver_Vtbl = IDirectInputEffectDriver_Vtbl {
-    base__: IUnknown_Vtbl {
-        QueryInterface: driver_query_interface,
-        AddRef: driver_add_ref,
-        Release: driver_release,
-    },
-    DeviceID: driver_device_id,
-    GetVersions: driver_get_versions,
-    Escape: driver_escape,
-    SetGain: driver_set_gain,
-    SendForceFeedbackCommand: driver_send_force_feedback_command,
-    GetForceFeedbackState: driver_get_force_feedback_state,
-    DownloadEffect: driver_download_effect,
-    DestroyEffect: driver_destroy_effect,
-    StartEffect: driver_start_effect,
-    StopEffect: driver_stop_effect,
-    GetEffectStatus: driver_get_effect_status,
-};
-
-/// Recovers the object from an interface pointer.
-///
-/// # Safety
-///
-/// `this` must be a live `DriverObject` interface pointer (COM contract: a
-/// caller may only invoke methods on a pointer it holds a reference to).
-unsafe fn driver<'a>(this: *mut c_void) -> &'a DriverObject {
-    // SAFETY: caller contract; the object stays alive while the caller holds
-    // its reference, and all mutation goes through atomics and a mutex.
-    unsafe { &*this.cast::<DriverObject>() }
-}
-
-/// Runs a driver method body inside the panic guard, rejecting a null `this`.
-///
-/// # Safety
-///
-/// `this` must be null or a live `DriverObject` interface pointer.
-unsafe fn with_driver(this: *mut c_void, body: impl FnOnce(&DriverCore) -> HRESULT) -> HRESULT {
-    guard::hresult(|| {
-        if this.is_null() {
-            return E_POINTER;
-        }
-        // SAFETY: non-null live interface pointer by the caller contract.
-        body(&unsafe { driver(this) }.core)
-    })
-}
-
-unsafe extern "system" fn driver_query_interface(
-    this: *mut c_void,
-    iid: *const GUID,
-    object: *mut *mut c_void,
-) -> HRESULT {
-    guard::hresult(|| {
-        if object.is_null() {
-            return E_POINTER;
-        }
-        // SAFETY: `object` is non-null and writable (COM out-parameter contract).
-        unsafe { store(object, core::ptr::null_mut()) };
-        // SAFETY: `iid` is null or readable (COM contract).
-        let Some(iid) = (unsafe { read_guid(iid) }) else {
-            return E_POINTER;
-        };
-        if this.is_null() {
-            return E_POINTER;
-        }
-        if iid == IID_IUNKNOWN || iid == IID_IDIRECTINPUTEFFECTDRIVER {
-            // SAFETY: `this` is a live driver interface pointer (COM contract).
-            add_ref(&unsafe { driver(this) }.references);
-            // SAFETY: as above for `object`.
-            unsafe { store(object, this) };
-            S_OK
-        } else {
-            E_NOINTERFACE
-        }
-    })
-}
-
-unsafe extern "system" fn driver_add_ref(this: *mut c_void) -> u32 {
-    guard::value(0, || {
-        if this.is_null() {
-            return 0;
-        }
-        // SAFETY: live driver interface pointer (COM contract).
-        add_ref(&unsafe { driver(this) }.references)
-    })
-}
-
-unsafe extern "system" fn driver_release(this: *mut c_void) -> u32 {
-    guard::value(0, || {
-        if this.is_null() {
-            return 0;
-        }
-        // SAFETY: live driver interface pointer (COM contract).
-        let (remaining, destroy) = release(&unsafe { driver(this) }.references);
-        if destroy {
-            // SAFETY: the last reference is gone, so nothing else can reach
-            // the object; it was created by `Box::into_raw` in `create_driver`.
-            drop(unsafe { Box::from_raw(this.cast::<DriverObject>()) });
-        }
-        remaining
-    })
-}
-
-unsafe extern "system" fn driver_device_id(
-    this: *mut c_void,
-    _direct_input_version: u32,
-    external_id: u32,
-    begin: u32,
-    _internal_id: u32,
-    init_info: *mut c_void,
-) -> HRESULT {
-    // SAFETY: COM contract for `this`; DirectInput passes a DIHIDFFINITINFO.
-    unsafe {
-        with_driver(this, |core| {
-            core.device_id(
-                external_id,
-                begin,
-                init_info.cast_const().cast::<DIHIDFFINITINFO>(),
-            )
-        })
+impl Driver {
+    /// A counted driver object with no device identity.
+    fn new(core: DriverCore) -> Self {
+        object_created();
+        Self { core }
     }
 }
 
-unsafe extern "system" fn driver_get_versions(
-    this: *mut c_void,
-    versions: *mut DIDRIVERVERSIONS,
-) -> HRESULT {
-    // SAFETY: COM contract for `this` and the out structure.
-    unsafe { with_driver(this, |core| core.get_versions(versions)) }
-}
-
-unsafe extern "system" fn driver_escape(
-    this: *mut c_void,
-    _external_id: u32,
-    _effect: u32,
-    _escape: *mut DIEFFESCAPE,
-) -> HRESULT {
-    // SAFETY: COM contract for `this`; the escape block is never touched.
-    unsafe { with_driver(this, |core| core.escape()) }
-}
-
-unsafe extern "system" fn driver_set_gain(
-    this: *mut c_void,
-    external_id: u32,
-    gain: u32,
-) -> HRESULT {
-    // SAFETY: COM contract for `this`.
-    unsafe { with_driver(this, |core| core.set_gain(external_id, gain)) }
-}
-
-unsafe extern "system" fn driver_send_force_feedback_command(
-    this: *mut c_void,
-    external_id: u32,
-    command: u32,
-) -> HRESULT {
-    // SAFETY: COM contract for `this`.
-    unsafe {
-        with_driver(this, |core| {
-            core.send_force_feedback_command(external_id, command)
-        })
+impl Drop for Driver {
+    /// Runs on the final `Release`: closes the broker session (legacy
+    /// destructor) and drops the backend, with any panic contained here.
+    fn drop(&mut self) {
+        guard::value((), || self.core.shutdown());
+        object_destroyed();
     }
 }
 
-unsafe extern "system" fn driver_get_force_feedback_state(
-    this: *mut c_void,
-    external_id: u32,
-    state: *mut DIDEVICESTATE,
-) -> HRESULT {
-    // SAFETY: COM contract for `this` and the out structure.
-    unsafe {
-        with_driver(this, |core| {
-            core.get_force_feedback_state(external_id, state)
+impl IDirectInputEffectDriver_Impl for Driver_Impl {
+    fn DeviceID(
+        &self,
+        _direct_input_version: u32,
+        external_id: u32,
+        begin: u32,
+        _internal_id: u32,
+        init_info: *mut c_void,
+    ) -> Result<()> {
+        guard::result(|| {
+            // SAFETY: DirectInput passes null or a DIHIDFFINITINFO (dinputd.h).
+            unsafe {
+                self.core.device_id(
+                    external_id,
+                    begin,
+                    init_info.cast_const().cast::<DIHIDFFINITINFO>(),
+                )
+            }
         })
     }
-}
 
-unsafe extern "system" fn driver_download_effect(
-    this: *mut c_void,
-    external_id: u32,
-    effect_id: u32,
-    handle: *mut u32,
-    effect: *mut DIEFFECT,
-    flags: u32,
-) -> HRESULT {
-    // SAFETY: COM contract for `this`; DirectInput's contract for the effect
-    // (`LPCDIEFFECT`: only read) and the in/out handle.
-    unsafe {
-        with_driver(this, |core| {
-            core.download_effect(external_id, effect_id, handle, effect.cast_const(), flags)
+    fn GetVersions(&self, versions: *mut DIDRIVERVERSIONS) -> Result<()> {
+        // SAFETY: the caller passes null or a sized DIDRIVERVERSIONS.
+        guard::result(|| unsafe { self.core.get_versions(versions) })
+    }
+
+    fn Escape(&self, _external_id: u32, _effect: u32, _escape: *mut DIEFFESCAPE) -> Result<()> {
+        // The escape block is never touched.
+        guard::result(|| self.core.escape())
+    }
+
+    fn SetGain(&self, external_id: u32, gain: u32) -> Result<()> {
+        guard::result(|| self.core.set_gain(external_id, gain))
+    }
+
+    fn SendForceFeedbackCommand(&self, external_id: u32, command: u32) -> Result<()> {
+        guard::result(|| self.core.send_force_feedback_command(external_id, command))
+    }
+
+    fn GetForceFeedbackState(&self, external_id: u32, state: *mut DIDEVICESTATE) -> Result<()> {
+        // SAFETY: the caller passes null or a sized DIDEVICESTATE.
+        guard::result(|| unsafe { self.core.get_force_feedback_state(external_id, state) })
+    }
+
+    fn DownloadEffect(
+        &self,
+        external_id: u32,
+        effect_id: u32,
+        handle: *mut u32,
+        effect: *mut DIEFFECT,
+        flags: u32,
+    ) -> Result<()> {
+        guard::result(|| {
+            // SAFETY: DirectInput's contract: the effect is an `LPCDIEFFECT`
+            // (only read) and the handle is an in/out DWORD.
+            unsafe {
+                self.core.download_effect(
+                    external_id,
+                    effect_id,
+                    handle,
+                    effect.cast_const(),
+                    flags,
+                )
+            }
         })
     }
-}
 
-unsafe extern "system" fn driver_destroy_effect(
-    this: *mut c_void,
-    external_id: u32,
-    handle: u32,
-) -> HRESULT {
-    // SAFETY: COM contract for `this`.
-    unsafe { with_driver(this, |core| core.destroy_effect(external_id, handle)) }
-}
+    fn DestroyEffect(&self, external_id: u32, handle: u32) -> Result<()> {
+        guard::result(|| self.core.destroy_effect(external_id, handle))
+    }
 
-unsafe extern "system" fn driver_start_effect(
-    this: *mut c_void,
-    external_id: u32,
-    handle: u32,
-    mode: u32,
-    iterations: u32,
-) -> HRESULT {
-    // SAFETY: COM contract for `this`.
-    unsafe {
-        with_driver(this, |core| {
-            core.start_effect(external_id, handle, mode, iterations)
+    fn StartEffect(&self, external_id: u32, handle: u32, mode: u32, iterations: u32) -> Result<()> {
+        guard::result(|| {
+            self.core
+                .start_effect(external_id, handle, mode, iterations)
         })
     }
-}
 
-unsafe extern "system" fn driver_stop_effect(
-    this: *mut c_void,
-    external_id: u32,
-    handle: u32,
-) -> HRESULT {
-    // SAFETY: COM contract for `this`.
-    unsafe { with_driver(this, |core| core.stop_effect(external_id, handle)) }
-}
-
-unsafe extern "system" fn driver_get_effect_status(
-    this: *mut c_void,
-    external_id: u32,
-    handle: u32,
-    status: *mut u32,
-) -> HRESULT {
-    // SAFETY: COM contract for `this` and the out value.
-    unsafe {
-        with_driver(this, |core| {
-            core.get_effect_status(external_id, handle, status)
-        })
+    fn StopEffect(&self, external_id: u32, handle: u32) -> Result<()> {
+        guard::result(|| self.core.stop_effect(external_id, handle))
     }
-}
 
-/// Creates a driver object with one reference.
-fn create_driver(factory: &dyn BackendFactory) -> Result<*mut DriverObject, HRESULT> {
-    let backend = factory.create();
-    let object = try_box(DriverObject {
-        vtbl: &DRIVER_VTBL,
-        references: AtomicU32::new(1),
-        core: DriverCore::new(backend),
-        _count: ObjectCount::new(),
-    })
-    .ok_or(E_OUTOFMEMORY)?;
-    Ok(Box::into_raw(object))
+    fn GetEffectStatus(&self, external_id: u32, handle: u32, status: *mut u32) -> Result<()> {
+        // SAFETY: the caller passes null or a writable DWORD.
+        guard::result(|| unsafe { self.core.get_effect_status(external_id, handle, status) })
+    }
 }
 
 // ---------------------------------------------------------------------------
 // Class factory object.
 
-/// The COM object behind an `IClassFactory` pointer.
-#[repr(C)]
-struct FactoryObject {
-    vtbl: &'static IClassFactory_Vtbl,
-    references: AtomicU32,
+/// The COM object behind an `IClassFactory` pointer. Panics: as for
+/// [`Driver`].
+#[implement(IClassFactory)]
+struct ClassFactory {
     backends: Arc<dyn BackendFactory>,
 }
 
-static FACTORY_VTBL: IClassFactory_Vtbl = IClassFactory_Vtbl {
-    base__: IUnknown_Vtbl {
-        QueryInterface: factory_query_interface,
-        AddRef: factory_add_ref,
-        Release: factory_release,
-    },
-    CreateInstance: factory_create_instance,
-    LockServer: factory_lock_server,
-};
-
-/// # Safety
-///
-/// `this` must be a live `FactoryObject` interface pointer.
-unsafe fn factory<'a>(this: *mut c_void) -> &'a FactoryObject {
-    // SAFETY: caller contract, as for `driver`.
-    unsafe { &*this.cast::<FactoryObject>() }
+impl ClassFactory {
+    /// A counted class factory.
+    fn new(backends: Arc<dyn BackendFactory>) -> Self {
+        object_created();
+        Self { backends }
+    }
 }
 
-unsafe extern "system" fn factory_query_interface(
-    this: *mut c_void,
-    iid: *const GUID,
-    object: *mut *mut c_void,
-) -> HRESULT {
-    guard::hresult(|| {
-        if object.is_null() {
-            return E_POINTER;
-        }
-        // SAFETY: `object` is non-null and writable (COM out-parameter contract).
-        unsafe { store(object, core::ptr::null_mut()) };
-        // SAFETY: `iid` is null or readable (COM contract).
-        let Some(iid) = (unsafe { read_guid(iid) }) else {
-            return E_POINTER;
-        };
-        if this.is_null() {
-            return E_POINTER;
-        }
-        if iid == IID_IUNKNOWN || iid == IID_ICLASSFACTORY {
-            // SAFETY: live factory interface pointer (COM contract).
-            add_ref(&unsafe { factory(this) }.references);
-            // SAFETY: as above for `object`.
-            unsafe { store(object, this) };
+impl Drop for ClassFactory {
+    fn drop(&mut self) {
+        object_destroyed();
+    }
+}
+
+impl IClassFactory_Impl for ClassFactory_Impl {
+    fn CreateInstance(
+        &self,
+        outer: Ref<IUnknown>,
+        iid: *const GUID,
+        object: *mut *mut c_void,
+    ) -> Result<()> {
+        guard::result(|| {
+            // Deliberate difference: COM requires failed calls to null the out
+            // pointer; the legacy factory left it untouched on aggregation.
+            // SAFETY: null or writable (COM out-parameter contract).
+            unsafe { clear(object) };
+            if !outer.is_null() {
+                return CLASS_E_NOAGGREGATION;
+            }
+            let driver: IDirectInputEffectDriver =
+                Driver::new(DriverCore::new(self.backends.create())).into();
+            // As legacy: QueryInterface for the requested interface, then drop
+            // the creation reference (destroying the object if QI failed).
+            // SAFETY: `iid` and `object` are forwarded under the caller's COM
+            // contract; the generated QueryInterface rejects null pointers.
+            unsafe { driver.query(iid, object) }
+        })
+    }
+
+    fn LockServer(&self, lock: BOOL) -> Result<()> {
+        guard::result(|| {
+            if lock.as_bool() {
+                LOCKS.fetch_add(1, Ordering::SeqCst);
+            } else {
+                // Deliberate difference: an unbalanced unlock is ignored
+                // instead of driving the legacy counter negative (which made
+                // DllCanUnloadNow report "busy" forever).
+                let _ = LOCKS.try_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1));
+            }
             S_OK
-        } else {
-            E_NOINTERFACE
-        }
-    })
-}
-
-unsafe extern "system" fn factory_add_ref(this: *mut c_void) -> u32 {
-    guard::value(0, || {
-        if this.is_null() {
-            return 0;
-        }
-        // SAFETY: live factory interface pointer (COM contract).
-        add_ref(&unsafe { factory(this) }.references)
-    })
-}
-
-unsafe extern "system" fn factory_release(this: *mut c_void) -> u32 {
-    guard::value(0, || {
-        if this.is_null() {
-            return 0;
-        }
-        // SAFETY: live factory interface pointer (COM contract).
-        let (remaining, destroy) = release(&unsafe { factory(this) }.references);
-        if destroy {
-            // SAFETY: last reference gone; created by `Box::into_raw` in
-            // `get_class_object`.
-            drop(unsafe { Box::from_raw(this.cast::<FactoryObject>()) });
-        }
-        remaining
-    })
-}
-
-unsafe extern "system" fn factory_create_instance(
-    this: *mut c_void,
-    outer: *mut c_void,
-    iid: *const GUID,
-    object: *mut *mut c_void,
-) -> HRESULT {
-    guard::hresult(|| {
-        // Deliberate difference: COM requires failed calls to null the out
-        // pointer; the legacy factory left it untouched on aggregation.
-        // SAFETY: null or writable (COM out-parameter contract).
-        unsafe { store(object, core::ptr::null_mut()) };
-        if !outer.is_null() {
-            return CLASS_E_NOAGGREGATION;
-        }
-        if this.is_null() {
-            return E_POINTER;
-        }
-        // SAFETY: live factory interface pointer (COM contract).
-        let backends = &unsafe { factory(this) }.backends;
-        let driver = match create_driver(backends.as_ref()) {
-            Ok(driver) => driver,
-            Err(error) => return error,
-        };
-        // As legacy: QueryInterface for the requested interface, then drop
-        // the creation reference (destroying the object if QI failed).
-        // SAFETY: `driver` is a live object we hold a reference to; `iid`
-        // and `object` are forwarded under the caller's COM contract.
-        unsafe {
-            let result = driver_query_interface(driver.cast(), iid, object);
-            driver_release(driver.cast());
-            result
-        }
-    })
-}
-
-unsafe extern "system" fn factory_lock_server(_this: *mut c_void, lock: BOOL) -> HRESULT {
-    guard::hresult(|| {
-        if lock.as_bool() {
-            LOCKS.fetch_add(1, Ordering::SeqCst);
-        } else {
-            LOCKS.fetch_sub(1, Ordering::SeqCst);
-        }
-        S_OK
-    })
+        })
+    }
 }
 
 /// `DllGetClassObject` with an explicit backend factory. The exported entry
@@ -560,8 +307,7 @@ unsafe extern "system" fn factory_lock_server(_this: *mut c_void, lock: BOOL) ->
 /// call it with a fake.
 ///
 /// Returns `CLASS_E_CLASSNOTAVAILABLE` for any CLSID other than
-/// [`CLSID_LOGICONTROL_FFB`]; otherwise a new class factory queried for `iid`
-/// (`IUnknown` or `IClassFactory`).
+/// [`CLSID_LOGICONTROL_FFB`]; otherwise a new class factory queried for `iid`.
 ///
 /// # Safety
 ///
@@ -577,40 +323,31 @@ pub unsafe fn get_class_object(
         // Deliberate difference: the legacy code left `*object` untouched on
         // failure and dereferenced a null CLSID.
         // SAFETY: null or writable (caller contract).
-        unsafe { store(object, core::ptr::null_mut()) };
-        // SAFETY: null or readable (caller contract).
-        let Some(clsid) = (unsafe { read_guid(clsid) }) else {
+        unsafe { clear(object) };
+        if clsid.is_null() {
             return E_POINTER;
-        };
-        if clsid != CLSID_LOGICONTROL_FFB {
+        }
+        // SAFETY: non-null and readable (caller contract); unaligned read.
+        if unsafe { clsid.read_unaligned() } != CLSID_LOGICONTROL_FFB {
             return CLASS_E_CLASSNOTAVAILABLE;
         }
-        let Some(factory) = try_box(FactoryObject {
-            vtbl: &FACTORY_VTBL,
-            references: AtomicU32::new(1),
-            backends: backends(),
-        }) else {
-            return E_OUTOFMEMORY;
-        };
-        let factory = Box::into_raw(factory).cast::<c_void>();
-        // SAFETY: `factory` is a live object we hold the creation reference
-        // to; `iid` and `object` are forwarded under the caller contract.
-        unsafe {
-            let result = factory_query_interface(factory, iid, object);
-            factory_release(factory);
-            result
-        }
+        let factory: IClassFactory = ClassFactory::new(backends()).into();
+        // SAFETY: `iid` and `object` are forwarded under the caller contract;
+        // the generated QueryInterface rejects null pointers.
+        unsafe { factory.query(iid, object) }
     })
 }
 
 // ---------------------------------------------------------------------------
 // Compile-time checks.
 
-// The objects start with their vtable pointer.
-const _: () = assert!(core::mem::offset_of!(DriverObject, vtbl) == 0);
-const _: () = assert!(core::mem::offset_of!(FactoryObject, vtbl) == 0);
-// Eleven methods after the three IUnknown slots, as in dinputd.h.
-const _: () = assert!(size_of::<IDirectInputEffectDriver_Vtbl>() == 14 * size_of::<usize>());
-const _: () = assert!(size_of::<IClassFactory_Vtbl>() == 5 * size_of::<usize>());
+// Eleven methods after the three IUnknown slots, as in dinputd.h; two after
+// IUnknown for IClassFactory, as in unknwn.h.
+const _: () = assert!(
+    size_of::<windows::Win32::Devices::HumanInterfaceDevice::IDirectInputEffectDriver_Vtbl>()
+        == 14 * size_of::<usize>()
+);
+const _: () =
+    assert!(size_of::<windows::Win32::System::Com::IClassFactory_Vtbl>() == 5 * size_of::<usize>());
 // A panic is reported as E_UNEXPECTED, which must stay distinct from success.
-const _: () = assert!(E_UNEXPECTED.0 < 0);
+const _: () = assert!(crate::hresult::E_UNEXPECTED.0 < 0);

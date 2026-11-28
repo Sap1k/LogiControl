@@ -2706,6 +2706,7 @@ dependencies = [
  "logicontrol-protocol",
  "serde_json",
  "windows",
+ "windows-core",
 ]
 
 [[package]]

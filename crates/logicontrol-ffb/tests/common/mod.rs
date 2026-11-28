@@ -357,7 +357,7 @@ unsafe fn vtbl<'a, V>(this: *mut c_void) -> &'a V {
 pub struct Factory(pub *mut c_void);
 
 impl Factory {
-    fn vtbl(&self) -> &IClassFactory_Vtbl {
+    pub fn vtbl(&self) -> &IClassFactory_Vtbl {
         // SAFETY: we hold a reference to a live IClassFactory.
         unsafe { vtbl(self.0) }
     }

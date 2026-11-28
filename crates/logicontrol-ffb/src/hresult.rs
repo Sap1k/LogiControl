@@ -106,9 +106,42 @@ pub const fn from_unit(result: Result<(), ResultCode>) -> HRESULT {
     }
 }
 
+/// Converts an HRESULT into the `Result<()>` returned by `#[implement]`
+/// methods; the generated shim turns it back into the same HRESULT.
+///
+/// Failures use `Error::from_hresult`, which in `windows-result` 0.4 only
+/// stores the code with an empty error-info slot: no allocation, no
+/// `GetErrorInfo`, and on the way back out the shim's `SetErrorInfo` is
+/// skipped because the slot is empty. (`From<HRESULT> for Error` and
+/// `HRESULT::ok()` would call `GetErrorInfo` from oleaut32 instead.)
+///
+/// Success codes other than `S_OK` cannot pass through `Result<()>` and come
+/// out as `S_OK`. None are produced: like the legacy driver, every method
+/// returns `S_OK` or a failure.
+pub fn into_result(hr: HRESULT) -> windows::core::Result<()> {
+    if hr.is_ok() {
+        Ok(())
+    } else {
+        Err(windows::core::Error::from_hresult(hr))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn into_result_round_trips_failures_without_error_info() {
+        assert_eq!(into_result(S_OK), Ok(()));
+        for &(name, hr) in ALL {
+            if hr.is_err() {
+                let error = into_result(hr).expect_err(name);
+                assert_eq!(error.code(), hr, "{name}");
+                assert!(error.as_ptr().is_null(), "{name}: no IErrorInfo");
+                assert_eq!(HRESULT::from(error), hr, "{name}");
+            }
+        }
+    }
 
     #[test]
     fn hresult_constants_match_the_windows_crate() {

@@ -36,7 +36,7 @@ use windows::Win32::Devices::HumanInterfaceDevice::{
     DIGFFS_POWERON, DIGFFS_SAFETYSWITCHOFF, DIGFFS_USERFFSWITCHON, DIHIDFFINITINFO, DISFFC_RESET,
     DISFFC_STOPALL,
 };
-use windows::core::{GUID, PWSTR};
+use windows::core::{GUID, IUnknown_Vtbl, PWSTR};
 
 static SERIAL: Mutex<()> = Mutex::new(());
 
@@ -201,22 +201,25 @@ fn dll_get_class_object_and_can_unload_now_track_objects_and_locks() {
     let hr = unsafe { DllGetClassObject(&CLSID, &iid_class_factory(), &mut object) };
     assert_eq!(hr, S_OK);
     let factory = common::Factory(object);
-    // Class factories do not hold the DLL (legacy behaviour).
-    assert_eq!(unload_now(), S_OK);
+    // Deliberate difference: a live class factory now holds the DLL (the
+    // legacy provider did not count factories and reported S_OK here).
+    assert_eq!(counters(), (1, 0));
+    assert_eq!(unload_now(), S_FALSE);
 
     assert_eq!(factory.lock_server(true), S_OK);
-    assert_eq!(unload_now(), S_FALSE);
+    assert_eq!(counters(), (1, 1));
     assert_eq!(factory.lock_server(true), S_OK);
     assert_eq!(factory.lock_server(false), S_OK);
-    assert_eq!(unload_now(), S_FALSE);
+    assert_eq!(counters(), (1, 1));
     assert_eq!(factory.lock_server(false), S_OK);
-    assert_eq!(unload_now(), S_OK);
+    assert_eq!(counters(), (1, 0));
 
     let first = factory.create_driver();
     let second = factory.create_driver();
-    assert_eq!(counters(), (2, 0));
+    assert_eq!(counters(), (3, 0));
     assert_eq!(unload_now(), S_FALSE);
     assert_eq!(factory.release(), 0);
+    assert_eq!(counters(), (2, 0));
     assert_eq!(unload_now(), S_FALSE, "drivers outlive the factory");
 
     assert_eq!(first.add_ref(), 2);
@@ -226,6 +229,56 @@ fn dll_get_class_object_and_can_unload_now_track_objects_and_locks() {
     assert_eq!(second.release(), 0);
     assert_eq!(counters(), (0, 0));
     assert_eq!(unload_now(), S_OK);
+}
+
+/// A class factory alone keeps `DllCanUnloadNow` at `S_FALSE` until its last
+/// reference is released, including references obtained through
+/// `QueryInterface`.
+#[test]
+fn class_factories_are_counted_by_dll_can_unload_now() {
+    let _serial = serial();
+    assert_eq!(unload_now(), S_OK);
+    let fake = Fake::new();
+    let first = factory_with(&fake);
+    let second = factory_with(&fake);
+    assert_eq!(counters(), (2, 0));
+    assert_eq!(unload_now(), S_FALSE);
+    let (hr, unknown) = first.query_interface(&com::IID_IUNKNOWN);
+    assert_eq!(hr, S_OK);
+    assert_eq!(first.release(), 1, "the IUnknown reference keeps it alive");
+    assert_eq!(second.release(), 0);
+    assert_eq!(counters(), (1, 0));
+    assert_eq!(unload_now(), S_FALSE);
+    assert_eq!(common::Factory(unknown).release(), 0);
+    assert_eq!(counters(), (0, 0));
+    assert_eq!(unload_now(), S_OK);
+    // No backend is created by a factory that never creates a driver.
+    assert_eq!(fake.lock().created, 0);
+}
+
+/// Deliberate difference: an unbalanced `LockServer(FALSE)` is ignored. The
+/// legacy counter went negative, which made `DllCanUnloadNow` report `S_FALSE`
+/// for the rest of the process.
+#[test]
+fn unbalanced_lock_server_false_does_not_go_negative() {
+    let _serial = serial();
+    let fake = Fake::new();
+    let factory = factory_with(&fake);
+    for _ in 0..3 {
+        assert_eq!(factory.lock_server(false), S_OK);
+    }
+    assert_eq!(counters(), (1, 0));
+    assert_eq!(factory.lock_server(true), S_OK);
+    assert_eq!(counters(), (1, 1));
+    assert_eq!(factory.lock_server(false), S_OK);
+    assert_eq!(factory.lock_server(false), S_OK);
+    assert_eq!(counters(), (1, 0));
+    assert_eq!(factory.release(), 0);
+    assert_eq!(
+        unload_now(),
+        S_OK,
+        "one lock and one unlock leave the DLL idle"
+    );
 }
 
 #[test]
@@ -279,40 +332,46 @@ fn class_object_rejects_wrong_clsid_null_pointers_and_other_interfaces() {
     );
     assert!(object.is_null());
 
-    // The factory answers IUnknown and IClassFactory only.
+    // The factory does not answer the driver interface.
     let mut object = poison::<c_void>();
     assert_eq!(
         get_class_object(&CLSID, &iid_driver(), &mut object),
         E_NOINTERFACE
     );
     assert!(object.is_null());
+    assert_eq!(counters(), (0, 0), "the rejected factory was destroyed");
     let fake = Fake::new();
     let factory = factory_with(&fake);
-    let (hr, unknown_ptr) = factory.query_interface(&com::IID_IUNKNOWN);
-    assert_eq!(hr, S_OK);
-    assert_eq!(unknown_ptr, factory.0);
-    assert_eq!(factory.release_one(), 1);
-    for iid in foreign_iids() {
-        let (hr, out) = factory.query_interface(&iid);
-        assert_eq!(hr, E_NOINTERFACE, "{iid:?}");
-        assert!(out.is_null());
-    }
-    // QueryInterface with a null out pointer.
-    // SAFETY: live factory; null out pointer is part of the contract.
-    let hr = unsafe {
-        (factory.unknown().QueryInterface)(factory.0, &com::IID_IUNKNOWN, core::ptr::null_mut())
-    };
-    assert_eq!(hr, E_POINTER);
+    check_query_interface(factory.0, iid_class_factory(), iid_driver());
 
     // Aggregation is refused and creates nothing.
     let (hr, out) = factory.create_instance(poison(), &iid_driver());
     assert_eq!(hr, CLASS_E_NOAGGREGATION);
     assert!(out.is_null());
-    // An unsupported interface destroys the new object again.
+    // An unsupported interface destroys the new object again; only the
+    // factory itself stays counted.
     let (hr, out) = factory.create_instance(core::ptr::null_mut(), &iid_class_factory());
     assert_eq!(hr, E_NOINTERFACE);
     assert!(out.is_null());
-    assert_eq!(counters(), (0, 0));
+    assert_eq!(counters(), (1, 0));
+    let (dropped, created) = {
+        let state = fake.lock();
+        (state.dropped, state.created)
+    };
+    assert_eq!(dropped, created);
+    // Null IID and null out pointer.
+    let mut out = poison::<c_void>();
+    // SAFETY: live factory; null pointers are part of the contract.
+    let hr = unsafe {
+        (factory.vtbl().CreateInstance)(
+            factory.0,
+            core::ptr::null_mut(),
+            core::ptr::null(),
+            &mut out,
+        )
+    };
+    assert_eq!(hr, E_POINTER);
+    assert!(out.is_null());
     let (dropped, created) = {
         let state = fake.lock();
         (state.dropped, state.created)
@@ -321,51 +380,126 @@ fn class_object_rejects_wrong_clsid_null_pointers_and_other_interfaces() {
     // IUnknown is a valid CreateInstance interface.
     let (hr, out) = factory.create_instance(core::ptr::null_mut(), &com::IID_IUNKNOWN);
     assert_eq!(hr, S_OK);
+    assert_eq!(counters(), (2, 0));
     assert_eq!(Driver(out).release(), 0);
+    assert_eq!(
+        factory.add_ref(),
+        2,
+        "error paths left the factory balanced"
+    );
+    assert_eq!(factory.release_one(), 1);
     assert_eq!(factory.release(), 0);
     assert_eq!(unload_now(), S_OK);
 }
 
-/// Interfaces `windows`' `#[implement]` would have answered but the legacy
-/// provider (and this one) does not.
-fn foreign_iids() -> [GUID; 5] {
-    [
-        GUID::from_u128(0xaf86e2e0_b12d_4c6a_9c5a_d7aa65101e90), // IInspectable
-        GUID::from_u128(0x94ea2b94_e9cc_49e0_c0ff_ee64ca8f5b90), // IAgileObject
-        GUID::from_u128(0x00000003_0000_0000_c000_000000000046), // IMarshal
-        GUID::from_u128(0x00000038_0000_0000_c000_000000000046), // IWeakReferenceSource
-        GUID::from_u128(0xae49a2b8_e1bc_4c2f_9b86_fcbf0f0a6b6d), // arbitrary
-    ]
+/// `IUnknown::QueryInterface` through the object's vtable.
+fn query(this: *mut c_void, iid: *const GUID) -> (HRESULT, *mut c_void) {
+    let mut out = poison::<c_void>();
+    // SAFETY: `this` is a live COM pointer held by the caller; `iid` is null
+    // or valid, `out` is a valid slot.
+    let hr = unsafe { (unknown_vtbl(this).QueryInterface)(this, iid, &mut out) };
+    (hr, out)
+}
+
+/// `IUnknown::AddRef` and `Release` through the object's vtable.
+fn add_ref(this: *mut c_void) -> u32 {
+    // SAFETY: live COM pointer held by the caller.
+    unsafe { (unknown_vtbl(this).AddRef)(this) }
+}
+
+fn release(this: *mut c_void) -> u32 {
+    // SAFETY: the caller owns the reference it gives up here.
+    unsafe { (unknown_vtbl(this).Release)(this) }
+}
+
+fn unknown_vtbl<'a>(this: *mut c_void) -> &'a IUnknown_Vtbl {
+    // SAFETY: every COM vtable starts with the IUnknown slots.
+    unsafe { &**this.cast::<*const IUnknown_Vtbl>() }
+}
+
+const IID_IINSPECTABLE: GUID = GUID::from_u128(0xaf86e2e0_b12d_4c6a_9c5a_d7aa65101e90);
+const IID_IAGILEOBJECT: GUID = GUID::from_u128(0x94ea2b94_e9cc_49e0_c0ff_ee64ca8f5b90);
+const IID_IMARSHAL: GUID = GUID::from_u128(0x00000003_0000_0000_c000_000000000046);
+const IID_IWEAKREFERENCESOURCE: GUID = GUID::from_u128(0x00000038_0000_0000_c000_000000000046);
+const IID_ARBITRARY: GUID = GUID::from_u128(0xae49a2b8_e1bc_4c2f_9b86_fcbf0f0a6b6d);
+
+/// Documents what `QueryInterface` answers on an `#[implement]` object that
+/// the caller holds exactly one reference to, and checks that every query
+/// leaves the reference count balanced.
+///
+/// Deliberate difference from the legacy provider (which answered only
+/// `IUnknown` and its own interface): the `windows` crate's objects also
+/// answer `IInspectable`, `IAgileObject`, `IMarshal` (free-threaded
+/// marshaler wrapper) and `IWeakReferenceSource`. The `IUnknown` identity is
+/// a separate vtable slot of the same object, so it is not equal to the
+/// interface pointer, but it is the same from every interface (COM identity
+/// rule).
+fn check_query_interface(this: *mut c_void, own: GUID, other: GUID) {
+    let (hr, identity) = query(this, &com::IID_IUNKNOWN);
+    assert_eq!(hr, S_OK);
+    assert!(!identity.is_null());
+    let (hr, again) = query(identity, &com::IID_IUNKNOWN);
+    assert_eq!((hr, again), (S_OK, identity), "stable IUnknown identity");
+    assert_eq!(release(again), 2);
+    let (hr, own_ptr) = query(identity, &own);
+    assert_eq!((hr, own_ptr), (S_OK, this), "own interface from IUnknown");
+    assert_eq!(release(own_ptr), 2);
+    assert_eq!(release(identity), 1);
+
+    let (hr, own_ptr) = query(this, &own);
+    assert_eq!((hr, own_ptr), (S_OK, this));
+    assert_eq!(release(own_ptr), 1);
+
+    for iid in [IID_IINSPECTABLE, IID_IAGILEOBJECT] {
+        let (hr, out) = query(this, &iid);
+        assert_eq!((hr, out), (S_OK, identity), "{iid:?}");
+        assert_eq!(release(out), 1, "{iid:?}");
+    }
+    // IMarshal: a separately counted wrapper (holding one object reference)
+    // around the free-threaded marshaler.
+    let (hr, out) = query(this, &IID_IMARSHAL);
+    assert_eq!(hr, S_OK);
+    assert!(!out.is_null() && out != this && out != identity);
+    assert_eq!(release(out), 0, "marshaler wrapper released");
+    // IWeakReferenceSource: a tear-off whose strong Release is forwarded to
+    // the object, so it reports the object's remaining count.
+    let (hr, out) = query(this, &IID_IWEAKREFERENCESOURCE);
+    assert_eq!(hr, S_OK);
+    assert!(!out.is_null() && out != this && out != identity);
+    assert_eq!(release(out), 1, "weak-reference source released");
+
+    for iid in [IID_ARBITRARY, other] {
+        let (hr, out) = query(this, &iid);
+        assert_eq!(hr, E_NOINTERFACE, "{iid:?}");
+        assert!(out.is_null(), "{iid:?}: out pointer cleared");
+    }
+    // Null out pointer.
+    // SAFETY: live object; a null out pointer is part of the contract.
+    let hr = unsafe {
+        (unknown_vtbl(this).QueryInterface)(this, &com::IID_IUNKNOWN, core::ptr::null_mut())
+    };
+    assert_eq!(hr, E_POINTER);
+    // Null IID: E_POINTER. Deviation from the previous hand-written shim: the
+    // generated QueryInterface returns before touching the out pointer, so it
+    // is not cleared in this one case.
+    let (hr, out) = query(this, core::ptr::null());
+    assert_eq!(hr, E_POINTER);
+    assert_eq!(out, poison::<c_void>());
+
+    // Every query above, successful or not, left the count where it was.
+    assert_eq!(add_ref(this), 2);
+    assert_eq!(release(this), 1);
 }
 
 #[test]
-fn driver_query_interface_answers_only_iunknown_and_its_interface() {
+fn driver_query_interface_answers_iunknown_its_interface_and_agile_interfaces() {
     let _serial = serial();
     let fake = Fake::new();
     let driver = driver_with(&fake);
-    for iid in [com::IID_IUNKNOWN, iid_driver()] {
-        let (hr, out) = driver.query_interface(&iid);
-        assert_eq!(hr, S_OK);
-        assert_eq!(out, driver.0);
-        assert_eq!(driver.release_one(), 1);
-    }
-    for iid in foreign_iids().into_iter().chain([iid_class_factory()]) {
-        let (hr, out) = driver.query_interface(&iid);
-        assert_eq!(hr, E_NOINTERFACE, "{iid:?}");
-        assert!(out.is_null());
-    }
-    // SAFETY: live driver; null pointers are part of the contract.
-    unsafe {
-        let qi = driver.vtbl().base__.QueryInterface;
-        assert_eq!(
-            qi(driver.0, &iid_driver(), core::ptr::null_mut()),
-            E_POINTER
-        );
-        let mut out = poison::<c_void>();
-        assert_eq!(qi(driver.0, core::ptr::null(), &mut out), E_POINTER);
-        assert!(out.is_null());
-    }
+    check_query_interface(driver.0, iid_driver(), iid_class_factory());
+    assert_eq!(counters(), (1, 0), "tear-offs do not count as objects");
     assert_eq!(driver.release(), 0);
+    assert_eq!(fake.lock().dropped, 1);
     assert_eq!(unload_now(), S_OK);
 }
 
@@ -1020,8 +1154,113 @@ fn a_panic_while_creating_the_backend_is_e_unexpected() {
     let (hr, out) = factory.create_instance(core::ptr::null_mut(), &iid_driver());
     assert_eq!(hr, E_UNEXPECTED);
     assert!(out.is_null());
-    assert_eq!(counters(), (0, 0));
+    // Only the factory is alive (it is counted now); no driver was created.
+    assert_eq!(counters(), (1, 0));
+    assert_eq!(factory.add_ref(), 2, "the panic left the factory balanced");
+    assert_eq!(factory.release_one(), 1);
     assert_eq!(factory.release(), 0);
+    assert_eq!(counters(), (0, 0));
+    assert_eq!(unload_now(), S_OK);
+}
+
+/// A panic in the backend's `close()` during the final `Release` is contained
+/// inside the driver's `Drop`: the caller sees a normal `Release`, the backend
+/// is still dropped and the object is no longer counted.
+#[test]
+fn a_panic_in_close_during_final_release_is_contained() {
+    let _serial = serial();
+    let fake = Fake::new();
+    let driver = bound_driver(&fake);
+    assert_eq!(driver.set_gain(7, 1), S_OK);
+    fake.lock().panic_on = Some("close");
+    assert_eq!(driver.release(), 0);
+    assert_eq!(counters(), (0, 0));
+    assert_eq!(unload_now(), S_OK);
+    assert_eq!(fake.lock().dropped, 1);
+}
+
+// --- Legacy defects fixed --------------------------------------------------
+
+/// Deliberate difference: `DeviceID(begin = 1)` with a different path while a
+/// session is bound closes that session first, so the next call binds the new
+/// device. The legacy driver kept talking to the old binding.
+#[test]
+fn device_id_with_a_new_path_closes_the_old_session() {
+    let _serial = serial();
+    const OTHER: &str = r"\\?\hid#vid_046d&pid_c29a#other-device";
+    let fake = Fake::new();
+    let driver = bound_driver(&fake);
+    assert_eq!(driver.set_gain(7, 1), S_OK);
+    assert_eq!(fake.lock().bound_path.as_deref(), Some(PATH));
+    fake.take_calls();
+
+    // Same path again: the session stays open.
+    assert_eq!(driver.device_id(7, PATH), S_OK);
+    assert!(fake.take_calls().is_empty());
+    assert!(fake.lock().connected);
+
+    // A different path closes the old session inside DeviceID, lazily
+    // binding the new path on the next call.
+    assert_eq!(driver.device_id(8, OTHER), S_OK);
+    assert_eq!(fake.take_calls(), vec![Call::Close]);
+    assert!(!fake.lock().connected);
+    assert_eq!(driver.set_gain(7, 1), E_INVALIDARG, "old identity is gone");
+    assert_eq!(driver.set_gain(8, 2), S_OK);
+    assert_eq!(
+        fake.take_calls(),
+        vec![Call::Connect(OTHER.to_owned()), Call::SetGain(2)]
+    );
+    assert_eq!(fake.lock().closes, 1);
+
+    // A different path while not connected closes nothing.
+    assert_eq!(driver.close_device(8), S_OK);
+    fake.take_calls();
+    assert_eq!(driver.device_id(7, PATH), S_OK);
+    assert!(fake.take_calls().is_empty());
+    assert_eq!(driver.release(), 0);
+    let violations = fake.lock().violations.clone();
+    assert!(violations.is_empty(), "{violations:?}");
+}
+
+/// Failing calls, rejected queries and panics never leak or drop a
+/// reference: after each, AddRef/Release report the same counts as before.
+#[test]
+fn reference_counts_stay_balanced_after_error_paths() {
+    let _serial = serial();
+    let fake = Fake::new();
+    let driver = driver_with(&fake);
+    let balanced = |label: &str| {
+        assert_eq!(driver.add_ref(), 2, "{label}");
+        assert_eq!(driver.release_one(), 1, "{label}");
+    };
+    balanced("fresh");
+    assert_eq!(driver.set_gain(7, 1), E_INVALIDARG);
+    balanced("identity mismatch");
+    assert_eq!(
+        driver.device_id_raw(7, 1, core::ptr::null_mut()),
+        E_INVALIDARG
+    );
+    balanced("DeviceID without init info");
+    assert_eq!(driver.device_id(7, PATH), S_OK);
+    fake.lock().connect_result = Err(ResultCode::SessionLost);
+    assert_eq!(driver.set_gain(7, 1), DIERR_INPUTLOST);
+    balanced("connect failure");
+    fake.lock().connect_result = Ok(());
+    fake.lock().unit_result = Err(ResultCode::NotFound);
+    assert_eq!(driver.stop(7, 1), map_result(ResultCode::NotFound));
+    balanced("backend failure");
+    fake.lock().panic_on = Some("stop");
+    assert_eq!(driver.stop(7, 1), E_UNEXPECTED);
+    balanced("panic");
+    fake.lock().panic_on = None;
+    let (hr, out) = driver.query_interface(&iid_class_factory());
+    assert_eq!((hr, out), (E_NOINTERFACE, core::ptr::null_mut()));
+    balanced("E_NOINTERFACE");
+    assert_eq!(driver.escape(7), DIERR_UNSUPPORTED);
+    balanced("Escape");
+    assert_eq!(counters(), (1, 0));
+    assert_eq!(driver.release(), 0);
+    assert_eq!(counters(), (0, 0));
     assert_eq!(unload_now(), S_OK);
 }
 

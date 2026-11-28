@@ -31,7 +31,9 @@ use std::sync::Arc;
 ///   cleanly (for example with `SessionLost`) if called otherwise.
 /// - [`close`](Self::close) is called on `DeviceID(begin = 0)` and when the
 ///   last COM reference is released (before the backend is dropped). It may be
-///   called when not connected and must then do nothing.
+///   called when not connected and must then do nothing. It is also called
+///   when `DeviceID(begin = 1)` names a device path different from the one
+///   already recorded, so that the next operation binds the new path.
 /// - All arguments have already passed the provider's trust-boundary checks
 ///   (ranges as in `logicontrol_protocol::validate`, custom samples
 ///   `1..=4096`, device path `1..=512` UTF-8 bytes, handles non-zero where

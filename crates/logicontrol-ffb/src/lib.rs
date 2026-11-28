@@ -15,7 +15,8 @@
 //! x64.
 //!
 //! Modules:
-//! - [`com`]: class factory, effect-driver object, vtables, counters.
+//! - [`com`]: class factory and effect-driver objects (`#[implement]`),
+//!   object and lock counters.
 //! - [`driver`]: `IDirectInputEffectDriver` semantics.
 //! - [`marshal`]: `DIEFFECT` → `EffectDefinition` (the trust boundary).
 //! - [`backend`]: the broker seam and the default "not connected" backend.
@@ -59,8 +60,8 @@ pub unsafe extern "system" fn DllGetClassObject(
     })
 }
 
-/// COM entry point: `S_OK` when no effect-driver object is alive and no
-/// server lock is held, otherwise `S_FALSE`.
+/// COM entry point: `S_OK` when no class factory or effect-driver object is
+/// alive and no server lock is held, otherwise `S_FALSE`.
 ///
 /// # Safety
 ///

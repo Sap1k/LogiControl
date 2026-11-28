@@ -163,6 +163,8 @@ fn cycle(path: &HSTRING, check_exports: bool) {
             S_OK
         );
         assert!(!factory.is_null());
+        // A live class factory holds the DLL.
+        assert_eq!(can_unload_now(), S_FALSE);
         let factory_vtbl = vtbl::<IClassFactory_Vtbl>(factory);
         assert_eq!((factory_vtbl.LockServer)(factory, BOOL::from(true)), S_OK);
         assert_eq!(can_unload_now(), S_FALSE);

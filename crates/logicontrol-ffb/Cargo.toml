@@ -26,6 +26,10 @@ windows = { workspace = true, features = [
     "Win32_System_LibraryLoader",
     "Win32_System_Threading",
 ] }
+# The `#[implement]` macro (re-exported as `windows::core::implement`) expands
+# to paths under `::windows_core`, so the crate must name it directly. Same
+# version the `windows` crate already pulls in; no new code in the graph.
+windows-core = { version = "0.62" }
 
 [dev-dependencies]
 # Test-only: reads the legacy fixtures. Never linked into the DLL.

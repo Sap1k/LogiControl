@@ -3,10 +3,10 @@
 //! The panic and unwind policy.
 //!
 //! Unwinding out of an `extern "system"` function aborts the host process, and
-//! the host process is somebody's game. Every exported function and every COM
-//! vtable entry therefore runs its body through one of these helpers, which
-//! catch a Rust panic and turn it into [`E_UNEXPECTED`] (or a neutral value for
-//! `AddRef`/`Release`).
+//! the host process is somebody's game. Every exported function, every COM
+//! method body and every `Drop` that runs from `Release` therefore runs
+//! through one of these helpers, which catch a Rust panic and turn it into
+//! [`E_UNEXPECTED`] (or a neutral value).
 //!
 //! The panic payload is deliberately leaked instead of dropped: dropping an
 //! arbitrary `Box<dyn Any>` could itself panic, and that second panic would
@@ -15,12 +15,20 @@
 //! These helpers do not (and cannot) catch structured exceptions such as an
 //! access violation caused by a pointer the caller lied about.
 
-use crate::hresult::{E_UNEXPECTED, HRESULT};
+use crate::hresult::{E_UNEXPECTED, HRESULT, into_result};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
-/// Runs `body`, converting a panic into `E_UNEXPECTED`.
+/// Runs `body`, converting a panic into `E_UNEXPECTED`. Used by the exports.
 pub fn hresult<F: FnOnce() -> HRESULT>(body: F) -> HRESULT {
     value(E_UNEXPECTED, body)
+}
+
+/// Runs a COM method body, converting a panic into `E_UNEXPECTED`, and turns
+/// the HRESULT into the `windows::core::Result<()>` that the `#[implement]`
+/// `_Impl` traits return (see [`into_result`] for the cost). Every `_Impl`
+/// method of the crate goes through this helper.
+pub fn result<F: FnOnce() -> HRESULT>(body: F) -> windows::core::Result<()> {
+    into_result(hresult(body))
 }
 
 /// Runs `body`, returning `on_panic` if it panics.
@@ -47,5 +55,10 @@ mod tests {
         assert_eq!(hresult(|| panic!("boom")), E_UNEXPECTED);
         assert_eq!(value(7u32, || -> u32 { panic!("boom") }), 7);
         assert_eq!(value(7u32, || 3), 3);
+        assert_eq!(result(|| S_OK), Ok(()));
+        assert_eq!(
+            result(|| panic!("boom")).map_err(|e| e.code()),
+            Err(E_UNEXPECTED)
+        );
     }
 }
