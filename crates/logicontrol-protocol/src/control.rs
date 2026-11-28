@@ -571,6 +571,10 @@ pub struct BrokerInfo {
     pub build_id: String,
     /// True when the broker runs against the synthetic HID backend.
     pub fake_hid: bool,
+    /// True when the broker was started with the experimental soft stop enabled.
+    /// When false, the soft-stop tuning values are stored but have no effect.
+    #[serde(default)]
+    pub soft_stop_enabled: bool,
 }
 
 #[cfg(test)]

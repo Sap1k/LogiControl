@@ -177,10 +177,11 @@ fn broker_info() -> BrokerInfo {
         protocol_minor: 0,
         pid: 1,
         executable_path: "broker.exe".into(),
-        profile_store_path: "profiles.v1.json".into(),
+        profile_store_path: "profiles.v2.json".into(),
         log_directory: "logs".into(),
         build_id: String::new(),
         fake_hid: true,
+        soft_stop_enabled: false,
     }
 }
 
