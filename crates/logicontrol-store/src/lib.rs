@@ -4,7 +4,7 @@
 //! diagnostic ring buffer with its rotating log.
 //!
 //! - [`ProfileStore`]: wheel configurations, game profiles, import/export and
-//!   recent applications, stored in a file the legacy .NET broker can read.
+//!   recent applications, stored in `profiles.v2.json`.
 //! - [`DiagnosticBuffer`]: a 256-entry [`DiagnosticSink`] with a rotating JSONL
 //!   log written by a background thread.
 //! - [`normalize_executable_path`]: executable path normalisation.
@@ -17,27 +17,22 @@ mod alias;
 mod diagnostics;
 mod document;
 mod fsio;
-mod json;
 mod path;
 mod store;
 mod text;
 mod version_info;
 
-pub use alias::{alias_hashes, hash_alias};
+pub use alias::{ALIAS_HASH_LEN, alias_hashes, hash_alias};
 pub use diagnostics::{DiagnosticBuffer, DiagnosticOptions};
 pub use document::{
-    MAX_ALIAS_HASHES, MAX_NAME_UNITS, MAX_PRODUCT_UNITS, MAX_PROFILES_PER_WHEEL,
-    MAX_RECENT_APPLICATIONS, MAX_STORE_BYTES, MAX_WHEELS,
+    MAX_ALIAS_HASHES, MAX_NAME_CHARS, MAX_PRODUCT_CHARS, MAX_PROFILES_PER_WHEEL,
+    MAX_RECENT_APPLICATIONS, MAX_STORE_BYTES, MAX_WHEELS, SCHEMA_VERSION,
 };
 pub use path::{
-    MAX_EXECUTABLE_PATH_UNITS, PathError, file_name, is_fully_qualified, normalize_executable_path,
-    normalize_qualified_executable_path,
+    MAX_EXECUTABLE_PATH_CHARS, PathError, file_name, normalize_executable_path, same_executable,
 };
 pub use store::{
     DIAGNOSTIC_AREA, ProfileStore, Resolution, StoreOptions, StoreWarning, WheelConfigurationInfo,
-};
-pub use text::{
-    compare_ordinal_ignore_case, eq_ordinal_ignore_case, to_upper_invariant, utf16_len,
 };
 pub use version_info::{NullVersionInfo, VersionInfo, VersionInfoSource, Win32VersionInfo};
 
@@ -52,7 +47,7 @@ pub trait WallClock: Send + Sync {
     fn now(&self) -> OffsetDateTime;
 }
 
-/// The system clock in UTC (the legacy `DateTimeOffset.UtcNow`).
+/// The system clock in UTC.
 #[derive(Copy, Clone, Debug, Default)]
 pub struct SystemWallClock;
 

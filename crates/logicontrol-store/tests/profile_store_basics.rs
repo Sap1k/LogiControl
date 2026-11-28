@@ -1,18 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! Ports of `tests/LogiControl.Broker.Tests/BrokerProfileStoreTests.cs`.
-//!
-//! Four of the ten legacy tests exercise other components through the store
-//! and are ported here only for their store-facing part:
-//! - `wheel_removal_rejects_providers_malformed_requests_and_connected_wheels`:
-//!   the pipe-role and connected-wheel checks belong to the service; the store
-//!   part (malformed/unknown IDs) is here.
-//! - `profile_settings_apply_before_first_effect_starts_and_default_returns_on_release`
-//!   tests the session coordinator; its store part (resolving per-executable
-//!   and default runtime settings) is here.
-//!
-//! `InputMonitorPublishesNormalizedFakeReportsAndStopsCleanly` does not touch
-//! the store at all and is not ported here (it belongs to the service crate).
+//! Core store behaviour, carried over from the scenarios of the legacy
+//! `BrokerProfileStoreTests.cs` (the parts that concern the store; pipe-role,
+//! connected-wheel, coordinator and input-monitor checks belong to the
+//! service crate).
 
 mod common;
 
@@ -203,7 +194,7 @@ fn profiles_are_atomic_fixed_snapshots_and_match_normalized_executable_path() {
     assert_eq!(resolved.settings, first);
     assert_eq!(runtime, first.to_runtime_settings().unwrap());
     assert!(store_file(dir.path()).exists());
-    assert!(dir.path().join("profiles.v1.json.bak").exists());
+    assert!(dir.path().join("profiles.v2.json.bak").exists());
 }
 
 #[test]
@@ -305,11 +296,11 @@ fn alias_matching_multiple_saved_wheels_is_read_only_and_reported_as_a_conflict(
     let wheels = conflicted.wheel_configurations();
     assert_eq!(wheels.len(), 2);
     assert!(wheels.iter().all(|w| w.has_identity_conflict));
-    // The lowest ID (in .NET Guid order) is returned.
+    // The lowest ID (`Uuid` order) is returned.
     let lowest = wheels.iter().map(|w| w.configuration_id).min().unwrap();
     assert_eq!(resolution.configuration_id, lowest);
     // Refusing SetWheelDefault on a conflicting wheel is the service's job
-    // (it checks `has_identity_conflict`); the legacy test asserted it there.
+    // (it checks `has_identity_conflict`).
 }
 
 #[test]
@@ -320,8 +311,8 @@ fn unsupported_profile_schema_is_rejected_without_overwriting_it() {
     let content = r#"{"schemaVersion":99,"wheels":[],"recentApplications":[]}"#;
     std::fs::write(&path, content).unwrap();
 
-    // Deliberate change: legacy threw InvalidDataException and the broker did
-    // not start. Now the file is preserved under a quarantine name and the
+    // A newer schema is never overwritten: the file is preserved under a
+    // quarantine name and the
     // store starts empty with a StoreSchemaUnsupported warning.
     let store = h.open(dir.path());
     let warning = store.store_warning_detail().expect("warning");
@@ -343,7 +334,7 @@ fn unsupported_profile_schema_is_rejected_without_overwriting_it() {
 
 #[test]
 fn profile_settings_apply_before_first_effect_starts_and_default_returns_on_release() {
-    // Store part of the legacy test: the resolver hands the profile's runtime
+    // The resolver hands the profile's runtime
     // settings for its executable and the wheel default for anything else.
     let dir = tempfile::tempdir().unwrap();
     let h = Harness::new();

@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! The diagnostic ring buffer and its rotating JSONL log, ported from the
-//! legacy `DiagnosticBuffer`.
+//! The diagnostic ring buffer and its rotating JSONL log (`broker.log`, one
+//! compact [`DiagnosticEntry`] JSON object per line).
 //!
 //! [`DiagnosticSink::record`] only locks the in-memory ring briefly and hands
 //! the log line to a writer thread through a bounded queue; when the queue is
 //! full the line is dropped and counted. The 500 Hz thread may call it.
 
-use crate::json::{self, parse_timestamp, property, write_string};
-use crate::text::{is_blank, truncate_utf16};
+use crate::document::to_stored_precision;
+use crate::text::truncate_chars;
 use crate::{StoreError, WallClock};
 use logicontrol_common::{DiagnosticSink, Severity};
 use logicontrol_protocol::control::{DiagnosticEntry, DiagnosticEventPage};
@@ -29,10 +29,10 @@ pub const CAPACITY: usize = 256;
 pub const MAX_LOG_BYTES: u64 = 1_048_576;
 /// `broker.log`, `broker.log.1`, `broker.log.2`.
 pub const MAX_LOG_FILES: usize = 3;
-/// Longest area, in UTF-16 units (longer text is truncated).
-pub const MAX_AREA_UNITS: usize = 64;
-/// Longest message, in UTF-16 units (longer text is truncated).
-pub const MAX_MESSAGE_UNITS: usize = 512;
+/// Longest area, in characters (longer text is truncated).
+pub const MAX_AREA_CHARS: usize = 64;
+/// Longest message, in characters (longer text is truncated).
+pub const MAX_MESSAGE_CHARS: usize = 512;
 /// Name of the current log file.
 pub const LOG_FILE_NAME: &str = "broker.log";
 /// Default number of log lines waiting for the writer thread.
@@ -93,46 +93,20 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-/// Maps a severity string from either log format (legacy lower-case words or
-/// the Rust names) to [`Severity`]; unknown text is `Info`.
-fn parse_severity(text: &str) -> Severity {
-    match text.trim().to_ascii_lowercase().as_str() {
-        "trace" | "debug" | "verbose" => Severity::Trace,
-        "warning" | "warn" => Severity::Warning,
-        "error" | "critical" | "fatal" => Severity::Error,
-        _ => Severity::Info,
-    }
+/// One log line: the entry as compact JSON (its serde form), then a newline.
+fn log_line(entry: &DiagnosticEntry) -> Option<String> {
+    let mut line = serde_json::to_string(entry).ok()?;
+    line.push('\n');
+    Some(line)
 }
 
-/// One log line in the legacy format: compact JSON with PascalCase names
-/// (`System.Text.Json` defaults), terminated by `\n`.
-fn log_line(entry: &DiagnosticEntry) -> String {
-    let mut line = String::with_capacity(entry.message.len() + 96);
-    line.push_str("{\"Timestamp\":");
-    json::push_timestamp(&mut line, entry.timestamp);
-    line.push_str(",\"Severity\":");
-    write_string(&mut line, entry.severity.as_str());
-    line.push_str(",\"Area\":");
-    write_string(&mut line, &entry.area);
-    line.push_str(",\"Message\":");
-    write_string(&mut line, &entry.message);
-    line.push_str("}\n");
-    line
-}
-
+/// Parses one log line; anything that is not a valid entry yields `None`.
 fn parse_line(line: &str) -> Option<DiagnosticEntry> {
-    let value: serde_json::Value = serde_json::from_str(line).ok()?;
-    let object = value.as_object()?;
-    let text = |name: &str| property(object, name).and_then(|v| v.as_str());
-    let (severity, area, message) = (text("Severity")?, text("Area")?, text("Message")?);
-    if is_blank(severity) || is_blank(area) || is_blank(message) {
-        return None;
-    }
+    let entry: DiagnosticEntry = serde_json::from_str(line).ok()?;
     Some(DiagnosticEntry {
-        timestamp: parse_timestamp(text("Timestamp")?)?,
-        severity: parse_severity(severity),
-        area: truncate_utf16(area, MAX_AREA_UNITS).to_owned(),
-        message: truncate_utf16(message, MAX_MESSAGE_UNITS).to_owned(),
+        area: truncate_chars(&entry.area, MAX_AREA_CHARS).to_owned(),
+        message: truncate_chars(&entry.message, MAX_MESSAGE_CHARS).to_owned(),
+        ..entry
     })
 }
 
@@ -228,7 +202,7 @@ impl LogWriter {
     }
 
     /// Appends one record, rotating first when it would push the current file
-    /// past [`MAX_LOG_BYTES`] (the legacy rule).
+    /// past [`MAX_LOG_BYTES`].
     fn append(&mut self, line: &str) -> std::io::Result<()> {
         self.open()?;
         let record = line.len() as u64;
@@ -332,12 +306,16 @@ impl DiagnosticBuffer {
     /// Adds an entry with an owned area (for callers without a `'static` str).
     pub fn add(&self, severity: Severity, area: &str, message: &str) {
         let entry = DiagnosticEntry {
-            timestamp: json::to_ticks_precision(self.clock.now()),
+            timestamp: to_stored_precision(self.clock.now()),
             severity,
-            area: truncate_utf16(area, MAX_AREA_UNITS).to_owned(),
-            message: truncate_utf16(message, MAX_MESSAGE_UNITS).to_owned(),
+            area: truncate_chars(area, MAX_AREA_CHARS).to_owned(),
+            message: truncate_chars(message, MAX_MESSAGE_CHARS).to_owned(),
         };
-        let line = self.has_log().then(|| log_line(&entry));
+        let line = if self.has_log() {
+            log_line(&entry)
+        } else {
+            None
+        };
         {
             let mut ring = lock(&self.shared.ring);
             if ring.len() == CAPACITY {

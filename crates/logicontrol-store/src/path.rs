@@ -1,37 +1,36 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! Executable path normalisation, ported from the legacy
-//! `BrokerProfileStore.NormalizeExecutablePath` (which `ClientProcessIdentity`
-//! also used): `Trim()`, `Path.GetFullPath`, `.exe` extension, length limit.
+//! Executable paths.
+//!
+//! Rules: the trimmed input must be an absolute Windows path
+//! ([`Path::is_absolute`]: `X:\...`, `\\server\share\...`, `\\?\...`) with an
+//! `.exe` extension (ASCII case-insensitive). It is normalised with
+//! [`std::path::absolute`] (separators unified, `.`/`..` resolved, trailing
+//! dots and spaces dropped; verbatim `\\?\` paths are kept as given) and may be
+//! at most [`MAX_EXECUTABLE_PATH_CHARS`] characters long. Two normalised paths
+//! name the same executable when their [`str::to_lowercase`] forms are equal.
 
-use crate::text::{dotnet_trim, eq_ordinal_ignore_case, utf16_len};
+use crate::text::char_len;
 use logicontrol_protocol::ipc::ErrorKind;
-use windows::Win32::Storage::FileSystem::{GetFullPathNameW, GetLongPathNameW};
-use windows::core::HSTRING;
+use std::path::Path;
 
-/// Longest stored executable path, in UTF-16 code units.
-pub const MAX_EXECUTABLE_PATH_UNITS: usize = 1024;
+/// Longest stored executable path, in characters.
+pub const MAX_EXECUTABLE_PATH_CHARS: usize = 1024;
 
-/// Longest input handed to the operating system, in UTF-16 code units
-/// (the Win32 long-path limit). Longer input is rejected as too long.
-const MAX_INPUT_PATH_UNITS: usize = 32_767;
-
-/// Why a path could not be normalised. Mirrors the .NET exceptions the legacy
-/// function threw (`ArgumentException` / `ArgumentOutOfRangeException`).
+/// Why a path was rejected.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum PathError {
-    /// Null, empty or whitespace only (`ArgumentException`).
+    /// Empty or whitespace only.
     Required,
-    /// Embedded NUL (`ArgumentException` from `Path.GetFullPath`).
+    /// Contains a NUL character.
     InvalidCharacter,
-    /// Not fully qualified (the Rust store's stricter public API only).
+    /// Not an absolute path.
     NotFullyQualified,
-    /// The extension is not `.exe` (`ArgumentException`).
+    /// The extension is not `.exe`.
     NotExecutable,
-    /// Longer than [`MAX_EXECUTABLE_PATH_UNITS`] after normalisation
-    /// (`ArgumentOutOfRangeException`).
+    /// Longer than [`MAX_EXECUTABLE_PATH_CHARS`] after normalisation.
     TooLong,
-    /// The operating system could not resolve the path.
+    /// The operating system could not make the path absolute.
     Unresolvable,
 }
 
@@ -55,7 +54,7 @@ impl PathError {
             PathError::InvalidCharacter => "The executable path contains a null character.",
             PathError::NotFullyQualified => "The executable path must be fully qualified.",
             PathError::NotExecutable => "A profile executable must have an .exe extension.",
-            PathError::TooLong => "Text cannot exceed 1024 characters.",
+            PathError::TooLong => "The executable path cannot exceed 1024 characters.",
             PathError::Unresolvable => "The executable path could not be resolved.",
         }
     }
@@ -69,188 +68,59 @@ impl std::fmt::Display for PathError {
 
 impl std::error::Error for PathError {}
 
-/// Normalises an executable path exactly as the legacy store did.
-///
-/// Steps: reject blank input; `Trim()`; reject an embedded NUL; resolve with
-/// `GetFullPathNameW` (`\\?\` paths are returned unchanged, as .NET does) and
-/// expand existing 8.3 components when the result contains `~`; require an
-/// `.exe` extension (ordinal, case-insensitive); require at most
-/// [`MAX_EXECUTABLE_PATH_UNITS`] UTF-16 units.
-///
-/// Relative input is resolved against the process current directory, like the
-/// legacy function. The store's public API additionally requires a fully
-/// qualified path (see [`normalize_qualified_executable_path`]).
+/// Validates and normalises an executable path (see the module docs).
 pub fn normalize_executable_path(input: &str) -> Result<String, PathError> {
-    let trimmed = dotnet_trim(input);
+    let trimmed = input.trim();
     if trimmed.is_empty() {
         return Err(PathError::Required);
     }
     if trimmed.contains('\0') {
         return Err(PathError::InvalidCharacter);
     }
-    if utf16_len(trimmed) > MAX_INPUT_PATH_UNITS {
-        return Err(PathError::TooLong);
-    }
-    let full = if is_extended(trimmed) {
-        trimmed.to_owned()
-    } else {
-        let resolved = full_path_name(trimmed)?;
-        if resolved.contains('~') {
-            expand_short_names(&resolved)
-        } else {
-            resolved
-        }
-    };
-    if !eq_ordinal_ignore_case(extension(&full), ".exe") {
-        return Err(PathError::NotExecutable);
-    }
-    let full = dotnet_trim(&full);
-    if full.is_empty() {
-        return Err(PathError::Required);
-    }
-    if utf16_len(full) > MAX_EXECUTABLE_PATH_UNITS {
-        return Err(PathError::TooLong);
-    }
-    Ok(full.to_owned())
-}
-
-/// [`normalize_executable_path`] for the store's public API: the trimmed input
-/// must be fully qualified (`X:\`, UNC, `\\?\` or `\\.\`), so the result never
-/// depends on the broker's current directory.
-pub fn normalize_qualified_executable_path(input: &str) -> Result<String, PathError> {
-    let trimmed = dotnet_trim(input);
-    if trimmed.is_empty() {
-        return Err(PathError::Required);
-    }
-    if !is_fully_qualified(trimmed) {
+    let path = Path::new(trimmed);
+    if !path.is_absolute() {
         return Err(PathError::NotFullyQualified);
     }
-    normalize_executable_path(trimmed)
-}
-
-/// .NET `Path.IsPathFullyQualified` on Windows.
-pub fn is_fully_qualified(path: &str) -> bool {
-    let bytes: Vec<char> = path.chars().take(3).collect();
-    let sep = |c: char| c == '\\' || c == '/';
-    match bytes.as_slice() {
-        [a, b, ..] if sep(*a) && (sep(*b) || *b == '?') => true,
-        [d, ':', s] if d.is_ascii_alphabetic() && sep(*s) => true,
-        _ => false,
+    let absolute = std::path::absolute(path).map_err(|_| PathError::Unresolvable)?;
+    // `Path::extension` ignores a trailing separator; a directory-shaped path
+    // is never an executable.
+    let ends_with_separator = absolute
+        .as_os_str()
+        .to_string_lossy()
+        .ends_with(['\\', '/']);
+    let is_exe = !ends_with_separator
+        && absolute
+            .extension()
+            .is_some_and(|extension| extension.eq_ignore_ascii_case("exe"));
+    if !is_exe {
+        return Err(PathError::NotExecutable);
     }
+    let text = absolute
+        .into_os_string()
+        .into_string()
+        .map_err(|_| PathError::Unresolvable)?;
+    if char_len(&text) > MAX_EXECUTABLE_PATH_CHARS {
+        return Err(PathError::TooLong);
+    }
+    Ok(text)
 }
 
-/// .NET `Path.GetFileName` for a Windows path: the text after the last
-/// separator (or after a `X:` drive prefix when there is no separator).
+/// The comparison key of a normalised path: its lowercase form.
+pub fn executable_key(normalized: &str) -> String {
+    normalized.to_lowercase()
+}
+
+/// Whether two normalised paths name the same executable.
+pub fn same_executable(a: &str, b: &str) -> bool {
+    a == b || executable_key(a) == executable_key(b)
+}
+
+/// The file-name part of a path (empty when there is none).
 pub fn file_name(path: &str) -> &str {
-    let after_sep = match path.rfind(['\\', '/']) {
-        Some(index) => &path[index + 1..],
-        None => path,
-    };
-    let mut chars = after_sep.chars();
-    match (chars.next(), chars.next()) {
-        (Some(d), Some(':')) if d.is_ascii_alphabetic() && after_sep.len() == path.len() => {
-            &after_sep[2..]
-        }
-        _ => after_sep,
-    }
-}
-
-/// .NET `Path.GetExtension`: from the last `.` after the last separator, or
-/// empty when there is none or the `.` is the final character.
-fn extension(path: &str) -> &str {
-    for (index, c) in path.char_indices().rev() {
-        if c == '.' {
-            return if index + 1 == path.len() {
-                ""
-            } else {
-                &path[index..]
-            };
-        }
-        if c == '\\' || c == '/' {
-            break;
-        }
-    }
-    ""
-}
-
-/// `\\?\` or `\??\` (.NET `PathInternal.IsExtended`).
-fn is_extended(path: &str) -> bool {
-    let b = path.as_bytes();
-    b.len() >= 4
-        && b[0] == b'\\'
-        && (b[1] == b'\\' || b[1] == b'?')
-        && b[2] == b'?'
-        && b[3] == b'\\'
-}
-
-fn full_path_name(path: &str) -> Result<String, PathError> {
-    let wide = HSTRING::from(path);
-    let mut buffer = vec![0u16; 260];
-    for _ in 0..4 {
-        // SAFETY: `wide` is a NUL-terminated HSTRING that outlives the call; the buffer
-        // slice is valid for writes of its length, which the API receives.
-        let written = unsafe { GetFullPathNameW(&wide, Some(&mut buffer), None) };
-        let written = written as usize;
-        if written == 0 {
-            return Err(PathError::Unresolvable);
-        }
-        if written < buffer.len() {
-            return String::from_utf16(&buffer[..written]).map_err(|_| PathError::Unresolvable);
-        }
-        // Too small: `written` is the required size including the terminator.
-        buffer = vec![0u16; written + 1];
-    }
-    Err(PathError::Unresolvable)
-}
-
-fn long_path_name(path: &str) -> Option<String> {
-    let wide = HSTRING::from(path);
-    let mut buffer = vec![0u16; 260];
-    for _ in 0..4 {
-        // SAFETY: `wide` is a NUL-terminated HSTRING that outlives the call; the buffer
-        // slice is valid for writes of its length, which the API receives.
-        let written = unsafe { GetLongPathNameW(&wide, Some(&mut buffer)) };
-        let written = written as usize;
-        if written == 0 {
-            return None;
-        }
-        if written < buffer.len() {
-            return String::from_utf16(&buffer[..written]).ok();
-        }
-        buffer = vec![0u16; written + 1];
-    }
-    None
-}
-
-/// .NET `PathHelper.TryExpandShortFileName`: expand the longest existing
-/// prefix with `GetLongPathNameW` and append the rest unchanged.
-fn expand_short_names(full: &str) -> String {
-    if let Some(expanded) = long_path_name(full) {
-        return expanded;
-    }
-    let mut end = full.len();
-    while let Some(index) = full[..end].rfind(['\\', '/']) {
-        let prefix = &full[..index];
-        if prefix.is_empty() {
-            break;
-        }
-        // Keep the root's separator (`C:` alone would mean "current directory on C:").
-        let (candidate, rest) = if prefix.ends_with(':') {
-            (&full[..=index], &full[index + 1..])
-        } else {
-            (prefix, &full[index..])
-        };
-        if let Some(expanded) = long_path_name(candidate) {
-            let mut result = expanded;
-            if result.ends_with(['\\', '/']) && rest.starts_with(['\\', '/']) {
-                result.pop();
-            }
-            result.push_str(rest);
-            return result;
-        }
-        end = index;
-    }
-    full.to_owned()
+    Path::new(path)
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or("")
 }
 
 #[cfg(test)]
@@ -258,43 +128,35 @@ mod tests {
     use super::*;
 
     #[test]
-    fn qualification_matches_dotnet() {
-        assert!(is_fully_qualified(r"C:\a.exe"));
-        assert!(is_fully_qualified("C:/a.exe"));
-        assert!(is_fully_qualified(r"\\server\share\a.exe"));
-        assert!(is_fully_qualified("//server/share/a.exe"));
-        assert!(is_fully_qualified(r"\\?\C:\a.exe"));
-        assert!(is_fully_qualified(r"\\.\C:\a.exe"));
-        assert!(!is_fully_qualified("C:a.exe"));
-        assert!(!is_fully_qualified(r"\a.exe"));
-        assert!(!is_fully_qualified("a.exe"));
-        assert!(!is_fully_qualified(r".\a.exe"));
+    fn normalisation_rules() {
+        let ok = |input: &str| normalize_executable_path(input).unwrap();
+        assert_eq!(ok(r"C:\Games\game.exe"), r"C:\Games\game.exe");
+        assert_eq!(ok("  C:/Games/Example/../game.EXE "), r"C:\Games\game.EXE");
+        assert_eq!(ok(r"C:\Games\.\x\\game.exe"), r"C:\Games\x\game.exe");
+        assert_eq!(ok(r"\\server\share\game.exe"), r"\\server\share\game.exe");
+        assert_eq!(ok(r"\\?\C:\Games\..\game.exe"), r"\\?\C:\Games\..\game.exe");
+        let err = |input: &str| normalize_executable_path(input).unwrap_err();
+        assert_eq!(err("   "), PathError::Required);
+        assert_eq!(err("game.exe"), PathError::NotFullyQualified);
+        assert_eq!(err("C:game.exe"), PathError::NotFullyQualified);
+        assert_eq!(err(r"\Games\game.exe"), PathError::NotFullyQualified);
+        assert_eq!(err(r"C:\Games\game.bat"), PathError::NotExecutable);
+        assert_eq!(err(r"C:\Games\game.exe\"), PathError::NotExecutable);
+        assert_eq!(err("C:\\a\0b.exe"), PathError::InvalidCharacter);
+        let long = format!(r"C:\{}.exe", "a".repeat(1020));
+        assert_eq!(err(&long), PathError::TooLong);
+        let limit = format!(r"C:\{}.exe", "a".repeat(1017));
+        assert_eq!(char_len(&ok(&limit)), 1024);
     }
 
     #[test]
-    fn file_names_and_extensions() {
+    fn comparison_is_lowercase_equality() {
+        assert!(same_executable(
+            r"C:\Hry\Kůň\hra.exe",
+            r"C:\HRY\KŮŇ\HRA.EXE"
+        ));
+        assert!(!same_executable(r"C:\a.exe", r"C:\b.exe"));
         assert_eq!(file_name(r"C:\Games\rally.exe"), "rally.exe");
-        assert_eq!(file_name("C:/Games/rally.exe"), "rally.exe");
-        assert_eq!(file_name("C:rally.exe"), "rally.exe");
-        assert_eq!(file_name("rally.exe"), "rally.exe");
-        assert_eq!(extension(r"C:\a\.exe"), ".exe");
-        assert_eq!(extension(r"C:\a.b\c"), "");
-        assert_eq!(extension(r"C:\a\b."), "");
-    }
-
-    #[test]
-    fn qualified_api_rejects_relative_input() {
-        assert_eq!(
-            normalize_qualified_executable_path("game.exe"),
-            Err(PathError::NotFullyQualified)
-        );
-        assert_eq!(
-            normalize_qualified_executable_path("   "),
-            Err(PathError::Required)
-        );
-        assert_eq!(
-            normalize_qualified_executable_path(r"C:\Games\..\game.exe").as_deref(),
-            Ok(r"C:\game.exe")
-        );
+        assert_eq!(file_name(""), "");
     }
 }

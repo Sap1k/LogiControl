@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! The per-user profile store (`profiles.v1.json`), ported from the legacy
-//! `BrokerProfileStore`.
+//! The per-user profile store (`profiles.v2.json`).
 //!
 //! # Locking
 //!
@@ -20,13 +19,13 @@
 
 use crate::alias::alias_hashes;
 use crate::document::{
-    self, Document, MAX_ALIAS_HASHES, MAX_NAME_UNITS, MAX_PRODUCT_UNITS, MAX_PROFILES_PER_WHEEL,
-    MAX_RECENT_APPLICATIONS, MAX_STORE_BYTES, MAX_WHEELS, ProfileRecord, RecentRecord, WheelRecord,
+    self, Document, MAX_ALIAS_HASHES, MAX_NAME_CHARS, MAX_PRODUCT_CHARS, MAX_PROFILES_PER_WHEEL,
+    MAX_RECENT_APPLICATIONS, MAX_STORE_BYTES, MAX_WHEELS, ProfileRecord, WheelRecord,
+    to_stored_precision,
 };
 use crate::fsio::{self, ReadOutcome};
-use crate::json::to_ticks_precision;
-use crate::path::{PathError, file_name, normalize_qualified_executable_path};
-use crate::text::{compare_ordinal_ignore_case, dotnet_trim, eq_ordinal_ignore_case, utf16_len};
+use crate::path::{PathError, file_name, normalize_executable_path, same_executable};
+use crate::text::char_len;
 use crate::{IdGenerator, StoreError, WallClock};
 use logicontrol_common::{ConfigurationId, DiagnosticSink, Severity};
 use logicontrol_protocol::catalog::{TuningValidationError, definition, validate_tuning};
@@ -84,7 +83,7 @@ pub struct StoreWarning {
 pub struct Resolution {
     pub configuration_id: ConfigurationId,
     /// `Conflicting` when the aliases match more than one saved wheel; the
-    /// lowest configuration ID (in .NET `Guid` order) is returned and nothing
+    /// lowest configuration ID (`Uuid` order) is returned and nothing
     /// is changed. Callers must treat a conflicting wheel as read-only.
     pub identity_status: WheelIdentityStatus,
     pub default_settings: WheelTuningSettings,
@@ -108,7 +107,7 @@ pub struct WheelConfigurationInfo {
 enum Commit {
     /// Nothing changed.
     None,
-    /// Publish in memory without writing (legacy display-name refresh).
+    /// Publish in memory without writing (a display-name refresh).
     MemoryOnly,
     /// Write to disk, then publish.
     Save,
@@ -285,27 +284,27 @@ fn check_profile_fields(
     issues: &mut Vec<ValidationIssue>,
 ) -> Option<CheckedProfile> {
     let before = issues.len();
-    let name = dotnet_trim(name);
+    let name = name.trim();
     if name.is_empty() {
         issues.push(issue(
             F_NAME,
             ErrorKind::NameRequired,
             "A profile name is required.",
         ));
-    } else if utf16_len(name) > MAX_NAME_UNITS {
-        issues.push(text_too_long(F_NAME, MAX_NAME_UNITS));
+    } else if char_len(name) > MAX_NAME_CHARS {
+        issues.push(text_too_long(F_NAME, MAX_NAME_CHARS));
     }
-    let path = normalize_qualified_executable_path(executable_path);
+    let path = normalize_executable_path(executable_path);
     if let Err(error) = &path {
         issues.push(path_issue(error));
     }
-    let product_name = dotnet_trim(product_name);
-    if utf16_len(product_name) > MAX_PRODUCT_UNITS {
-        issues.push(text_too_long(F_PRODUCT, MAX_PRODUCT_UNITS));
+    let product_name = product_name.trim();
+    if char_len(product_name) > MAX_PRODUCT_CHARS {
+        issues.push(text_too_long(F_PRODUCT, MAX_PRODUCT_CHARS));
     }
-    let publisher = dotnet_trim(publisher);
-    if utf16_len(publisher) > MAX_PRODUCT_UNITS {
-        issues.push(text_too_long(F_PUBLISHER, MAX_PRODUCT_UNITS));
+    let publisher = publisher.trim();
+    if char_len(publisher) > MAX_PRODUCT_CHARS {
+        issues.push(text_too_long(F_PUBLISHER, MAX_PRODUCT_CHARS));
     }
     if let Some(model) = model {
         check_settings(model, settings, issues);
@@ -322,20 +321,20 @@ fn check_profile_fields(
 }
 
 fn find_wheel(document: &Document, id: ConfigurationId) -> Option<&WheelRecord> {
-    document.wheels.iter().find(|w| w.configuration_id == id.0)
+    document.wheels.iter().find(|w| w.configuration_id == id)
 }
 
 fn find_wheel_mut(document: &mut Document, id: ConfigurationId) -> Option<&mut WheelRecord> {
     document
         .wheels
         .iter_mut()
-        .find(|w| w.configuration_id == id.0)
+        .find(|w| w.configuration_id == id)
 }
 
-fn to_profile_info(wheel: Uuid, profile: &ProfileRecord) -> GameProfileInfo {
+fn to_profile_info(wheel: ConfigurationId, profile: &ProfileRecord) -> GameProfileInfo {
     GameProfileInfo {
         id: profile.id,
-        wheel_configuration_id: ConfigurationId(wheel),
+        wheel_configuration_id: wheel,
         name: profile.name.clone(),
         executable_path: profile.executable_path.clone(),
         product_name: profile.product_name.clone(),
@@ -347,16 +346,16 @@ fn to_profile_info(wheel: Uuid, profile: &ProfileRecord) -> GameProfileInfo {
     }
 }
 
-/// Profiles ordered by name with `StringComparer.OrdinalIgnoreCase` (stable).
+/// Profiles ordered by lowercase name (stable).
 fn sorted_profiles(wheel: &WheelRecord) -> Vec<&ProfileRecord> {
     let mut profiles: Vec<&ProfileRecord> = wheel.profiles.iter().collect();
-    profiles.sort_by(|a, b| compare_ordinal_ignore_case(&a.name, &b.name));
+    profiles.sort_by_cached_key(|profile| profile.name.to_lowercase());
     profiles
 }
 
 fn to_profile_set(wheel: &WheelRecord) -> WheelProfileSet {
     WheelProfileSet {
-        wheel_configuration_id: ConfigurationId(wheel.configuration_id),
+        wheel_configuration_id: wheel.configuration_id,
         model: wheel.model,
         wheel_display_name: wheel.display_name.clone(),
         default_settings: wheel.default_settings,
@@ -380,7 +379,7 @@ fn has_identity_conflict(document: &Document, wheel: &WheelRecord) -> bool {
 }
 
 fn check_display_name(display_name: &str) -> Result<String, StoreError> {
-    let trimmed = dotnet_trim(display_name);
+    let trimmed = display_name.trim();
     if trimmed.is_empty() {
         return Err(StoreError::new(
             ResultCode::InvalidArgument,
@@ -389,12 +388,12 @@ fn check_display_name(display_name: &str) -> Result<String, StoreError> {
             "A wheel display name is required.",
         ));
     }
-    if utf16_len(trimmed) > MAX_NAME_UNITS {
+    if char_len(trimmed) > MAX_NAME_CHARS {
         return Err(StoreError::new(
             ResultCode::InvalidArgument,
             ErrorKind::TextTooLong,
             Some(F_DISPLAY_NAME),
-            format!("Text cannot exceed {MAX_NAME_UNITS} characters."),
+            format!("Text cannot exceed {MAX_NAME_CHARS} characters."),
         ));
     }
     Ok(trimmed.to_owned())
@@ -409,7 +408,7 @@ fn wheel_limit() -> StoreError {
     )
 }
 
-/// `Some(nil)` is treated like `None` (the legacy `Guid.Empty` meant "create").
+/// `Some(nil)` is treated like `None`.
 fn requested_id(request: &UpsertProfileRequest) -> Option<Uuid> {
     request.id.filter(|id| !id.is_nil())
 }
@@ -460,16 +459,17 @@ fn load_candidate(path: &Path) -> Candidate {
 
 impl ProfileStore {
     /// Name of the store file inside the store directory.
-    pub const FILE_NAME: &'static str = "profiles.v1.json";
+    pub const FILE_NAME: &'static str = "profiles.v2.json";
 
     /// Opens (or starts) the store in `directory`. The caller resolves the
     /// directory (normally `%LOCALAPPDATA%\LogiControl`); this crate never does.
     ///
-    /// Loading follows the legacy order: `profiles.v1.json`, then
-    /// `profiles.v1.json.bak` when the primary is missing or unreadable. A
-    /// file that exists but cannot be loaded (corrupt JSON, wrong shape,
-    /// larger than 4 MiB, unsupported `schemaVersion`, or rejected by the
-    /// legacy validation) is moved aside as `<name>.corrupt-<UTC stamp>` and
+    /// Loads `profiles.v2.json`, then `profiles.v2.json.bak` when the primary
+    /// is missing or unreadable. Any other file (in particular a legacy
+    /// `profiles.v1.json`) is ignored and never touched. A file that exists
+    /// but cannot be loaded (corrupt JSON, wrong shape, larger than 4 MiB,
+    /// unsupported `schemaVersion`, or rejected by
+    /// [`document::validate`]) is moved aside as `<name>.corrupt-<UTC stamp>` and
     /// reported through [`ProfileStore::store_warning`] and the diagnostic
     /// sink; it is never overwritten. When neither file loads, the store
     /// starts empty.
@@ -608,7 +608,7 @@ impl ProfileStore {
         })
     }
 
-    /// Full path of `profiles.v1.json`.
+    /// Full path of `profiles.v2.json`.
     pub fn storage_path(&self) -> &Path {
         &self.path
     }
@@ -633,7 +633,7 @@ impl ProfileStore {
     }
 
     fn now(&self) -> OffsetDateTime {
-        to_ticks_precision(self.options.clock.now())
+        to_stored_precision(self.options.clock.now())
     }
 
     /// Runs a mutation on a copy of the document. The copy is written (for
@@ -650,8 +650,9 @@ impl ProfileStore {
             Commit::None => {}
             Commit::MemoryOnly => self.publish(next),
             Commit::Save => {
-                fsio::atomic_save(&self.path, &document::to_bytes(&next))
-                    .map_err(|error| write_failed(&error))?;
+                let bytes = document::to_bytes(&next)
+                    .map_err(|error| write_failed(&std::io::Error::other(error)))?;
+                fsio::atomic_save(&self.path, &bytes).map_err(|error| write_failed(&error))?;
                 self.publish(next);
             }
         }
@@ -669,7 +670,7 @@ impl ProfileStore {
             .wheels
             .iter()
             .map(|wheel| WheelConfigurationInfo {
-                configuration_id: ConfigurationId(wheel.configuration_id),
+                configuration_id: wheel.configuration_id,
                 model: wheel.model,
                 version_number: wheel.version_number,
                 display_name: wheel.display_name.clone(),
@@ -685,8 +686,7 @@ impl ProfileStore {
             .find(|info| info.configuration_id == wheel)
     }
 
-    /// Finds or creates the configuration for a connected wheel, as the legacy
-    /// `ResolveWheelConfiguration`.
+    /// Finds or creates the configuration for a connected wheel.
     ///
     /// Aliases are filtered (blank dropped, first 32), hashed and
     /// de-duplicated. A saved wheel matches when model and revision are equal
@@ -705,10 +705,10 @@ impl ProfileStore {
         let hashes = alias_hashes(aliases);
         self.mutate(|document| {
             let matches: Vec<usize> = if hashes.is_empty() {
-                // Legacy created a new configuration on every connect of a
-                // wheel without usable aliases, filling the 64-wheel limit.
-                // Reuse the single alias-less configuration of the same model
-                // and revision instead; with several, it is a conflict.
+                // A wheel without usable aliases reuses the alias-less
+                // configuration of the same model and revision (with
+                // several, it is a conflict) instead of creating a new one
+                // on every connect.
                 document
                     .wheels
                     .iter()
@@ -734,8 +734,7 @@ impl ProfileStore {
                     .collect()
             };
             if let Some(&first) = matches.first() {
-                // `OrderBy(ConfigurationId).First()`: stable, .NET Guid order
-                // (equal to big-endian byte order, which `Uuid` compares).
+                // The lowest ID wins (first in file order on a tie).
                 let selected = matches.iter().copied().fold(first, |best, index| {
                     if document.wheels[index].configuration_id
                         < document.wheels[best].configuration_id
@@ -749,7 +748,7 @@ impl ProfileStore {
                 if matches.len() > 1 {
                     return Ok((
                         Resolution {
-                            configuration_id: ConfigurationId(wheel.configuration_id),
+                            configuration_id: wheel.configuration_id,
                             identity_status: WheelIdentityStatus::Conflicting,
                             default_settings: wheel.default_settings,
                             created: false,
@@ -778,7 +777,7 @@ impl ProfileStore {
                 };
                 return Ok((
                     Resolution {
-                        configuration_id: ConfigurationId(wheel.configuration_id),
+                        configuration_id: wheel.configuration_id,
                         identity_status: WheelIdentityStatus::Confirmed,
                         default_settings: wheel.default_settings,
                         created: false,
@@ -790,7 +789,7 @@ impl ProfileStore {
             if document.wheels.len() >= MAX_WHEELS {
                 return Err(wheel_limit());
             }
-            let id = self.options.ids.new_id();
+            let id = ConfigurationId(self.options.ids.new_id());
             document.wheels.push(WheelRecord {
                 configuration_id: id,
                 model,
@@ -802,7 +801,7 @@ impl ProfileStore {
             });
             Ok((
                 Resolution {
-                    configuration_id: ConfigurationId(id),
+                    configuration_id: id,
                     identity_status: WheelIdentityStatus::Confirmed,
                     default_settings: WheelTuningSettings::DEFAULT,
                     created: true,
@@ -813,7 +812,7 @@ impl ProfileStore {
     }
 
     /// Creates a configuration with a caller-chosen ID if it does not exist
-    /// (the legacy `GetOrCreateWheel`, used for the synthetic fake-HID wheel).
+    /// (used for the synthetic fake-HID wheel).
     /// Returns true when it was created (and saved). An existing
     /// configuration is left unchanged.
     pub fn ensure_wheel(
@@ -839,7 +838,7 @@ impl ProfileStore {
                 return Err(wheel_limit());
             }
             document.wheels.push(WheelRecord {
-                configuration_id: wheel.0,
+                configuration_id: wheel,
                 model,
                 version_number: 0,
                 display_name,
@@ -852,7 +851,7 @@ impl ProfileStore {
     }
 
     /// The wheel's default tuning and its profiles sorted by name
-    /// (ordinal, case-insensitive). `WheelNotFound` for an unknown wheel.
+    /// (case-insensitive, by lowercase). `WheelNotFound` for an unknown wheel.
     pub fn profiles(&self, wheel: ConfigurationId) -> Result<WheelProfileSet, StoreError> {
         let document = self.snapshot();
         find_wheel(&document, wheel)
@@ -908,8 +907,7 @@ impl ProfileStore {
         }
         if let Some(checked) = &checked {
             let duplicate = wheel.profiles.iter().any(|p| {
-                Some(p.id) != id
-                    && eq_ordinal_ignore_case(&p.executable_path, &checked.executable_path)
+                Some(p.id) != id && same_executable(&p.executable_path, &checked.executable_path)
             });
             if duplicate {
                 issues.push(issue(
@@ -1047,7 +1045,7 @@ impl ProfileStore {
             let index = document
                 .wheels
                 .iter()
-                .position(|w| w.configuration_id == wheel.0)
+                .position(|w| w.configuration_id == wheel)
                 .ok_or_else(wheel_not_found)?;
             document.wheels.remove(index);
             Ok(((), Commit::Save))
@@ -1056,33 +1054,33 @@ impl ProfileStore {
 
     /// The profile for `executable_path` on `wheel` and its runtime gains.
     /// `None` for an unknown wheel, no matching profile, or a path that is not
-    /// a fully qualified `.exe` path. Matching is ordinal, case-insensitive on
+    /// a fully qualified `.exe` path. Matching is case-insensitive on
     /// the normalised path. Does not mark the profile used.
     pub fn resolve_for_executable(
         &self,
         wheel: ConfigurationId,
         executable_path: &str,
     ) -> Option<(GameProfileInfo, RuntimeSettings)> {
-        let normalized = normalize_qualified_executable_path(executable_path).ok()?;
+        let normalized = normalize_executable_path(executable_path).ok()?;
         let document = self.snapshot();
         let wheel = find_wheel(&document, wheel)?;
         let profile = wheel
             .profiles
             .iter()
-            .find(|p| eq_ordinal_ignore_case(&p.executable_path, &normalized))?;
+            .find(|p| same_executable(&p.executable_path, &normalized))?;
         let settings = profile.settings.to_runtime_settings()?;
         Some((to_profile_info(wheel.configuration_id, profile), settings))
     }
 
     /// Sets the profile's `lastUsedAt` to `when` (100 ns precision) and saves.
-    /// An unknown wheel or profile is ignored, as in the legacy store.
+    /// An unknown wheel or profile is ignored.
     pub fn mark_used(
         &self,
         wheel: ConfigurationId,
         profile: Uuid,
         when: OffsetDateTime,
     ) -> Result<(), StoreError> {
-        let when = to_ticks_precision(when);
+        let when = to_stored_precision(when);
         self.mutate(|document| {
             let Some(record) = find_wheel_mut(document, wheel)
                 .and_then(|w| w.profiles.iter_mut().find(|p| p.id == profile))
@@ -1094,7 +1092,7 @@ impl ProfileStore {
         })
     }
 
-    /// Exports the wheel's profiles in name order, as the legacy UI did. With
+    /// Exports the wheel's profiles in name order. With
     /// `include_paths` false the path is empty and only the file name is kept.
     pub fn export_profiles(
         &self,
@@ -1205,7 +1203,7 @@ impl ProfileStore {
                 };
                 if seen_paths
                     .iter()
-                    .any(|p| eq_ordinal_ignore_case(p, &checked.executable_path))
+                    .any(|p| same_executable(p, &checked.executable_path))
                 {
                     rejected += 1;
                     entries.push(reject(
@@ -1219,9 +1217,10 @@ impl ProfileStore {
                     continue;
                 }
                 seen_paths.push(checked.executable_path.clone());
-                let existing = wheel.profiles.iter().position(|p| {
-                    eq_ordinal_ignore_case(&p.executable_path, &checked.executable_path)
-                });
+                let existing = wheel
+                    .profiles
+                    .iter()
+                    .position(|p| same_executable(&p.executable_path, &checked.executable_path));
                 let action = match (existing, request.conflict) {
                     (Some(_), ImportConflictPolicy::Skip) => ImportAction::Skip,
                     (Some(_), ImportConflictPolicy::Replace) => ImportAction::Replace,
@@ -1304,10 +1303,9 @@ impl ProfileStore {
         })
     }
 
-    /// Remembers that a provider ran `executable_path`, as the legacy
-    /// `RecordApplication`: the path must be a fully qualified `.exe` path;
-    /// product name and publisher are trimmed and limited to 256 UTF-16
-    /// units; the entry's `lastSeenAt` becomes now; the list is ordered newest
+    /// Remembers that a provider ran `executable_path`: the path must be a
+    /// fully qualified `.exe` path; product name and publisher are trimmed and
+    /// limited to 256 characters; the entry's `lastSeenAt` becomes now; the list is ordered newest
     /// first (stable) and capped at 50.
     pub fn record_application(
         &self,
@@ -1315,29 +1313,29 @@ impl ProfileStore {
         product_name: &str,
         publisher: &str,
     ) -> Result<(), StoreError> {
-        let normalized = normalize_qualified_executable_path(executable_path)
+        let normalized = normalize_executable_path(executable_path)
             .map_err(|error| StoreError::from(path_issue(&error)))?;
-        let product_name = dotnet_trim(product_name);
-        if utf16_len(product_name) > MAX_PRODUCT_UNITS {
-            return Err(text_too_long(F_PRODUCT, MAX_PRODUCT_UNITS).into());
+        let product_name = product_name.trim();
+        if char_len(product_name) > MAX_PRODUCT_CHARS {
+            return Err(text_too_long(F_PRODUCT, MAX_PRODUCT_CHARS).into());
         }
-        let publisher = dotnet_trim(publisher);
-        if utf16_len(publisher) > MAX_PRODUCT_UNITS {
-            return Err(text_too_long(F_PUBLISHER, MAX_PRODUCT_UNITS).into());
+        let publisher = publisher.trim();
+        if char_len(publisher) > MAX_PRODUCT_CHARS {
+            return Err(text_too_long(F_PUBLISHER, MAX_PRODUCT_CHARS).into());
         }
         let now = self.now();
         self.mutate(|document| {
             let recent = &mut document.recent_applications;
             match recent
                 .iter_mut()
-                .find(|app| eq_ordinal_ignore_case(&app.executable_path, &normalized))
+                .find(|app| same_executable(&app.executable_path, &normalized))
             {
                 Some(app) => {
                     app.product_name = product_name.to_owned();
                     app.publisher = publisher.to_owned();
                     app.last_seen_at = now;
                 }
-                None => recent.push(RecentRecord {
+                None => recent.push(RecentApplicationInfo {
                     executable_path: normalized.clone(),
                     product_name: product_name.to_owned(),
                     publisher: publisher.to_owned(),
@@ -1353,7 +1351,7 @@ impl ProfileStore {
     /// Recent applications, newest first.
     pub fn recent_applications(&self) -> Vec<RecentApplicationInfo> {
         let document = self.snapshot();
-        let mut apps: Vec<&RecentRecord> = document.recent_applications.iter().collect();
+        let mut apps: Vec<&RecentApplicationInfo> = document.recent_applications.iter().collect();
         apps.sort_by_key(|app| std::cmp::Reverse(app.last_seen_at));
         apps.into_iter()
             .map(|app| RecentApplicationInfo {

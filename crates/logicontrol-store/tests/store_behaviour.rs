@@ -20,12 +20,6 @@ use std::path::Path;
 use std::sync::Arc;
 use time::macros::datetime;
 
-const SAMPLE_DFGT: &str = "3c6a7f2e-9b1d-4e58-a1c4-5d2e8f0b7a13";
-
-fn sample_bytes() -> Vec<u8> {
-    std::fs::read(fixture("profiles.v1.sample.json")).unwrap()
-}
-
 fn dfgt(store: &ProfileStore, dir: &Path) -> ConfigurationId {
     let _ = dir;
     let id = wheel_id(1);
@@ -71,9 +65,9 @@ fn quarantine_case(content: &[u8], expected_kind: ErrorKind) {
     assert!(!store_file(dir.path()).exists(), "primary moved aside");
     assert_eq!(
         file_names(dir.path()),
-        vec!["profiles.v1.json.corrupt-20261128T101500Z".to_owned()]
+        vec!["profiles.v2.json.corrupt-20261128T101500Z".to_owned()]
     );
-    assert_preserved(dir.path(), content, "profiles.v1.json.corrupt-");
+    assert_preserved(dir.path(), content, "profiles.v2.json.corrupt-");
     assert!(
         h.diagnostics
             .entries()
@@ -82,14 +76,14 @@ fn quarantine_case(content: &[u8], expected_kind: ErrorKind) {
     );
     // Saving afterwards never touches the preserved file.
     dfgt(&store, dir.path());
-    assert_preserved(dir.path(), content, "profiles.v1.json.corrupt-");
+    assert_preserved(dir.path(), content, "profiles.v2.json.corrupt-");
     // A second quarantine at the same second does not overwrite the first.
     std::fs::write(store_file(dir.path()), b"also bad").unwrap();
-    std::fs::remove_file(dir.path().join("profiles.v1.json.bak")).ok();
+    std::fs::remove_file(dir.path().join("profiles.v2.json.bak")).ok();
     let again = h.open(dir.path());
     assert!(again.store_warning().is_some());
-    assert_preserved(dir.path(), content, "profiles.v1.json.corrupt-");
-    assert_preserved(dir.path(), b"also bad", "profiles.v1.json.corrupt-");
+    assert_preserved(dir.path(), content, "profiles.v2.json.corrupt-");
+    assert_preserved(dir.path(), b"also bad", "profiles.v2.json.corrupt-");
 }
 
 #[test]
@@ -108,14 +102,14 @@ fn oversize_file_is_quarantined() {
 fn future_schema_is_quarantined_as_unsupported() {
     // A newer layout is reported as unsupported, not corrupt.
     quarantine_case(
-        br#"{"schemaVersion":2,"wheels":{"new":"layout"}}"#,
+        br#"{"schemaVersion":3,"wheels":{"new":"layout"}}"#,
         ErrorKind::StoreSchemaUnsupported,
     );
 }
 
 #[test]
 fn validation_failure_is_quarantined() {
-    let text = String::from_utf8(sample_bytes())
+    let text = String::from_utf8(sample_store_bytes())
         .unwrap()
         .replace("\"rangeDegrees\": 540", "\"rangeDegrees\": 5000");
     quarantine_case(text.as_bytes(), ErrorKind::StoreCorrupt);
@@ -125,40 +119,44 @@ fn validation_failure_is_quarantined() {
 fn corrupt_primary_with_good_backup_loads_backup_and_keeps_primary() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(store_file(dir.path()), b"garbage").unwrap();
-    std::fs::write(dir.path().join("profiles.v1.json.bak"), sample_bytes()).unwrap();
+    std::fs::write(
+        dir.path().join("profiles.v2.json.bak"),
+        sample_store_bytes(),
+    )
+    .unwrap();
     let h = Harness::new();
     let store = h.open(dir.path());
     assert_eq!(store.wheel_configurations().len(), 2);
     let warning = store.store_warning_detail().unwrap();
     assert_eq!(warning.kind, ErrorKind::StoreCorrupt);
     assert!(warning.message.contains("backup"));
-    assert_preserved(dir.path(), b"garbage", "profiles.v1.json.corrupt-");
+    assert_preserved(dir.path(), b"garbage", "profiles.v2.json.corrupt-");
     // The good backup is untouched by the first save (a plain move creates the primary).
     store
         .ensure_wheel(wheel_id(7), WheelModel::G25, "G25")
         .unwrap();
     assert_eq!(
-        std::fs::read(dir.path().join("profiles.v1.json.bak")).unwrap(),
-        sample_bytes()
+        std::fs::read(dir.path().join("profiles.v2.json.bak")).unwrap(),
+        sample_store_bytes()
     );
-    assert_preserved(dir.path(), b"garbage", "profiles.v1.json.corrupt-");
+    assert_preserved(dir.path(), b"garbage", "profiles.v2.json.corrupt-");
 }
 
 #[test]
 fn both_corrupt_are_both_quarantined() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(store_file(dir.path()), b"bad primary").unwrap();
-    std::fs::write(dir.path().join("profiles.v1.json.bak"), b"bad backup").unwrap();
+    std::fs::write(dir.path().join("profiles.v2.json.bak"), b"bad backup").unwrap();
     let store = Harness::new().open(dir.path());
     assert!(store.wheel_configurations().is_empty());
     assert_eq!(store.store_warning_detail().unwrap().preserved.len(), 2);
-    assert_preserved(dir.path(), b"bad primary", "profiles.v1.json.corrupt-");
-    assert_preserved(dir.path(), b"bad backup", "profiles.v1.json.bak.corrupt-");
+    assert_preserved(dir.path(), b"bad primary", "profiles.v2.json.corrupt-");
+    assert_preserved(dir.path(), b"bad backup", "profiles.v2.json.bak.corrupt-");
     store
         .ensure_wheel(wheel_id(1), WheelModel::G27, "G27")
         .unwrap();
-    assert_preserved(dir.path(), b"bad primary", "profiles.v1.json.corrupt-");
-    assert_preserved(dir.path(), b"bad backup", "profiles.v1.json.bak.corrupt-");
+    assert_preserved(dir.path(), b"bad primary", "profiles.v2.json.corrupt-");
+    assert_preserved(dir.path(), b"bad backup", "profiles.v2.json.bak.corrupt-");
 }
 
 #[test]
@@ -167,7 +165,11 @@ fn missing_primary_falls_back_to_backup_silently_and_new_store_is_empty() {
     let empty = Harness::new().open(dir.path());
     assert!(empty.store_warning().is_none());
     assert!(file_names(dir.path()).is_empty(), "opening writes nothing");
-    std::fs::write(dir.path().join("profiles.v1.json.bak"), sample_bytes()).unwrap();
+    std::fs::write(
+        dir.path().join("profiles.v2.json.bak"),
+        sample_store_bytes(),
+    )
+    .unwrap();
     let store = Harness::new().open(dir.path());
     assert!(store.store_warning().is_none());
     assert_eq!(store.wheel_configurations().len(), 2);
@@ -486,8 +488,8 @@ fn upsert_timestamps_ordering_and_delete() {
         .collect();
     assert_eq!(names, ["Alpha", "beta", "GAMMA"]);
     let alpha = store.resolve_for_executable(wheel, r"C:\A.EXE").unwrap().0;
-    // Stored with .NET's 100 ns precision.
-    assert_eq!(alpha.created_at, datetime!(2026-11-28 10:16:00.1234567 UTC));
+    // Stored with microsecond precision.
+    assert_eq!(alpha.created_at, datetime!(2026-11-28 10:16:00.123456 UTC));
 
     store
         .mark_used(wheel, alpha.id, datetime!(2026-11-29 08:00:00 UTC))
@@ -1036,13 +1038,13 @@ fn recent_applications_cap_at_50_newest_first() {
 }
 
 #[test]
-fn names_are_limited_in_utf16_units_with_non_bmp_characters() {
+fn names_are_limited_in_characters_with_non_bmp_characters() {
     let dir = tempfile::tempdir().unwrap();
     let store = Harness::new().open(dir.path());
     let wheel = dfgt(&store, dir.path());
-    // 126 ASCII + one astral character (2 UTF-16 units) = 128 units, 127 chars.
-    let at_limit = format!("{}🚗", "a".repeat(126));
-    let over = format!("{}🚗", "a".repeat(127));
+    // 127 ASCII + one astral character = 128 characters.
+    let at_limit = format!("{}🚗", "a".repeat(127));
+    let over = format!("{}🚗", "a".repeat(128));
     assert!(
         store
             .validate_profile(&request(
@@ -1080,111 +1082,316 @@ fn names_are_limited_in_utf16_units_with_non_bmp_characters() {
     );
 }
 
-// ------------------------------------------------------------ tolerant reading
+// ------------------------------------------------------------ v2 file format
+
+/// The model's JSON form as the protocol crate serialises it.
+fn model_json(model: WheelModel) -> serde_json::Value {
+    serde_json::to_value(model).unwrap()
+}
 
 #[test]
-fn tolerant_reading_of_legacy_variants() {
+fn golden_file_shape_for_a_small_store() {
     let dir = tempfile::tempdir().unwrap();
-    let json = format!(
-        r#"{{
-  "SchemaVersion": "1",
-  "futureTopLevel": {{"a": [1, 2]}},
-  "Wheels": [
-    {{
-      "ConfigurationID": "{SAMPLE_DFGT}",
-      "MODEL": "2",
-      "versionNumber": "4865",
-      "displayName": "DFGT",
-      "unknown": true,
-      "Profiles": [
-        {{
-          "Id": "11111111-2222-4333-8444-555555555501",
-          "Name": "Rally",
-          "ExecutablePath": "C:\\Games\\rally.exe",
-          "Settings": {{"RangeDegrees": "540", "masterPercent": 50, "periodicPercent": 50,
-                       "springPercent": 50, "damperPercent": 50, "frictionPercent": 50,
-                       "idleAutocenterPercent": 0, "softStopEnabled": true, "softStopPercent": "30"}},
-          "CreatedAt": "2026-03-01T12:00:00+01:00"
-        }}
-      ]
-    }}
-  ]
-}}"#
-    );
-    std::fs::write(store_file(dir.path()), json).unwrap();
     let store = Harness::new().open(dir.path());
-    assert!(
-        store.store_warning().is_none(),
-        "{:?}",
-        store.store_warning()
+    let wheel = store
+        .resolve_wheel(
+            WheelModel::DrivingForceGT,
+            0x1326,
+            "Driving Force GT",
+            &["container:ABC".into()],
+        )
+        .unwrap()
+        .configuration_id;
+    let mut r = request(
+        wheel,
+        "Rally",
+        r"C:\Games\rally.exe",
+        WheelTuningSettings::DEFAULT,
     );
-    let wheel = ConfigurationId(SAMPLE_DFGT.parse().unwrap());
-    let set = store.profiles(wheel).unwrap();
-    assert_eq!(set.model, WheelModel::DrivingForceGT);
-    // Missing defaultSettings: the legacy class initialiser's default.
-    assert_eq!(set.default_settings, WheelTuningSettings::DEFAULT);
-    let profile = &set.profiles[0];
-    assert_eq!(profile.settings.range_degrees, 540);
-    assert_eq!(profile.product_name, "");
-    // Missing updatedAt: default(DateTimeOffset).
-    assert_eq!(profile.updated_at.year(), 1);
-    assert_eq!(profile.last_used_at, None);
-    assert!(
-        store.recent_applications().is_empty(),
-        "missing collection is empty"
-    );
-    // Saved back in the canonical form (camelCase, offsets kept).
+    r.product_name = "Rally Game".into();
+    r.publisher = "Studio".into();
+    store.upsert_profile(&r).unwrap();
     store
-        .mark_used(wheel, profile.id, datetime!(2026-04-01 00:00:00 UTC))
+        .record_application(r"C:\Games\rally.exe", "Rally Game", "Studio")
         .unwrap();
+
+    let written: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(store_file(dir.path())).unwrap()).unwrap();
+    let settings = serde_json::json!({
+        "rangeDegrees": 900, "masterPercent": 100, "periodicPercent": 100,
+        "springPercent": 100, "damperPercent": 100, "frictionPercent": 100,
+        "idleAutocenterPercent": 0, "softStopEnabled": true, "softStopPercent": 30
+    });
+    let expected = serde_json::json!({
+        "schemaVersion": 2,
+        "wheels": [{
+            "configurationId": "10000000-0000-4000-8000-000000000001",
+            "model": model_json(WheelModel::DrivingForceGT),
+            "versionNumber": 4902,
+            "displayName": "Driving Force GT",
+            "aliasHashes": [logicontrol_store::hash_alias("container:abc")],
+            "defaultSettings": settings,
+            "profiles": [{
+                "id": "10000000-0000-4000-8000-000000000002",
+                "name": "Rally",
+                "executablePath": "C:\\Games\\rally.exe",
+                "productName": "Rally Game",
+                "publisher": "Studio",
+                "settings": settings,
+                "createdAt": "2026-11-28T10:15:00Z",
+                "updatedAt": "2026-11-28T10:15:00Z",
+                "lastUsedAt": null
+            }]
+        }],
+        "recentApplications": [{
+            "executablePath": "C:\\Games\\rally.exe",
+            "productName": "Rally Game",
+            "publisher": "Studio",
+            "lastSeenAt": "2026-11-28T10:15:00Z"
+        }]
+    });
+    assert_eq!(written, expected);
     let text = std::fs::read_to_string(store_file(dir.path())).unwrap();
-    assert!(text.contains("\"createdAt\": \"2026-03-01T12:00:00+01:00\""));
-    assert!(text.contains("\"updatedAt\": \"0001-01-01T00:00:00+00:00\""));
-    assert!(text.contains("\"recentApplications\": []"));
+    assert!(text.starts_with("{\n  \"schemaVersion\": 2,\n  \"wheels\": ["));
+    assert!(!text.contains('\r'));
 }
 
 #[test]
-fn missing_settings_field_is_zero_and_rejects_the_file() {
-    // Inside a settings object an absent field is 0 (record-struct constructor),
-    // so rangeDegrees 0 fails validation, as in the legacy loader.
+fn legacy_v1_file_is_ignored_and_left_untouched() {
     let dir = tempfile::tempdir().unwrap();
-    let json = format!(
-        r#"{{"wheels":[{{"configurationId":"{SAMPLE_DFGT}","model":2,"defaultSettings":{{"masterPercent":100}}}}]}}"#
-    );
-    std::fs::write(store_file(dir.path()), json).unwrap();
+    let legacy = std::fs::read(fixture("profiles.v1.sample.json")).unwrap();
+    let v1 = dir.path().join("profiles.v1.json");
+    std::fs::write(&v1, &legacy).unwrap();
+    std::fs::write(dir.path().join("profiles.v1.json.bak"), &legacy).unwrap();
     let store = Harness::new().open(dir.path());
+    assert!(store.store_warning().is_none());
+    assert!(store.wheel_configurations().is_empty());
+    dfgt(&store, dir.path());
+    store
+        .upsert_profile(&request(
+            wheel_id(1),
+            "A",
+            r"C:\a.exe",
+            WheelTuningSettings::DEFAULT,
+        ))
+        .unwrap();
+    assert_eq!(std::fs::read(&v1).unwrap(), legacy);
     assert_eq!(
-        store.store_warning_detail().unwrap().kind,
-        ErrorKind::StoreCorrupt
+        std::fs::read(dir.path().join("profiles.v1.json.bak")).unwrap(),
+        legacy
+    );
+    assert_eq!(
+        file_names(dir.path()),
+        [
+            "profiles.v1.json",
+            "profiles.v1.json.bak",
+            "profiles.v2.json",
+            "profiles.v2.json.bak"
+        ]
     );
 }
 
 #[test]
-fn legacy_reject_rules_each_reject_the_whole_file() {
-    let base = String::from_utf8(sample_bytes()).unwrap();
-    let cases: Vec<(&str, String)> = vec![
-        ("null wheels", base.replacen("\"wheels\": [", "\"wheels\": null, \"x\": [", 1)),
-        ("unknown model", base.replacen("\"model\": 2", "\"model\": 7", 1)),
-        ("nil wheel id", base.replacen(SAMPLE_DFGT, "00000000-0000-0000-0000-000000000000", 1)),
-        ("short alias", base.replacen("3E8735ED0B16495769D10FAE3AFAD0361A358C5857853DA9636C1A00AAFBB121", "ABC", 1)),
-        ("relative path", base.replacen("C:\\\\Games\\\\Example\\\\rally.exe\",\r\n          \"productName", "rally.exe\",\r\n          \"productName", 1)),
-        ("non-normalised path", base.replacen("C:\\\\Games\\\\Circuit\\\\circuit.exe", "C:\\\\Games\\\\x\\\\..\\\\Circuit\\\\circuit.exe", 1)),
-        ("duplicate exe", base.replacen("C:\\\\Games\\\\Circuit\\\\circuit.exe", "c:\\\\games\\\\example\\\\RALLY.exe", 1)),
-        ("blank name", base.replacen("\"name\": \"Rally Example\"", "\"name\": \"  \"", 1)),
-        ("null wheel element", base.replacen("\"wheels\": [", "\"wheels\": [null,", 1)),
-        ("version out of range", base.replacen("\"versionNumber\": 4865", "\"versionNumber\": 70000", 1)),
-        ("null recent product", base.replacen("\"productName\": \"\",\r\n      \"publisher\": \"\",\r\n      \"lastSeenAt\": \"2026-03-01", "\"productName\": null,\r\n      \"publisher\": \"\",\r\n      \"lastSeenAt\": \"2026-03-01", 1)),
-        ("bad timestamp", base.replacen("2026-03-03T10:00:00+00:00", "yesterday", 1)),
+fn file_round_trip_restores_the_same_state() {
+    let dir = tempfile::tempdir().unwrap();
+    let h = Harness::new();
+    let store = h.open(dir.path());
+    store
+        .resolve_wheel(
+            WheelModel::G27,
+            7,
+            "G27",
+            &["parent:x".into(), "container:y".into()],
+        )
+        .unwrap();
+    let wheel = dfgt(&store, dir.path());
+    let mut r = request(
+        wheel,
+        "Kůň 🚗",
+        r"C:\Hry\Kůň\hra.exe",
+        WheelTuningSettings::DEFAULT,
+    );
+    r.settings.range_degrees = 540;
+    r.product_name = "Product \"quoted\" <x>".into();
+    let profile = store.upsert_profile(&r).unwrap();
+    h.clock.set(datetime!(2026-11-28 10:15:00.123456789 +02:00));
+    store
+        .mark_used(wheel, profile.id, datetime!(2026-12-01 08:00:00.5 -05:00))
+        .unwrap();
+    store
+        .record_application(r"C:\Hry\Kůň\hra.exe", "P", "Q")
+        .unwrap();
+    store
+        .set_wheel_default(&SetWheelDefaultRequest {
+            wheel_configuration_id: wheel,
+            settings: WheelTuningSettings {
+                master_percent: 55,
+                ..WheelTuningSettings::DEFAULT
+            },
+        })
+        .unwrap();
+
+    let reopened = h.open(dir.path());
+    assert!(reopened.store_warning().is_none());
+    assert_eq!(
+        reopened.wheel_configurations(),
+        store.wheel_configurations()
+    );
+    for info in store.wheel_configurations() {
+        assert_eq!(
+            reopened.profiles(info.configuration_id).unwrap(),
+            store.profiles(info.configuration_id).unwrap()
+        );
+    }
+    assert_eq!(reopened.recent_applications(), store.recent_applications());
+    // Timestamps keep their offset and microsecond precision.
+    assert_eq!(
+        reopened.recent_applications()[0].last_seen_at,
+        datetime!(2026-11-28 10:15:00.123456 +02:00)
+    );
+}
+
+fn sample_store_bytes() -> Vec<u8> {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Harness::new().open(dir.path());
+    let wheel = dfgt(&store, dir.path());
+    store
+        .resolve_wheel(
+            WheelModel::DrivingForcePro,
+            1,
+            "Driving Force Pro",
+            &["container:p".into()],
+        )
+        .unwrap();
+    store
+        .set_wheel_default(&SetWheelDefaultRequest {
+            wheel_configuration_id: wheel,
+            settings: WheelTuningSettings {
+                range_degrees: 540,
+                ..WheelTuningSettings::DEFAULT
+            },
+        })
+        .unwrap();
+    store
+        .upsert_profile(&request(
+            wheel,
+            "Rally",
+            r"C:\Games\rally.exe",
+            WheelTuningSettings::DEFAULT,
+        ))
+        .unwrap();
+    store
+        .record_application(r"C:\Games\rally.exe", "Rally", "")
+        .unwrap();
+    std::fs::read(store_file(dir.path())).unwrap()
+}
+
+#[test]
+fn each_validation_rule_rejects_the_whole_file() {
+    let base: serde_json::Value = serde_json::from_slice(&sample_store_bytes()).unwrap();
+    type Change = fn(&mut serde_json::Value);
+    let cases: Vec<(&str, Change)> = vec![
+        ("schemaVersion missing", |v| {
+            v.as_object_mut().unwrap().remove("schemaVersion");
+        }),
+        ("wheels null", |v| v["wheels"] = serde_json::Value::Null),
+        ("unknown model", |v| {
+            v["wheels"][0]["model"] = serde_json::json!("noSuchWheel")
+        }),
+        ("nil wheel id", |v| {
+            v["wheels"][0]["configurationId"] = "00000000-0000-0000-0000-000000000000".into()
+        }),
+        ("duplicate wheel id", |v| {
+            v["wheels"][1]["configurationId"] = v["wheels"][0]["configurationId"].clone()
+        }),
+        ("blank display name", |v| {
+            v["wheels"][0]["displayName"] = " ".into()
+        }),
+        ("short alias hash", |v| {
+            v["wheels"][1]["aliasHashes"][0] = "abc".into()
+        }),
+        ("upper-case alias hash", |v| {
+            let upper = v["wheels"][1]["aliasHashes"][0]
+                .as_str()
+                .unwrap()
+                .to_uppercase();
+            v["wheels"][1]["aliasHashes"][0] = upper.into()
+        }),
+        ("version out of range", |v| {
+            v["wheels"][0]["versionNumber"] = 70000.into()
+        }),
+        ("unsupported range", |v| {
+            v["wheels"][0]["defaultSettings"]["rangeDegrees"] = 5000.into()
+        }),
+        ("missing settings", |v| {
+            v["wheels"][0]["profiles"][0]
+                .as_object_mut()
+                .unwrap()
+                .remove("settings");
+        }),
+        ("blank name", |v| {
+            v["wheels"][0]["profiles"][0]["name"] = "  ".into()
+        }),
+        ("relative path", |v| {
+            v["wheels"][0]["profiles"][0]["executablePath"] = "rally.exe".into()
+        }),
+        ("non-normalised path", |v| {
+            v["wheels"][0]["profiles"][0]["executablePath"] = r"C:\Games\x\..\rally.exe".into()
+        }),
+        ("duplicate executable", |v| {
+            let mut copy = v["wheels"][0]["profiles"][0].clone();
+            copy["id"] = "20000000-0000-4000-8000-000000000009".into();
+            copy["executablePath"] = r"C:\GAMES\RALLY.EXE".into();
+            v["wheels"][0]["profiles"]
+                .as_array_mut()
+                .unwrap()
+                .push(copy);
+        }),
+        ("duplicate profile id", |v| {
+            let mut copy = v["wheels"][0]["profiles"][0].clone();
+            copy["executablePath"] = r"C:\Games\other.exe".into();
+            v["wheels"][0]["profiles"]
+                .as_array_mut()
+                .unwrap()
+                .push(copy);
+        }),
+        ("bad timestamp", |v| {
+            v["wheels"][0]["profiles"][0]["createdAt"] = "yesterday".into()
+        }),
+        ("bad recent path", |v| {
+            v["recentApplications"][0]["executablePath"] = "x".into()
+        }),
     ];
-    for (label, content) in cases {
-        assert_ne!(content, base, "{label}: substitution did not apply");
+    for (label, change) in cases {
+        let mut value = base.clone();
+        change(&mut value);
+        assert_ne!(value, base, "{label}: change did not apply");
+        let content = serde_json::to_vec_pretty(&value).unwrap();
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(store_file(dir.path()), &content).unwrap();
         let store = Harness::new().open(dir.path());
         assert!(store.store_warning().is_some(), "{label} was accepted");
         assert!(store.wheel_configurations().is_empty(), "{label}");
-        assert_preserved(dir.path(), content.as_bytes(), "profiles.v1.json.corrupt-");
+        assert_preserved(dir.path(), &content, "profiles.v2.json.corrupt-");
     }
+    // The unchanged sample loads.
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(store_file(dir.path()), sample_store_bytes()).unwrap();
+    assert!(Harness::new().open(dir.path()).store_warning().is_none());
+}
+
+#[test]
+fn unknown_properties_are_ignored_and_collections_default_to_empty() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        store_file(dir.path()),
+        br#"{"schemaVersion":2,"future":{"x":1}}"#,
+    )
+    .unwrap();
+    let store = Harness::new().open(dir.path());
+    assert!(store.store_warning().is_none());
+    assert!(store.wheel_configurations().is_empty());
+    assert!(store.recent_applications().is_empty());
 }
 
 // --------------------------------------------------------------- resolution
@@ -1225,7 +1432,7 @@ fn resolve_accumulates_aliases_and_wheels_without_aliases_are_reused() {
             .unwrap()
             .created
     );
-    // Fix: legacy created a fresh configuration on every resolve without usable aliases.
+    // A wheel without usable aliases reuses its alias-less configuration.
     let none = store
         .resolve_wheel(WheelModel::G25, 1, "G25", &["  ".into()])
         .unwrap();

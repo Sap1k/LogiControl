@@ -50,11 +50,7 @@ fn flood_keeps_ring_and_all_three_utf8_log_files_within_their_bounds() {
     let snapshot = buffer.snapshot();
     assert_eq!(snapshot.len(), 256);
     assert_eq!(snapshot[0].message, "latest event");
-    assert!(
-        snapshot
-            .iter()
-            .all(|e| e.message.encode_utf16().count() <= 512)
-    );
+    assert!(snapshot.iter().all(|e| e.message.chars().count() <= 512));
     let files = logs(dir.path());
     assert_eq!(files.len(), 3, "{files:?}");
     assert!(
@@ -92,8 +88,7 @@ fn rotation_happens_before_next_record_would_exceed_limit() {
 #[test]
 fn oversized_existing_logs_retain_bounded_tail_and_damaged_lines_do_not_hide_later_events() {
     let dir = tempfile::tempdir().unwrap();
-    // A record in the legacy .NET format (PascalCase, lower-case severity word).
-    let line = "\ncorrupt record\n{\"Timestamp\":\"2026-03-02T08:30:15+02:00\",\"Severity\":\"information\",\"Area\":\"test\",\"Message\":\"retained tail\"}\n";
+    let line = "\ncorrupt record\n{\"timestamp\":\"2026-03-02T08:30:15+02:00\",\"severity\":\"info\",\"area\":\"test\",\"message\":\"retained tail\"}\n";
     for i in 0..3 {
         let name = if i == 0 {
             "broker.log".to_owned()
@@ -135,7 +130,7 @@ fn unavailable_log_directory_does_not_discard_in_memory_events() {
 }
 
 #[test]
-fn log_lines_use_the_legacy_format() {
+fn log_lines_are_compact_serde_json() {
     let dir = tempfile::tempdir().unwrap();
     let buffer = buffer(Some(dir.path()));
     buffer.record(
@@ -147,8 +142,16 @@ fn log_lines_use_the_legacy_format() {
     let text = std::fs::read_to_string(dir.path().join("broker.log")).unwrap();
     assert_eq!(
         text,
-        "{\"Timestamp\":\"2026-11-28T10:15:00+00:00\",\"Severity\":\"Warning\",\"Area\":\"Hid\",\"Message\":\"Write \\u0022failed\\u0022 \\u003Cretry\\u003E \\u0026 continue \\u2014 caf\\u00E9\"}\n"
+        "{\"timestamp\":\"2026-11-28T10:15:00Z\",\"severity\":\"warning\",\"area\":\"Hid\",\"message\":\"Write \\\"failed\\\" <retry> & continue \u{2014} caf\u{e9}\"}\n"
     );
+    // A line in the old .NET format is skipped on load, not misread.
+    drop(buffer);
+    std::fs::write(
+        dir.path().join("broker.log"),
+        "{\"Timestamp\":\"2026-03-02T08:30:15+02:00\",\"Severity\":\"information\",\"Area\":\"t\",\"Message\":\"m\"}\n",
+    )
+    .unwrap();
+    assert!(self::buffer(Some(dir.path())).snapshot().is_empty());
 }
 
 #[test]
@@ -183,10 +186,10 @@ fn ring_wraps_and_pages_newest_first_with_severity_filter() {
 #[test]
 fn long_text_is_truncated_without_panicking() {
     let buffer = buffer(None);
-    buffer.add(Severity::Info, &"a".repeat(100), &"🚗".repeat(400));
+    buffer.add(Severity::Info, &"a".repeat(100), &"🚗".repeat(600));
     let entry = &buffer.snapshot()[0];
     assert_eq!(entry.area.len(), 64);
-    assert_eq!(entry.message.encode_utf16().count(), 512);
+    assert_eq!(entry.message.chars().count(), 512);
     buffer.add(Severity::Info, "", "");
     assert_eq!(buffer.snapshot().len(), 2);
 }

@@ -60,7 +60,7 @@ fn move_file(from: &Path, to: &Path) -> windows::core::Result<()> {
     unsafe { MoveFileExW(&from, &to, MOVEFILE_WRITE_THROUGH) }
 }
 
-/// Atomically replaces `path` with `bytes`, as the legacy `Save()` did:
+/// Atomically replaces `path` with `bytes`:
 /// write `<path>.tmp` with write-through and flush it, then `ReplaceFileW`
 /// keeping the previous file as `<path>.bak` (a plain move when `path` does
 /// not exist yet). On failure the primary file is left as it was (restored

@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! Product name and publisher of an executable from its version resource
-//! (what the legacy broker read through `FileVersionInfo`).
+//! (the strings Explorer shows as "Product name" and "Company").
 
-use crate::document::MAX_PRODUCT_UNITS;
-use crate::text::{dotnet_trim, truncate_utf16};
+use crate::document::MAX_PRODUCT_CHARS;
+use crate::text::truncate_chars;
 use windows::Win32::Storage::FileSystem::{
     GetFileVersionInfoSizeW, GetFileVersionInfoW, VerQueryValueW,
 };
@@ -16,7 +16,7 @@ const MAX_VERSION_RESOURCE_BYTES: u32 = 1024 * 1024;
 const MAX_VALUE_UNITS: u32 = 4096;
 
 /// Version-resource strings of an executable. Missing values are empty;
-/// present values are trimmed and limited to 256 UTF-16 units so they can be
+/// present values are trimmed and limited to 256 characters so they can be
 /// stored by [`crate::ProfileStore::record_application`] unchanged.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct VersionInfo {
@@ -42,8 +42,8 @@ impl VersionInfoSource for NullVersionInfo {
 
 /// Reads the version resource with `GetFileVersionInfoW`/`VerQueryValueW`.
 ///
-/// Tries the resource's first translation, then the code pages .NET's
-/// `FileVersionInfo` falls back to (`040904B0`, `040904E4`, `04090000`).
+/// Tries the resource's first translation, then the common English code pages
+/// (`040904B0`, `040904E4`, `04090000`).
 #[derive(Copy, Clone, Debug, Default)]
 pub struct Win32VersionInfo;
 
@@ -67,7 +67,7 @@ impl VersionInfoSource for Win32VersionInfo {
                 .find_map(|language| {
                     query_string(&block, &format!("\\StringFileInfo\\{language}\\{name}"))
                 })
-                .map(|text| truncate_utf16(dotnet_trim(&text), MAX_PRODUCT_UNITS).to_owned())
+                .map(|text| truncate_chars(text.trim(), MAX_PRODUCT_CHARS).to_owned())
                 .unwrap_or_default()
         };
         VersionInfo {
