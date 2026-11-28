@@ -8,6 +8,7 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 publish.workspace = true
+build = "build.rs"
 
 [lib]
 crate-type = ["cdylib", "rlib"]
@@ -15,6 +16,8 @@ crate-type = ["cdylib", "rlib"]
 [dependencies]
 logicontrol-common = { workspace = true }
 logicontrol-protocol = { workspace = true }
+# Not used yet: the IPC wiring package plugs the named-pipe client into
+# `backend::ProviderBackend` through this dependency.
 logicontrol-ipc = { workspace = true }
 windows = { workspace = true, features = [
     "Win32_Foundation",
@@ -23,6 +26,13 @@ windows = { workspace = true, features = [
     "Win32_System_LibraryLoader",
     "Win32_System_Threading",
 ] }
+
+[dev-dependencies]
+# Test-only: reads the legacy fixtures. Never linked into the DLL.
+serde_json = { workspace = true }
+# Test-only: guard pages (VirtualAlloc/VirtualProtect) prove that hostile
+# inputs are rejected without reading past the caller's buffers.
+windows = { workspace = true, features = ["Win32_System_Memory"] }
 
 [lints]
 workspace = true

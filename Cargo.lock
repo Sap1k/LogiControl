@@ -2703,6 +2703,7 @@ dependencies = [
  "logicontrol-common",
  "logicontrol-ipc",
  "logicontrol-protocol",
+ "serde_json",
  "windows",
 ]
 
