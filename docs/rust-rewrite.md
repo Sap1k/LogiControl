@@ -200,6 +200,17 @@ Everything here is automated-test-only and is listed for hardware validation in
   aside as `profiles.v1.json.corrupt-<timestamp>` and reported, instead of
   being silently replaced by an empty store on the next save.
 - Device-manager timeouts run on the injected clock.
+- **Soft stop is wired up, behind a flag that is off by default.** The legacy
+  broker computed a boundary force but nothing ever fed it the steering
+  position, so the "soft stop" setting had no effect. The Rust broker can
+  read the attached wheel's steering axis and feed it to the coordinator's
+  range lock, but only when started with `--enable-soft-stop` (or
+  `LOGICONTROL_ENABLE_SOFT_STOP=1`). With the flag off, no input handle is
+  opened for this purpose and no boundary force is ever produced. A boundary
+  force never stays latched on stale data: it releases when samples stop
+  arriving, on detach, on Emergency Stop and with actuators off. The sign,
+  thresholds and feel can only be confirmed on a physical wheel; until then
+  the flag stays off by default.
 
 ## UI usability fixes in scope
 
