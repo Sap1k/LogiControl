@@ -19,6 +19,7 @@ uuid = { workspace = true, features = ["serde"] }
 
 [dev-dependencies]
 logicontrol-ipc = { workspace = true, features = ["testing"] }
+time = { workspace = true }
 
 [lints]
 workspace = true
