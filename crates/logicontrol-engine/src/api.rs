@@ -60,6 +60,10 @@ pub enum CoordinatorEvent {
     ForceTestEnded,
     /// Emergency Stop latched or was reset.
     EmergencyStopChanged { latched: bool },
+    /// The coordinator applied settings chosen by its `SettingsPolicy` while the
+    /// wheel's ownership changed (profile on claim, default on release). They are
+    /// already in effect; the host may persist them or update the UI.
+    ProfileSettingsApplied { settings: RuntimeSettings },
 }
 
 /// The interface the 500 Hz runtime drives. Implemented by the session coordinator.

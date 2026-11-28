@@ -3,9 +3,26 @@
 //! Pure force-feedback effect engine and session coordinator.
 //!
 //! No I/O, no clock, no threads: callers pass `now` and collect outputs.
+//!
+//! - [`EffectEngine`]: one provider session's effects (port of the legacy `EffectEngine.cs`).
+//! - [`Coordinator`]: provider sessions, wheel ownership, leases, Emergency Stop,
+//!   the force test and the range lock; implements [`Mixer`] for the 500 Hz
+//!   runtime (port of the legacy `BrokerSessionCoordinator.cs`).
+//!
+//! Every fallible operation returns [`ResultCode`](logicontrol_protocol::ipc::ResultCode).
+//! The render path (`render`, `pop_condition_change`, `take_stop_all_barrier`)
+//! never allocates.
 
 #![forbid(unsafe_code)]
 
 pub mod api;
+pub mod coordinator;
+pub mod engine;
+mod sine_table;
 
 pub use api::*;
+pub use coordinator::{Coordinator, FixedSettingsPolicy, GlobalStatus, SettingsPolicy, merge};
+pub use engine::{
+    CONDITION_SLOT_COUNT, EffectEngine, MAXIMUM_RAW_STEERING_POSITION, RANGE_LOCK_ENGAGE_HIGH,
+    RANGE_LOCK_ENGAGE_LOW, RANGE_LOCK_RELEASE_HIGH, RANGE_LOCK_RELEASE_LOW,
+};
