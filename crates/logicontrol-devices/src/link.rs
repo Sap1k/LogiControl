@@ -199,7 +199,8 @@ pub trait OutputLink: Send + Sync {
     fn detach(&self, request: &DetachRequest) -> Option<RuntimeSettings>;
 
     /// The device became ready for effect output (`true`) or stopped being
-    /// ready (`false`). Called after the snapshot already says so.
+    /// ready (`false`). Called just before the snapshot that says so is
+    /// published, so the link never lags what readers of the snapshot see.
     fn device_ready_changed(&self, ready: bool);
 }
 

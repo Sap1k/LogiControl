@@ -466,6 +466,43 @@ impl Fixture {
     }
 }
 
+/// Asserts, from the ordered open and output logs (not from counters read at
+/// an arbitrary moment), that every transport of `old_path` was closed and
+/// that its last report preceded the first report to `new_path`.
+pub fn assert_old_closed_before_new(fixture: &Fixture, old_path: &str, new_path: &str) {
+    let opened = fixture.factory.opened();
+    let old: Vec<_> = opened
+        .iter()
+        .filter(|t| t.device.path == old_path)
+        .collect();
+    let first_new = opened
+        .iter()
+        .find(|t| t.device.path == new_path)
+        .expect("new wheel opened");
+    assert!(old.iter().all(|t| t.dropped), "old transport still open");
+    assert!(
+        old.iter().all(|t| t.id < first_new.id),
+        "old opened after new"
+    );
+    let records = fixture.factory.log().records();
+    let last_old = records
+        .iter()
+        .filter(|r| r.device_path == old_path)
+        .map(|r| r.index)
+        .max();
+    let first_new_record = records
+        .iter()
+        .filter(|r| r.device_path == new_path)
+        .map(|r| r.index)
+        .min();
+    if let (Some(last_old), Some(first_new_record)) = (last_old, first_new_record) {
+        assert!(
+            last_old < first_new_record,
+            "old wheel written after the new one"
+        );
+    }
+}
+
 /// Moves the manual clock in 1 ms steps, waking the driver, until `done`
 /// holds for the snapshot. Real-time waits are only for thread hand-off.
 pub fn drive_until(

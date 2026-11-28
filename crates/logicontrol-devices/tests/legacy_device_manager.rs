@@ -616,6 +616,7 @@ fn selection_supersedes_native_polling_without_writing_old_wheel_again() {
     gate.release();
     assert_eq!(new.join().ok(), Some(Ok(())));
 
+    assert_old_closed_before_new(&fixture, &dfgt_compatibility.path, &g27.path);
     assert!(fixture.writes(&dfgt_compatibility.path).is_empty());
     assert_eq!(
         fixture
@@ -708,6 +709,7 @@ fn selection_during_initialization_stops_and_disposes_partial_old_transport() {
 
     assert_eq!(old.join().ok(), Some(Ok(())));
     assert_eq!(new, Ok(()));
+    assert_old_closed_before_new(&fixture, &dfgt.path, &g27.path);
     let control = fixture.factory.control(&dfgt.path);
     assert_eq!(control.drop_count(), 1);
     assert!(fixture.writes(&dfgt.path).iter().all(|r| r[1] == 0xF3));
@@ -751,6 +753,7 @@ fn selection_at_final_ready_barrier_stops_and_disposes_partially_attached_pump()
     gate.release();
     assert_eq!(new.join().ok(), Some(Ok(())));
 
+    assert_old_closed_before_new(&fixture, &dfgt.path, &g27.path);
     assert_eq!(fixture.factory.control(&dfgt.path).drop_count(), 1);
     assert_eq!(fixture.writes(&dfgt.path).last(), Some(&STOP_ALL.to_vec()));
     assert_eq!(fixture.opened_paths().last(), Some(&g27.path));

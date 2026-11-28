@@ -1796,7 +1796,19 @@ impl DeviceMachine {
         if !next.same_content(&self.snapshot) {
             next.revision = self.snapshot.revision + 1;
             self.snapshot = next;
-            self.out.push(DeviceAction::Publish);
+            // The snapshot must be visible before any requester is answered:
+            // a caller woken by its reply reads the snapshot next.
+            let first_reply = self
+                .out
+                .iter()
+                .position(|action| {
+                    matches!(
+                        action,
+                        DeviceAction::Reply { .. } | DeviceAction::ApplySettings { .. }
+                    )
+                })
+                .unwrap_or(self.out.len());
+            self.out.insert(first_reply, DeviceAction::Publish);
         }
     }
 }

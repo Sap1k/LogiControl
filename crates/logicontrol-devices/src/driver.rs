@@ -88,10 +88,14 @@ struct Shared {
 }
 
 impl Shared {
+    /// Stores the snapshot and its revision together (under the revision
+    /// lock), so a reader never sees a revision that disagrees with the
+    /// snapshot, then wakes the waiters.
     fn publish(&self, snapshot: DeviceSnapshot) {
-        let revision = snapshot.revision;
+        let mut revision = self.revision.lock().unwrap_or_else(|e| e.into_inner());
+        *revision = snapshot.revision;
         self.snapshot.store(Arc::new(snapshot));
-        *self.revision.lock().unwrap_or_else(|e| e.into_inner()) = revision;
+        drop(revision);
         self.changed.notify_all();
     }
 }
@@ -219,12 +223,7 @@ impl DeviceManagerHandle {
 
     /// The current snapshot revision.
     pub fn revision(&self) -> u64 {
-        *self
-            .inner
-            .shared
-            .revision
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
+        self.inner.shared.snapshot.load().revision
     }
 
     /// Waits up to `timeout` for the revision to exceed `since`; returns the
@@ -530,11 +529,13 @@ impl Driver {
             DeviceAction::Publish => {
                 let snapshot = self.machine.snapshot().clone();
                 let ready = snapshot.ready;
-                self.shared.publish(snapshot);
+                // The link learns about readiness before anyone can observe it
+                // in the snapshot (and so before any reply that follows).
                 if ready != self.last_ready {
                     self.last_ready = ready;
                     self.link.device_ready_changed(ready);
                 }
+                self.shared.publish(snapshot);
             }
             DeviceAction::Exit => self.exited = true,
             operation => {
