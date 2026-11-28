@@ -109,6 +109,19 @@ the request is then refused under rule 5 or 6, so the next request must still
 use a larger ID. A `VersionMismatch` reply is written with the broker's own
 major version (2) in its header.
 
+Replies under rule 5 (`WrongRole`, `Unsupported`) count towards the limit of
+three, like the other protocol errors. A violation on the very first frame is
+answered where the rules require an answer and the connection is then closed,
+because Hello was not first. There is no idle timeout after Hello: a connection
+may stay silent indefinitely (a provider that owns the wheel is policed by its
+lease instead). Once a header has arrived, the rest of the frame must follow
+within 5 s, and a reply must be accepted by the peer within 5 s; otherwise the
+connection is closed.
+
+Each pipe allows one instance more than its connection limit. A client that
+connects when the limit is reached gets `DeviceFull` in reply to Hello; beyond
+that the pipe is simply busy and the client's connect wait expires.
+
 Shape versus value: a payload whose *shape* is wrong (length, reserved bytes,
 encoding) is a `ProtocolError` and counts towards the limit of three. A payload
 that decodes but carries an unacceptable *value* (unknown update-mask bits,
