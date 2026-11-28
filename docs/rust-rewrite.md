@@ -137,10 +137,13 @@ change inside your own crate (for example an extension trait) and report it.
      comparison and record the deviation explicitly in the test: which entry
      or step, the legacy value, the new value, and the reason. Never weaken a
      comparison wholesale to make a fix pass.
-   - Two things stay byte-exact because they protect something real: HID
-     report bytes (they were verified on a physical Driving Force GT; a change
-     to what is sent to a wheel must be listed for hardware validation), and
-     the user's existing `profiles.v1.json`, which must keep loading.
+   - HID report bytes stay as the legacy encoders produce them: that is the
+     wheel's protocol, verified on a physical Driving Force GT. A change to
+     what is sent to a wheel must be listed for hardware validation.
+   - There is no backward compatibility with data written by the .NET broker.
+     Profiles, saved wheel identities, export files and log lines use new
+     formats that fall naturally out of serde. The legacy `profiles.v1.json`
+     is ignored, never read and never modified.
    - Numeric results that reach the wheel (mixing, scaling, rounding) keep the
      legacy arithmetic unless the arithmetic itself is the bug.
 7. **Tests.** Port every legacy test named in your brief, plus tests for the
@@ -196,9 +199,11 @@ Everything here is automated-test-only and is listed for hardware validation in
 - The broker refuses to start a second instance.
 - The provider DLL remembers a failed connect for 1 s instead of waiting 50 ms
   on every DirectInput call while the broker is absent.
-- A profile store whose primary file and backup both fail to load is moved
-  aside as `profiles.v1.json.corrupt-<timestamp>` and reported, instead of
-  being silently replaced by an empty store on the next save.
+- The profile store is a clean break: a new `profiles.v2.json` with a
+  serde-native schema. Nothing is migrated from `profiles.v1.json`, so wheels
+  and profiles saved by the .NET broker are not carried over. An unreadable
+  v2 file is moved aside as `.corrupt-<timestamp>` and reported instead of
+  being overwritten.
 - Device-manager timeouts run on the injected clock.
 - **Soft stop is wired up, behind a flag that is off by default.** The legacy
   broker computed a boundary force but nothing ever fed it the steering

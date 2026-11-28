@@ -3,8 +3,7 @@
 //! JSON control-plane records exchanged between the broker and the UI/CLI.
 //!
 //! Wire form: UTF-8 JSON, camelCase field names, timestamps as RFC 3339,
-//! UUIDs as lowercase hyphenated strings, [`WheelModel`] as its integer value
-//! (it is shared with persisted files), every other enum as a camelCase string.
+//! UUIDs as lowercase hyphenated strings, every enum as a camelCase string.
 //! Readers ignore unknown fields so minor versions can add fields.
 //!
 //! This module is a frozen contract: fields may be added (with a serde
@@ -293,8 +292,7 @@ pub struct ValidationReport {
     pub issues: Vec<ValidationIssue>,
 }
 
-/// A profile as written to an export file. Field names match the files written
-/// by the legacy UI so those files stay importable.
+/// A profile as written to an export file.
 #[derive(Clone, Eq, PartialEq, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ExportedProfile {
@@ -628,7 +626,7 @@ mod tests {
     }
 
     #[test]
-    fn wire_form_is_camel_case_with_integer_wheel_model() {
+    fn wire_form_is_camel_case_with_string_enums() {
         let request = ForceTestRequest {
             wheel_configuration_id: ConfigurationId(Uuid::nil()),
             direction: ForceTestDirection::Left,
@@ -643,7 +641,7 @@ mod tests {
             serde_json::json!({
                 "wheelConfigurationId": "00000000-0000-0000-0000-000000000000",
                 "direction": "left",
-                "model": 2,
+                "model": "drivingForceGt",
                 "vendorId": 1133,
                 "productId": 49818,
                 "revision": 4902
@@ -656,10 +654,10 @@ mod tests {
     }
 
     #[test]
-    fn legacy_export_documents_stay_readable() {
+    fn export_documents_round_trip() {
         let json = r#"{
             "schemaVersion": 1,
-            "model": 0,
+            "model": "drivingForcePro",
             "profiles": [{
                 "name": "Example",
                 "executablePath": "",

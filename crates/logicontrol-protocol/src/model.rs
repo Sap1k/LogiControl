@@ -371,13 +371,18 @@ impl Default for RuntimeSettings {
     }
 }
 
-/// Physical wheel model. The integer values are persisted in `profiles.v1.json`
-/// and in exported profile files, so they must never change.
+/// Physical wheel model.
+///
+/// In JSON (control plane, profile store, export files) it is a camelCase
+/// string: `drivingForcePro`, `g25`, `drivingForceGt`, `g27`.
 #[repr(u8)]
 #[derive(Copy, Clone, Eq, PartialEq, Hash, Debug)]
+#[cfg_attr(feature = "control", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "control", serde(rename_all = "camelCase"))]
 pub enum WheelModel {
     DrivingForcePro = 0,
     G25 = 1,
+    #[cfg_attr(feature = "control", serde(rename = "drivingForceGt"))]
     DrivingForceGT = 2,
     G27 = 3,
 }
@@ -486,27 +491,6 @@ impl HidReportLayout {
         self.output_report_len > 0
             && self.command_payload_len > 0
             && self.command_payload_len < self.output_report_len
-    }
-}
-
-#[cfg(feature = "control")]
-mod serde_impls {
-    use super::WheelModel;
-    use serde::de::Error as _;
-    use serde::{Deserialize, Deserializer, Serialize, Serializer};
-
-    impl Serialize for WheelModel {
-        fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-            serializer.serialize_u8(self.as_u8())
-        }
-    }
-
-    impl<'de> Deserialize<'de> for WheelModel {
-        fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-            let value = u8::deserialize(deserializer)?;
-            WheelModel::from_u8(value)
-                .ok_or_else(|| D::Error::custom(format!("unknown wheel model {value}")))
-        }
     }
 }
 
