@@ -17,6 +17,11 @@
 //     than a row index.
 //   * Strings that come from Rust are already formatted and localised by Rust
 //     (`src/strings.rs`). Strings written in `.slint` go through `@tr`.
+//   * Every in-out property has a change callback (or is passed with a
+//     command), so Rust's state always knows what the widget shows; Rust
+//     writes a property only when its own value for it changes.
+//   * Rust side: `src/app.rs` wires every callback below to a `UiEvent`
+//     (`src/reduce.rs`); `src/present.rs` computes every `in` value.
 //
 // GLOBALS (each documented below)
 //   AppState          window chrome: navigation, header, emergency stop,
@@ -50,8 +55,11 @@ export enum BrokerStatus {
     // LogiControl tried to start the broker and the process failed.
     // OverviewState.launch-failure holds the details.
     launch-failed,
-    // Was connected; the pipe broke.
+    // Was connected; the pipe broke. LogiControl keeps retrying.
     connection-lost,
+    // A broker answers but cannot be used: incompatible protocol version or
+    // a pipe owned by another account. OverviewState.status-detail says which.
+    incompatible,
 }
 
 // What a page that depends on a wheel should show.
@@ -107,6 +115,10 @@ export struct ConfirmRequest {
     title: string,
     message: string,
     accept-label: string,
+    // Optional third button between accept and cancel ("Discard" in the
+    // unsaved-changes prompt); hidden when empty. Clicking it calls
+    // AppState.confirm-alternate(token).
+    alternate-label: string,
     cancel-label: string,
     // Shows the accept button in the danger style.
     destructive: bool,
@@ -136,8 +148,9 @@ export global AppState {
     in property <string> active-profile-text;
 
     // Emergency stop. While latched the header button becomes "Reset
-    // Emergency Stop"; `emergency-stop-available` is false only while the
-    // broker is unreachable (the button is still shown, disabled).
+    // Emergency Stop". The Emergency stop button is always available (it is
+    // harmless without a broker); `emergency-stop-available` is false only
+    // for the Reset button while the broker is unreachable.
     in property <bool> emergency-stop-latched;
     in property <bool> emergency-stop-available: true;
     callback emergency-stop();
@@ -153,7 +166,9 @@ export global AppState {
 
     // Confirmation dialog (modal overlay inside the window).
     in property <ConfirmRequest> confirm;
+    // Rust ignores a token that is not the open dialog's (stale or duplicate).
     callback confirm-accepted(token: string);
+    callback confirm-alternate(token: string);
     callback confirm-cancelled(token: string);
 
     // A request is in flight; shows a thin progress line under the header.
@@ -302,13 +317,17 @@ export global WheelState {
     in property <string> remove-hint;
     in property <string> identity-warning;
     in-out property <bool> details-expanded;
+    callback details-expanded-changed(expanded: bool);
 
     // Wheel default tuning editor.
     in property <TuningValues> tuning;
     in property <TuningLimits> limits;
     in property <EditorStatus> editor;
+    // Shared with ProfilesState.advanced-expanded and persisted.
     in-out property <bool> advanced-expanded;
+    callback advanced-expanded-changed(expanded: bool);
 
+    // Changes the wheel being edited (asks about unsaved changes first).
     callback edit-wheel(key: string);
     callback use-this-wheel(key: string);
     callback use-automatic-selection();
@@ -335,7 +354,8 @@ export global TuningActions {
 // ============================================================================
 
 export struct ProfileRow {
-    // Profile UUID as a string; empty for a new, unsaved profile.
+    // Profile UUID as a string; empty for the new, unsaved profile (listed
+    // last while it is open in the editor).
     key: string,
     name: string,
     publisher: string,
@@ -355,7 +375,7 @@ export struct ProfileEditor {
     // New profile that has never been saved.
     is-new: bool,
     name: string,
-    // Inline validation, e.g. "Use at most 64 characters."; empty when valid.
+    // Inline validation, e.g. "Use at most 128 characters."; empty when valid.
     name-error: string,
     executable-path: string,
     // e.g. "Another profile already uses this executable."
@@ -418,6 +438,7 @@ export global ProfilesState {
     in property <TuningLimits> limits;
     in property <EditorStatus> editor-status;
     in-out property <bool> advanced-expanded;
+    callback advanced-expanded-changed(expanded: bool);
 
     // Recently detected games: ONE searchable list. Rust filters the model
     // in response to `recent-search-changed`.
@@ -430,6 +451,7 @@ export global ProfilesState {
 
     // Export option that belongs only to Export.
     in-out property <bool> export-include-paths;
+    callback export-include-paths-changed(include: bool);
 
     callback new-profile();
     callback import-profiles();
@@ -469,6 +491,9 @@ export struct AxisRow {
     raw: string,
     logical-min: string,
     logical-max: string,
+    // Shown as a percentage bar (false for a hat switch, which reports a
+    // direction code; it is listed only in the raw values table).
+    bar: bool,
 }
 
 export struct ButtonTile {
@@ -489,6 +514,7 @@ export global InputTestState {
     in property <[ButtonTile]> buttons;
     in property <string> observed-range;
     in-out property <bool> raw-expanded;
+    callback raw-expanded-changed(expanded: bool);
     callback reset-observations();
 
     // Force-feedback direction test (hold to run).
@@ -503,6 +529,9 @@ export global InputTestState {
     in property <int> force-release-epoch;
     // Direction currently held, for the status line ("" when none).
     in property <string> force-status-text;
+    // Why the last hold ended unexpectedly (error reply, late reply, no
+    // answer); "" otherwise. There is no automatic retry: press again.
+    in property <string> force-error;
     // Emitted by the hold-to-run buttons: true on press, false on any
     // release (pointer up/cancel/exit, Space up, focus or window loss,
     // disabling, forced release). Rust renews the broker lease every 100 ms
@@ -532,8 +561,11 @@ export global DiagnosticsState {
     in property <[DetailRow]> health-details;
     in property <[DetailRow]> counters;
     in-out property <bool> counters-expanded;
+    callback counters-expanded-changed(expanded: bool);
 
+    // Separate from ProfilesState.export-include-paths; persisted.
     in-out property <bool> bundle-include-private;
+    callback bundle-include-private-changed(include: bool);
     callback export-support-bundle(include-private: bool);
 
     in property <[EventRow]> events;

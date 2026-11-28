@@ -102,6 +102,7 @@ export component DiagnosticsPage inherits PageScaffold {
             title: @tr("Runtime counters");
             subtitle: @tr("Totals since the broker started.");
             expanded <=> DiagnosticsState.counters-expanded;
+            toggled(e) => { DiagnosticsState.counters-expanded-changed(e); }
             VerticalLayout {
                 spacing: Theme.space-xs;
                 for row in DiagnosticsState.counters : DetailLine {
@@ -119,6 +120,7 @@ export component DiagnosticsPage inherits PageScaffold {
         CheckBox {
             text: @tr("Include private executable and device paths");
             checked <=> DiagnosticsState.bundle-include-private;
+            toggled => { DiagnosticsState.bundle-include-private-changed(self.checked); }
         }
         CaptionText {
             text: DiagnosticsState.bundle-include-private ? @tr("Paths and device identifiers will be included. Review the bundle before sharing it.") : @tr("Paths and device identifiers are redacted.");

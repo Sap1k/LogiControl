@@ -2,17 +2,27 @@
 
 //! The LogiControl control panel. A broker client; it never opens HID devices.
 //!
-//! This build only has the mock shell:
-//!
 //! ```text
-//! logicontrol-ui --mock [--scenario NAME] [--page NAME] [--theme system|light|dark]
+//! logicontrol-ui [--mock [--scenario NAME]] [--page NAME] [--theme system|light|dark]
 //! ```
+//!
+//! `--mock` runs the full state machine against a simulated broker. Without
+//! it the window shows the "broker stopped" state: connecting to a real
+//! broker arrives in the next work package.
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-use logicontrol_ui::mock::{self, Scenario};
-use logicontrol_ui::{AppState, MainWindow, Page, SettingsState, Theme, ThemeMode};
+use std::rc::Rc;
+
+use logicontrol_ui::app::{App, Backend, StubHost};
+use logicontrol_ui::fake::NoBroker;
+use logicontrol_ui::prefs::{Preferences, ThemeMode};
+use logicontrol_ui::reduce::{Startup, UiEvent};
+use logicontrol_ui::scenario::{self, Execution, Scenario};
+use logicontrol_ui::state::Page;
+use logicontrol_ui::{MainWindow, strings};
 use slint::ComponentHandle;
+use time::{OffsetDateTime, UtcOffset};
 
 #[derive(Debug, PartialEq)]
 struct Options {
@@ -77,25 +87,55 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Options, String>
 fn usage() -> String {
     let scenarios: Vec<&str> = Scenario::ALL.iter().map(|s| s.name()).collect();
     format!(
-        "usage: logicontrol-ui --mock [--scenario NAME] [--page NAME] [--theme system|light|dark]\n\
+        "usage: logicontrol-ui [--mock [--scenario NAME]] [--page NAME] [--theme system|light|dark]\n\
          scenarios: {}\n\
          pages: overview, wheel, profiles, input-test, diagnostics, settings\n\
-         Only the mock shell exists in this build; it never contacts the broker.",
+         --mock runs against a simulated broker; without it no broker can be reached in this build.",
         scenarios.join(", ")
     )
 }
 
-fn run(options: &Options) -> Result<(), slint::PlatformError> {
+fn run(options: &Options) -> Result<(), Box<dyn std::error::Error>> {
     let ui = MainWindow::new()?;
-    logicontrol_ui::install_helpers(&ui);
-    let _mock = mock::install(&ui, options.scenario);
-    ui.global::<AppState>().set_current_page(options.page);
-    ui.global::<SettingsState>().set_theme_mode(options.theme);
-    ui.global::<Theme>()
-        .set_color_scheme(logicontrol_ui::color_scheme(options.theme));
     let (w, h) = logicontrol_ui::DEFAULT_SIZE;
     ui.window().set_size(slint::LogicalSize::new(w, h));
-    ui.run()
+    let _app: App = if options.mock {
+        scenario::launch(
+            &ui,
+            options.scenario,
+            options.page,
+            options.theme,
+            Execution::Threaded,
+        )?
+        .0
+    } else {
+        let app = App::new(
+            &ui,
+            Backend::Threaded {
+                main: Box::new(|| Box::new(NoBroker)),
+                safety: Box::new(|| Box::new(NoBroker)),
+            },
+            Box::new(StubHost),
+            Rc::new(OffsetDateTime::now_utc),
+        )?;
+        app.start(Startup {
+            now: OffsetDateTime::now_utc(),
+            utc_offset: UtcOffset::current_local_offset().unwrap_or(UtcOffset::UTC),
+            user_name: std::env::var("USERNAME").unwrap_or_default(),
+            preferences: Preferences {
+                theme_mode: options.theme,
+                ..Preferences::default()
+            },
+            window_visible: true,
+            launch_at_sign_in: false,
+            auto_launch: false,
+            note: Some(strings::BUILD_NOTE_NO_BROKER.to_owned()),
+        });
+        app.dispatch(UiEvent::Navigate(options.page));
+        app
+    };
+    ui.run()?;
+    Ok(())
 }
 
 fn main() {
@@ -106,10 +146,6 @@ fn main() {
             std::process::exit(2);
         }
     };
-    if !options.mock {
-        eprintln!("{}", usage());
-        std::process::exit(2);
-    }
     if let Err(error) = run(&options) {
         eprintln!("logicontrol-ui: {error}");
         std::process::exit(1);

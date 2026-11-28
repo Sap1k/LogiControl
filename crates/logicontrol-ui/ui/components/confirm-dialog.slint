@@ -19,10 +19,14 @@ export component DialogFrame inherits Rectangle {
     in property <string> title;
     in property <string> accept-label;
     in property <string> cancel-label;
+    // Optional third choice between accept and cancel (e.g. "Discard").
+    // Hidden when empty.
+    in property <string> alternate-label;
     in property <bool> destructive;
     in property <bool> accept-enabled: true;
     in property <length> dialog-width: 480px;
     callback accepted;
+    callback alternate;
     callback cancelled;
 
     background: Theme.overlay-scrim;
@@ -96,6 +100,11 @@ export component DialogFrame inherits Rectangle {
                         enabled: root.accept-enabled;
                         min-width: 120px;
                         clicked => { root.accepted(); }
+                    }
+                    if root.alternate-label != "" : Button {
+                        text: root.alternate-label;
+                        min-width: 120px;
+                        clicked => { root.alternate(); }
                     }
                     Button {
                         text: root.cancel-label;

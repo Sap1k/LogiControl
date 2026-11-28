@@ -67,10 +67,14 @@ export component InputTestPage inherits PageScaffold {
                     horizontal-stretch: 1;
                     spacing: Theme.space-l;
                     alignment: center;
-                    for axis in InputTestState.axes : AxisBar {
-                        name: axis.name;
-                        normalized: axis.normalized;
-                        percent-text: axis.percent-text;
+                    // A hat switch reports a direction code, not a position:
+                    // it is listed only in the raw values table.
+                    for axis in InputTestState.axes : VerticalLayout {
+                        if axis.bar : AxisBar {
+                            name: axis.name;
+                            normalized: axis.normalized;
+                            percent-text: axis.percent-text;
+                        }
                     }
                 }
             }
@@ -116,6 +120,10 @@ export component InputTestPage inherits PageScaffold {
                     }
                 }
             }
+            if InputTestState.force-error != "" : InlineError {
+                kind: MessageKind.warning;
+                text: InputTestState.force-error;
+            }
             if !InputTestState.force-test-enabled && InputTestState.force-test-disabled-reason != "" : InlineError {
                 kind: MessageKind.info;
                 text: InputTestState.force-test-disabled-reason;
@@ -151,6 +159,7 @@ export component InputTestPage inherits PageScaffold {
                 title: @tr("Raw values");
                 subtitle: @tr("HID usages and logical ranges reported by the wheel.");
                 expanded <=> InputTestState.raw-expanded;
+                toggled(e) => { InputTestState.raw-expanded-changed(e); }
                 VerticalLayout {
                     spacing: Theme.space-xs;
                     padding-top: Theme.space-xs;

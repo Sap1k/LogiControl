@@ -186,8 +186,10 @@ export component MainWindow inherits Window {
         message: AppState.confirm.message;
         accept-label: AppState.confirm.accept-label;
         cancel-label: AppState.confirm.cancel-label;
+        alternate-label: AppState.confirm.alternate-label;
         destructive: AppState.confirm.destructive;
         accepted => { AppState.confirm-accepted(AppState.confirm.token); }
+        alternate => { AppState.confirm-alternate(AppState.confirm.token); }
         cancelled => { AppState.confirm-cancelled(AppState.confirm.token); }
     }
 }

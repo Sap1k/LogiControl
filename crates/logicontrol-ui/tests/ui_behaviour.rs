@@ -3,34 +3,49 @@
 //! Component tests on Slint's headless testing backend
 //! (`i_slint_backend_testing::init_no_event_loop`, one backend per test
 //! thread). No window is opened, nothing is rendered, no hardware is used.
+//! The window runs the real state machine against the in-memory broker of
+//! each scenario, with requests executed synchronously on the test thread.
 
 use std::cell::RefCell;
 use std::rc::Rc;
 
 use i_slint_backend_testing::{AccessibleRole, ElementHandle};
-use logicontrol_ui::mock::{self, Scenario};
+use logicontrol_protocol::model::ForceTestDirection;
+use logicontrol_ui::app::App;
+use logicontrol_ui::fake::{FakeBroker, demo};
+use logicontrol_ui::prefs::ThemeMode;
+use logicontrol_ui::reduce::UiEvent;
+use logicontrol_ui::scenario::{self, Execution, Scenario};
 use logicontrol_ui::{
-    AppState, ForceDirection, InputTestState, MainWindow, Page, TuningActions, WheelState,
+    AppState, ForceDirection, InputTestState, MainWindow, Page, ProfilesState, TuningActions,
+    WheelState, strings,
 };
 use slint::platform::{Key, PointerEventButton, WindowEvent};
 use slint::{ComponentHandle, LogicalPosition, LogicalSize, SharedString};
 
+type Running = (App, FakeBroker);
+
 /// Tall by default: elements outside the visible area of a ScrollView are not
 /// instantiated or visited by the headless search API.
-fn window(scenario: Scenario, page: Page) -> (MainWindow, mock::SharedMock) {
+fn window(scenario: Scenario, page: Page) -> (MainWindow, Running) {
     window_sized(scenario, page, 2400.0)
 }
 
-fn window_sized(scenario: Scenario, page: Page, height: f32) -> (MainWindow, mock::SharedMock) {
+fn window_sized(scenario: Scenario, page: Page, height: f32) -> (MainWindow, Running) {
     i_slint_backend_testing::init_no_event_loop();
     let ui = MainWindow::new().expect("create window");
-    logicontrol_ui::install_helpers(&ui);
-    let state = mock::install(&ui, scenario);
-    ui.global::<AppState>().set_current_page(page);
+    let running = scenario::launch(
+        &ui,
+        scenario,
+        logicontrol_ui::present::page_from(page),
+        ThemeMode::Light,
+        Execution::Inline,
+    )
+    .expect("launch");
     ui.window().set_size(LogicalSize::new(1120.0, height));
     ui.show().expect("show");
     settle();
-    (ui, state)
+    (ui, running)
 }
 
 fn settle() {
@@ -71,13 +86,24 @@ fn center(e: &ElementHandle) -> LogicalPosition {
     LogicalPosition::new(p.x + s.width / 2.0, p.y + s.height / 2.0)
 }
 
+fn click(ui: &MainWindow, at: LogicalPosition) {
+    ui.window().dispatch_event(WindowEvent::PointerPressed {
+        position: at,
+        button: PointerEventButton::Left,
+    });
+    ui.window().dispatch_event(WindowEvent::PointerReleased {
+        position: at,
+        button: PointerEventButton::Left,
+    });
+}
+
 // ---- Verification 1: scroll-wheel behaviour of the stock Slider ---------------
 
 #[test]
 fn mouse_wheel_over_slider_scrolls_page_and_keeps_value() {
     // 1000 px tall: the range slider is on screen and the page still scrolls.
     let height = 1000.0;
-    let (ui, _state) = window_sized(Scenario::Ready, Page::Wheel, height);
+    let (ui, _running) = window_sized(Scenario::Ready, Page::Wheel, height);
     let edits = Rc::new(RefCell::new(0));
     {
         let edits = edits.clone();
@@ -117,7 +143,7 @@ fn mouse_wheel_over_slider_scrolls_page_and_keeps_value() {
 
 #[test]
 fn keyboard_still_adjusts_the_slider() {
-    let (ui, _state) = window(Scenario::Ready, Page::Wheel);
+    let (ui, _running) = window(Scenario::Ready, Page::Wheel);
     let edits = Rc::new(RefCell::new(Vec::new()));
     {
         let edits = edits.clone();
@@ -170,7 +196,7 @@ fn press(ui: &MainWindow, at: LogicalPosition) {
 
 #[test]
 fn hold_button_reports_press_and_pointer_release() {
-    let (ui, _state) = window(Scenario::DrivingForcePro, Page::InputTest);
+    let (ui, _running) = window(Scenario::DrivingForcePro, Page::InputTest);
     let holds = record_holds(&ui);
     let button = hold_left(&ui);
     let at = center(&button);
@@ -187,7 +213,7 @@ fn hold_button_reports_press_and_pointer_release() {
 
 #[test]
 fn hold_button_direction_is_reported() {
-    let (ui, _state) = window(Scenario::DrivingForcePro, Page::InputTest);
+    let (ui, _running) = window(Scenario::DrivingForcePro, Page::InputTest);
     let holds = record_holds(&ui);
     let right = find(&ui, "Hold to move right", AccessibleRole::Button);
     press(&ui, center(&right));
@@ -199,7 +225,7 @@ fn hold_button_direction_is_reported() {
 
 #[test]
 fn hold_button_releases_when_pointer_leaves_the_button() {
-    let (ui, _state) = window(Scenario::DrivingForcePro, Page::InputTest);
+    let (ui, _running) = window(Scenario::DrivingForcePro, Page::InputTest);
     let holds = record_holds(&ui);
     let button = hold_left(&ui);
     press(&ui, center(&button));
@@ -213,7 +239,7 @@ fn hold_button_releases_when_pointer_leaves_the_button() {
 
 #[test]
 fn hold_button_releases_when_pointer_leaves_the_window() {
-    let (ui, _state) = window(Scenario::DrivingForcePro, Page::InputTest);
+    let (ui, _running) = window(Scenario::DrivingForcePro, Page::InputTest);
     let holds = record_holds(&ui);
     press(&ui, center(&hold_left(&ui)));
     ui.window().dispatch_event(WindowEvent::PointerExited);
@@ -225,7 +251,7 @@ fn hold_button_releases_when_pointer_leaves_the_window() {
 
 #[test]
 fn hold_button_releases_on_window_deactivation() {
-    let (ui, _state) = window(Scenario::DrivingForcePro, Page::InputTest);
+    let (ui, _running) = window(Scenario::DrivingForcePro, Page::InputTest);
     ui.window()
         .dispatch_event(WindowEvent::WindowActiveChanged(true));
     let holds = record_holds(&ui);
@@ -238,7 +264,7 @@ fn hold_button_releases_on_window_deactivation() {
 
 #[test]
 fn hold_button_follows_space_key_and_ignores_auto_repeat() {
-    let (ui, _state) = window(Scenario::DrivingForcePro, Page::InputTest);
+    let (ui, _running) = window(Scenario::DrivingForcePro, Page::InputTest);
     let holds = record_holds(&ui);
     let button = hold_left(&ui);
     let at = center(&button);
@@ -271,7 +297,7 @@ fn hold_button_follows_space_key_and_ignores_auto_repeat() {
 
 #[test]
 fn hold_button_releases_on_escape_and_tab() {
-    let (ui, _state) = window(Scenario::DrivingForcePro, Page::InputTest);
+    let (ui, _running) = window(Scenario::DrivingForcePro, Page::InputTest);
     let holds = record_holds(&ui);
     press(&ui, center(&hold_left(&ui)));
     ui.window().dispatch_event(WindowEvent::KeyPressed {
@@ -292,9 +318,26 @@ fn hold_button_releases_on_escape_and_tab() {
     assert_eq!(holds.take(), vec![true, false]);
 }
 
+/// A window without the state machine, with the force test enabled, for
+/// tests that write the hold buttons' Rust-owned properties directly (the
+/// app would immediately write its own values back).
+fn bare_input_window() -> MainWindow {
+    i_slint_backend_testing::init_no_event_loop();
+    let ui = MainWindow::new().expect("create window");
+    logicontrol_ui::install_helpers(&ui);
+    ui.global::<AppState>().set_current_page(Page::InputTest);
+    let page = ui.global::<InputTestState>();
+    page.set_content_state(logicontrol_ui::ContentState::Ready);
+    page.set_force_test_enabled(true);
+    ui.window().set_size(LogicalSize::new(1120.0, 2400.0));
+    ui.show().expect("show");
+    settle();
+    ui
+}
+
 #[test]
 fn hold_button_releases_when_rust_forces_it() {
-    let (ui, _state) = window(Scenario::DrivingForcePro, Page::InputTest);
+    let ui = bare_input_window();
     let holds = record_holds(&ui);
     press(&ui, center(&hold_left(&ui)));
     let page = ui.global::<InputTestState>();
@@ -305,7 +348,7 @@ fn hold_button_releases_when_rust_forces_it() {
 
 #[test]
 fn hold_button_releases_when_disabled() {
-    let (ui, _state) = window(Scenario::DrivingForcePro, Page::InputTest);
+    let ui = bare_input_window();
     let holds = record_holds(&ui);
     press(&ui, center(&hold_left(&ui)));
     ui.global::<InputTestState>().set_force_test_enabled(false);
@@ -316,10 +359,16 @@ fn hold_button_releases_when_disabled() {
 #[test]
 fn disabled_hold_button_never_presses() {
     // Ready: a game holds force feedback, so the test is disabled.
-    let (ui, _state) = window(Scenario::Ready, Page::InputTest);
+    let (ui, _running) = window(Scenario::Ready, Page::InputTest);
     let holds = record_holds(&ui);
     let button = hold_left(&ui);
     assert_eq!(button.accessible_enabled(), Some(false));
+    assert_eq!(
+        ui.global::<InputTestState>()
+            .get_force_test_disabled_reason()
+            .as_str(),
+        strings::FORCE_DISABLED_GAME
+    );
     press(&ui, center(&button));
     ui.window()
         .dispatch_event(WindowEvent::KeyPressed { text: " ".into() });
@@ -331,7 +380,7 @@ fn disabled_hold_button_never_presses() {
 
 #[test]
 fn tr_without_translations_returns_source_text_with_arguments() {
-    let (ui, _state) = window(Scenario::Ready, Page::InputTest);
+    let (ui, _running) = window(Scenario::Ready, Page::InputTest);
     realize(&ui);
     // @tr("Overview") on the navigation rail.
     assert!(
@@ -339,7 +388,8 @@ fn tr_without_translations_returns_source_text_with_arguments() {
             .next()
             .is_some()
     );
-    // @tr("Button {} pressed", 3) in the button grid (button 3 is pressed in the mock).
+    // @tr("Button {} pressed", 3) in the button grid (the simulated wheel
+    // holds buttons 3 and 9 at first).
     assert!(
         ElementHandle::find_by_accessible_label(&ui, "Button 3 pressed")
             .next()
@@ -368,9 +418,15 @@ fn every_page_builds_in_every_scenario() {
     for scenario in Scenario::ALL {
         for page in pages {
             let ui = MainWindow::new().expect("create window");
-            logicontrol_ui::install_helpers(&ui);
-            let _state = mock::install(&ui, scenario);
-            ui.global::<AppState>().set_current_page(page);
+            let _running = scenario::launch(
+                &ui,
+                scenario,
+                logicontrol_ui::present::page_from(page),
+                ThemeMode::Dark,
+                Execution::Inline,
+            )
+            .expect("launch");
+            assert_eq!(ui.global::<AppState>().get_current_page(), page);
             ui.window().set_size(LogicalSize::new(820.0, 560.0));
             ui.show().expect("show");
             settle();
@@ -392,7 +448,7 @@ fn every_page_builds_in_every_scenario() {
 
 #[test]
 fn driving_force_pro_range_is_a_two_option_segmented_control() {
-    let (ui, _state) = window(Scenario::DrivingForcePro, Page::Wheel);
+    let (ui, _running) = window(Scenario::DrivingForcePro, Page::Wheel);
     let edits = Rc::new(RefCell::new(Vec::new()));
     {
         let edits = edits.clone();
@@ -419,7 +475,7 @@ fn driving_force_pro_range_is_a_two_option_segmented_control() {
 
 #[test]
 fn typed_range_is_parsed_and_snapped_in_rust() {
-    let (ui, _state) = window(Scenario::Ready, Page::Wheel);
+    let (ui, _running) = window(Scenario::Ready, Page::Wheel);
     let edits = Rc::new(RefCell::new(Vec::new()));
     {
         let edits = edits.clone();
@@ -428,15 +484,7 @@ fn typed_range_is_parsed_and_snapped_in_rust() {
     }
     let entry = find(&ui, "Steering range", AccessibleRole::TextInput);
     entry.set_accessible_value("455°");
-    let at = center(&entry);
-    ui.window().dispatch_event(WindowEvent::PointerPressed {
-        position: at,
-        button: PointerEventButton::Left,
-    });
-    ui.window().dispatch_event(WindowEvent::PointerReleased {
-        position: at,
-        button: PointerEventButton::Left,
-    });
+    click(&ui, center(&entry));
     ui.window().dispatch_event(WindowEvent::KeyPressed {
         text: Key::Return.into(),
     });
@@ -446,39 +494,147 @@ fn typed_range_is_parsed_and_snapped_in_rust() {
 
 #[test]
 fn wheel_rows_update_in_place() {
-    let (ui, state) = window(Scenario::Ready, Page::Wheel);
-    let rows = state.borrow().wheel_rows.clone();
+    let (ui, (app, fake)) = window(Scenario::Ready, Page::Wheel);
+    let rows = app.models().wheels.vec_model();
     let before = slint::Model::row_count(&*rows);
-    let g27_key = slint::Model::row_data(&*rows, 1).expect("row").key;
-    ui.global::<WheelState>().invoke_use_this_wheel(g27_key);
+    assert!(slint::Model::row_data(&*rows, 0).expect("row").active);
+    // The wheel is unplugged; the next refresh updates its row in place.
+    fake.disconnect_wheel(demo::DFGT_CONFIG);
+    app.dispatch(UiEvent::RefreshRequested);
     settle();
     assert_eq!(
         slint::Model::row_count(&*rows),
         before,
         "list must not be rebuilt"
     );
-    assert!(slint::Model::row_data(&*rows, 1).expect("row").active);
-    assert!(!slint::Model::row_data(&*rows, 0).expect("row").active);
+    let row = slint::Model::row_data(&*rows, 0).expect("row");
+    assert!(!row.connected && !row.active);
     // The model the UI shows is still the same Rc.
-    assert_eq!(
-        slint::Model::row_count(&ui.global::<WheelState>().get_wheels()),
-        before
-    );
+    let shown = ui.global::<WheelState>().get_wheels();
+    assert_eq!(slint::Model::row_count(&shown), before);
+    assert!(!slint::Model::row_data(&shown, 0).expect("row").connected);
 }
 
 #[test]
 fn reset_emergency_stop_goes_through_confirmation() {
-    let (ui, _state) = window(Scenario::EmergencyStop, Page::Overview);
+    let (ui, (_app, fake)) = window(Scenario::EmergencyStop, Page::Overview);
     let app = ui.global::<AppState>();
     assert!(app.get_emergency_stop_latched());
     find(&ui, "Reset Emergency Stop", AccessibleRole::Button).invoke_accessible_default_action();
     settle();
     assert!(app.get_confirm().open, "confirmation dialog opened");
-    assert!(
-        app.get_emergency_stop_latched(),
-        "not reset before confirming"
-    );
+    assert!(fake.emergency_stop_latched(), "not reset before confirming");
+    assert!(app.get_emergency_stop_latched());
+    // A stale token is ignored.
+    app.invoke_confirm_accepted("confirm-0".into());
+    settle();
+    assert!(app.get_confirm().open);
+    assert!(fake.emergency_stop_latched());
     app.invoke_confirm_accepted(app.get_confirm().token);
     settle();
+    assert!(!app.get_confirm().open);
+    assert!(!fake.emergency_stop_latched());
     assert!(!app.get_emergency_stop_latched());
+}
+
+// ---- Wiring to the state machine ----------------------------------------------------
+
+#[test]
+fn typing_a_too_long_name_shows_the_inline_error() {
+    let (ui, _running) = window(Scenario::Ready, Page::Profiles);
+    let entry = find(&ui, "Profile name", AccessibleRole::TextInput);
+    click(&ui, center(&entry));
+    settle();
+    let p = ui.global::<ProfilesState>();
+    assert_eq!(p.get_editor().name_error.as_str(), "");
+    for _ in 0..130 {
+        ui.window()
+            .dispatch_event(WindowEvent::KeyPressed { text: "x".into() });
+        ui.window()
+            .dispatch_event(WindowEvent::KeyReleased { text: "x".into() });
+    }
+    settle();
+    let editor = p.get_editor();
+    assert!(editor.name.chars().count() > 128, "{}", editor.name);
+    assert_eq!(editor.name_error.as_str(), strings::NAME_TOO_LONG);
+    assert!(!p.get_editor_status().can_save, "Save is blocked");
+    realize(&ui);
+    assert!(
+        ElementHandle::find_by_accessible_label(&ui, strings::NAME_TOO_LONG)
+            .next()
+            .is_some(),
+        "the inline error is on screen"
+    );
+}
+
+#[test]
+fn holding_and_releasing_drives_the_broker_force_test() {
+    let (ui, (_app, fake)) = window(Scenario::DrivingForcePro, Page::InputTest);
+    let button = hold_left(&ui);
+    let at = center(&button);
+    press(&ui, at);
+    assert_eq!(fake.force_active(), Some(ForceTestDirection::Left));
+    assert_eq!(
+        ui.global::<InputTestState>()
+            .get_force_status_text()
+            .as_str(),
+        strings::FORCE_HOLDING_LEFT
+    );
+    // Renewals while held (100 ms timer).
+    for _ in 0..3 {
+        i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(100));
+        slint::platform::update_timers_and_animations();
+    }
+    assert!(
+        fake.force_log().len() >= 3,
+        "renewed: {}",
+        fake.force_log().len()
+    );
+    ui.window().dispatch_event(WindowEvent::PointerReleased {
+        position: at,
+        button: PointerEventButton::Left,
+    });
+    settle();
+    assert_eq!(fake.force_active(), None);
+    assert_eq!(
+        fake.force_log().last().map(|r| r.direction),
+        Some(ForceTestDirection::Stop)
+    );
+    assert_eq!(
+        ui.global::<InputTestState>()
+            .get_force_status_text()
+            .as_str(),
+        ""
+    );
+}
+
+#[test]
+fn navigating_away_while_holding_stops_the_test() {
+    let (ui, (_app, fake)) = window(Scenario::DrivingForcePro, Page::InputTest);
+    press(&ui, center(&hold_left(&ui)));
+    assert_eq!(fake.force_active(), Some(ForceTestDirection::Left));
+    ui.global::<AppState>().invoke_navigate(Page::Overview);
+    settle();
+    assert_eq!(fake.force_active(), None);
+    assert_eq!(ui.global::<AppState>().get_current_page(), Page::Overview);
+}
+
+#[test]
+fn unsaved_changes_prompt_offers_save_discard_and_cancel() {
+    let (ui, _running) = window(Scenario::Ready, Page::Wheel);
+    let slider = find(&ui, "Overall strength", AccessibleRole::Slider);
+    slider.invoke_accessible_increment_action();
+    settle();
+    assert!(ui.global::<WheelState>().get_editor().dirty);
+    let app = ui.global::<AppState>();
+    app.invoke_navigate(Page::Overview);
+    settle();
+    let confirm = app.get_confirm();
+    assert!(confirm.open);
+    assert_eq!(confirm.alternate_label.as_str(), strings::DISCARD);
+    assert_eq!(app.get_current_page(), Page::Wheel, "not left yet");
+    find(&ui, strings::DISCARD, AccessibleRole::Button).invoke_accessible_default_action();
+    settle();
+    assert!(!app.get_confirm().open);
+    assert_eq!(app.get_current_page(), Page::Overview);
 }

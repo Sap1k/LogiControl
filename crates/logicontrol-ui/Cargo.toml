@@ -25,7 +25,11 @@ slint = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 uuid = { workspace = true, features = ["v4", "serde"] }
-time = { workspace = true }
+time = { workspace = true, features = ["local-offset"] }
+# Support-bundle redaction patterns (already in the workspace lock file).
+regex = { version = "1.13", default-features = false, features = ["std", "unicode-case", "unicode-perl"] }
+# Support-bundle ZIP archive.
+zip = { version = "9", default-features = false, features = ["deflate-flate2"] }
 windows = { workspace = true, features = [
     "Win32_Foundation",
     "Win32_System_Threading",

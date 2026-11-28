@@ -180,6 +180,7 @@ export component WheelPage inherits PageScaffold {
             Expander {
                 title: @tr("Technical details");
                 expanded <=> WheelState.details-expanded;
+                toggled(e) => { WheelState.details-expanded-changed(e); }
                 VerticalLayout {
                     spacing: Theme.space-s;
                     padding-top: Theme.space-xs;
@@ -220,6 +221,7 @@ export component WheelPage inherits PageScaffold {
                 limits: WheelState.limits;
                 status: WheelState.editor;
                 advanced-expanded <=> WheelState.advanced-expanded;
+                advanced-toggled(e) => { WheelState.advanced-expanded-changed(e); }
                 value-changed(field, value) => { TuningActions.value-changed(TuningTarget.wheel-default, field, value); }
                 soft-stop-toggled(on) => { TuningActions.soft-stop-toggled(TuningTarget.wheel-default, on); }
                 save => { TuningActions.save(TuningTarget.wheel-default); }

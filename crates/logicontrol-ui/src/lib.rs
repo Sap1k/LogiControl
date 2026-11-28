@@ -1,20 +1,44 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! LogiControl control panel: the Slint interface and its Rust helpers.
+//! LogiControl control panel: the Slint interface and its state model.
 //!
 //! The `.slint` sources under `ui/` are compiled by `build.rs` with the
 //! Fluent style. Every type and global exported from `ui/app.slint` is
 //! re-exported here (`MainWindow`, `AppState`, `WheelRow`, ...). The state
 //! interface is documented in `ui/state.slint`.
 //!
-//! This crate never opens HID devices. In this work package it does not
-//! connect to the broker either: [`mock`] supplies data.
+//! Architecture:
+//!
+//! - [`state`]: plain data, the whole control-panel state.
+//! - [`reduce`]: `reduce(&mut AppState, UiEvent) -> Vec<Effect>`, the only
+//!   place state changes; also the event, effect and request types.
+//! - [`present`]: pure mapping from the state to the Slint globals.
+//! - [`keyed_model`]: `VecModel`s updated in place by key.
+//! - [`worker`]: request and safety worker threads around `ControlApi`.
+//! - [`fake`]: an in-memory broker for tests and `--mock`.
+//! - [`harness`]: a deterministic driver for scenario tests.
+//! - [`app`]: glue between Slint, the reducer and the workers.
+//! - [`document`], [`bundle`], [`input`], [`prefs`]: pure helpers.
+//!
+//! The UI never opens HID devices. In this package it does not connect to a
+//! real broker pipe either: `--mock` runs against [`fake::FakeBroker`].
 
 slint::include_modules!();
-
-pub mod mock;
+pub mod app;
+pub mod bundle;
+pub mod document;
+pub mod fake;
+pub mod harness;
+pub mod input;
+pub mod keyed_model;
 pub mod numeric;
+pub mod prefs;
+pub mod present;
+pub mod reduce;
+pub mod scenario;
+pub mod state;
 pub mod strings;
+pub mod worker;
 
 use slint::ComponentHandle;
 use slint::language::ColorScheme;
@@ -32,8 +56,8 @@ pub fn color_scheme(mode: ThemeMode) -> ColorScheme {
     }
 }
 
-/// Implements the pure helper callbacks of the `Helpers` global. Must be
-/// called for every `MainWindow` instance, before it is shown.
+/// Implements the pure helper callbacks of the `Helpers` global. Called by
+/// [`app::App::new`]; call it directly only for a window without an app.
 pub fn install_helpers(ui: &MainWindow) {
     let helpers = ui.global::<Helpers>();
     helpers.on_parse_number(|text, minimum, maximum, step, suffix| {

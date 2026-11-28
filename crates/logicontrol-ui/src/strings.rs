@@ -7,8 +7,13 @@
 //! here so translation can later be added in one place. Nothing else in the
 //! crate may build user-visible text.
 
+use logicontrol_client::ClientError;
 use logicontrol_common::Severity;
+use logicontrol_protocol::ipc::ErrorKind;
 use logicontrol_protocol::model::{DeviceLifecycleState, WheelModel};
+
+use crate::document::ImportFileError;
+use crate::reduce::Feature;
 
 pub const APP_NAME: &str = "LogiControl";
 
@@ -177,7 +182,7 @@ pub fn saved_at(time: &str) -> String {
     format!("Saved at {time}")
 }
 
-pub const NAME_TOO_LONG: &str = "Use at most 64 characters.";
+pub const NAME_TOO_LONG: &str = "Use at most 128 characters.";
 pub const NAME_REQUIRED: &str = "Enter a profile name.";
 pub const EXECUTABLE_TAKEN: &str =
     "Another profile on this wheel already uses this executable. Edit that profile instead.";
@@ -284,6 +289,7 @@ pub const MSG_COPIED: &str = "Copied to the clipboard.";
 pub const MSG_EMERGENCY_TITLE: &str = "Emergency Stop latched";
 pub const MSG_EMERGENCY_TEXT: &str = "Force output stays disabled until you reset it manually.";
 pub const MSG_PROFILE_SAVED: &str = "Profile saved and applied where active.";
+pub const DEMO_LAUNCH_ERROR: &str = "The broker exited during startup (STATUS_DLL_NOT_FOUND). Reinstall LogiControl or check that the installation folder is complete.";
 pub const MSG_MOCK_TITLE: &str = "Preview data";
 pub const MSG_MOCK_TEXT: &str =
     "This window shows mock data. It is not connected to a broker or a wheel.";
@@ -308,6 +314,264 @@ pub fn import_summary(add: usize, replace: usize, skip: usize, reject: usize) ->
         parts.join(", ")
     }
 }
+
+// ---- Connection, errors and messages ------------------------------------------------
+
+pub const STATUS_LOADING: &str = "Loading wheel information…";
+pub const STATUS_VERSION_MISMATCH: &str = "Broker version mismatch";
+pub const STATUS_NOT_OWNED: &str = "Broker belongs to another user";
+pub const STATUS_NOT_OWNED_DETAIL: &str = "A broker pipe exists but is owned by another Windows account. LogiControl refuses to talk to it. Sign out other sessions or restart Windows.";
+pub const MSG_BUILD_NOTE_TITLE: &str = "No broker connection in this build";
+pub const BUILD_NOTE_NO_BROKER: &str = "This build cannot connect to a real broker yet; that arrives with the next work package. Run with --mock to try the control panel against a simulated broker.";
+pub const MSG_RECONNECTED: &str = "Connected to the broker again.";
+pub const RETRY: &str = "Retry";
+pub const START_BROKER: &str = "Start broker";
+pub const OPEN_DIAGNOSTICS: &str = "Open Diagnostics";
+pub const NONE_YET: &str = "none yet";
+pub const SAVED: &str = "Saved";
+pub const SAVE: &str = "Save";
+pub const DISCARD: &str = "Discard";
+
+pub fn version_mismatch(major: u16, minor: u16) -> String {
+    format!(
+        "The broker speaks protocol {major}.{minor}, which this control panel does not support. Install matching versions of LogiControl."
+    )
+}
+
+/// Detail line for a lost connection.
+pub fn connection_lost_detail(error: &ClientError) -> String {
+    format!(
+        "{} LogiControl keeps trying to reconnect.",
+        client_error(error)
+    )
+}
+
+/// Process exit code, hexadecimal for NTSTATUS-style values.
+pub fn exit_code(code: i64) -> String {
+    if !(-0xFFFF..=0xFFFF).contains(&code) {
+        format!("0x{:08X}", code as u32)
+    } else {
+        code.to_string()
+    }
+}
+
+/// User-facing sentence for every broker error kind.
+pub fn error_kind_text(kind: ErrorKind) -> &'static str {
+    match kind {
+        ErrorKind::Unspecified => "The broker refused the request.",
+        ErrorKind::Internal => "The broker hit an internal error. Details are in Diagnostics.",
+        ErrorKind::MalformedRequest => {
+            "The broker could not read the request. Install matching versions of LogiControl."
+        }
+        ErrorKind::UnsupportedOperation => "This broker does not support that operation.",
+        ErrorKind::RangeUnsupported => "This wheel does not support that steering range.",
+        ErrorKind::PercentOutOfRange => "Percentages must be between 0 and 100.",
+        ErrorKind::NameRequired => "Enter a profile name.",
+        ErrorKind::TextTooLong => "This text is too long.",
+        ErrorKind::PathRequired => "Choose the game's executable.",
+        ErrorKind::PathNotExecutable => "Choose a program file ending in .exe.",
+        ErrorKind::PathTooLong => "The executable path is too long.",
+        ErrorKind::DuplicateExecutable => {
+            "Another profile on this wheel already uses this executable. Edit that profile instead."
+        }
+        ErrorKind::ProfileLimit => "This wheel already has the maximum of 256 profiles.",
+        ErrorKind::ProfileNotFound => {
+            "This profile no longer exists. It may have been deleted elsewhere."
+        }
+        ErrorKind::WheelLimit => "The maximum number of saved wheels has been reached.",
+        ErrorKind::WheelNotFound => "This wheel is no longer known to the broker.",
+        ErrorKind::WheelNotReady => "The wheel is not ready yet.",
+        ErrorKind::WheelConnected => "Disconnect this wheel before removing its saved settings.",
+        ErrorKind::AmbiguousWheel => {
+            "The wheel could not be identified unambiguously. Review the Wheel page."
+        }
+        ErrorKind::IdentityConflict => "This connection matches more than one saved wheel.",
+        ErrorKind::ProviderActive => "A game is using force feedback, so the test is unavailable.",
+        ErrorKind::EmergencyStopLatched => {
+            "Emergency Stop is latched. Reset it before using force output."
+        }
+        ErrorKind::ForceTestIdentityMismatch => {
+            "The selected wheel changed. Check the wheel shown and press again."
+        }
+        ErrorKind::ConfirmationRequired => {
+            "The broker needs an explicit confirmation for this action."
+        }
+        ErrorKind::InputMonitorBusy => "Another LogiControl window is already monitoring input.",
+        ErrorKind::StoreWriteFailed => {
+            "The profile store could not be written. Check free disk space and permissions."
+        }
+        ErrorKind::StoreSchemaUnsupported => {
+            "The profile store was written by a newer LogiControl."
+        }
+        ErrorKind::StoreCorrupt => {
+            "The profile store is damaged. A copy was kept; see Diagnostics."
+        }
+        ErrorKind::ImportModelMismatch => "This file was exported for a different wheel model.",
+        ErrorKind::ImportSchemaUnsupported => "This profile file version is not supported.",
+        ErrorKind::ImportTooLarge => "This profile file is larger than 4 MB.",
+    }
+}
+
+/// User-facing sentence for a failed request. Never shows a raw result code.
+pub fn client_error(error: &ClientError) -> &'static str {
+    match error {
+        ClientError::NotRunning => "The broker is not running.",
+        ClientError::ServerNotOwnedByUser => STATUS_NOT_OWNED_DETAIL,
+        ClientError::VersionMismatch { .. } => {
+            "The broker speaks a protocol version this control panel does not support."
+        }
+        ClientError::Timeout => "The broker did not answer in time.",
+        ClientError::Disconnected => "The connection to the broker was lost.",
+        ClientError::Broker { kind, .. } => error_kind_text(*kind),
+        ClientError::Protocol(_) => {
+            "The broker sent a reply this control panel does not understand."
+        }
+    }
+}
+
+pub fn not_available(feature: Feature) -> String {
+    let what = match feature {
+        Feature::FilePicker => "Choosing files",
+        Feature::FileSave => "Saving files",
+        Feature::Clipboard => "Copying to the clipboard",
+        Feature::OpenLink => "Opening links",
+        Feature::BrokerLaunch => "Starting the broker",
+        Feature::BrokerStop => "Stopping the broker",
+        Feature::LaunchAtSignIn => "Changing launch at sign-in",
+        Feature::Persistence => "Saving preferences",
+        Feature::WindowControl => "Hiding the window",
+    };
+    format!("{what} is not available in this build.")
+}
+
+pub const MSG_PROFILE_DELETED: &str = "Profile deleted.";
+pub const MSG_WHEEL_REMOVED: &str = "Saved wheel removed.";
+pub const MSG_WHEEL_GONE_DISCARDED: &str =
+    "The wheel you were editing was removed. Its unsaved changes were discarded.";
+pub const MSG_PROFILE_GONE_KEPT: &str =
+    "The profile you were editing was deleted elsewhere. Your changes are kept as a new profile.";
+pub const MSG_EMERGENCY_FAILED_TITLE: &str = "Emergency Stop could not be confirmed";
+pub const NEW_PROFILE_NAME: &str = "New game profile";
+
+pub fn emergency_failed(error: &ClientError) -> String {
+    format!(
+        "{} Unplug the wheel's power if it is still moving.",
+        client_error(error)
+    )
+}
+
+pub fn profile_saved(name: &str) -> String {
+    format!("Saved ‘{name}’. It applies whenever that game takes force feedback.")
+}
+
+pub fn copy_name(name: &str) -> String {
+    format!("{name} copy")
+}
+
+pub fn already_has_profile(name: &str) -> String {
+    format!("This game already has the profile ‘{name}’. It is open for editing.")
+}
+
+pub fn file_failed(error: &str) -> String {
+    format!("The file could not be used: {error}")
+}
+
+pub fn bundle_failed(error: &str) -> String {
+    format!("The support bundle could not be built: {error}")
+}
+
+pub fn exported(count: usize, path: &str) -> String {
+    format!("Exported {count} profile(s) to {path}.")
+}
+
+pub fn bundle_saved(events: usize, path: &str) -> String {
+    format!("Support bundle with {events} recent event(s) saved to {path}.")
+}
+
+pub fn today_at(time: &str) -> String {
+    format!("Today {time}")
+}
+
+// ---- Import ---------------------------------------------------------------------------
+
+pub const IMPORT_FAILED_TITLE: &str = "Import not possible";
+pub const IMPORT_DONE_TITLE: &str = "Profiles imported";
+pub const IMPORT_NOT_COMMITTED: &str =
+    "Nothing was imported because at least one profile was rejected. Review the list.";
+pub const IMPORT_CHECKING: &str = "Checking the file…";
+pub const IMPORT_REASON_KEEP: &str = "A profile for this executable already exists and is kept.";
+pub const IMPORT_NEEDS_RELINK: &str = "No executable path in the file. Export again with local executable paths, or add this game manually.";
+
+pub fn import_reason_replace(existing: &str) -> String {
+    format!("Overwrites the existing profile ‘{existing}’.")
+}
+
+pub fn import_done(added: u32, replaced: u32, skipped: u32) -> String {
+    format!("{added} added, {replaced} replaced, {skipped} skipped.")
+}
+
+pub fn import_file_error(error: &ImportFileError) -> String {
+    match error {
+        ImportFileError::Empty => "The file is empty.".to_owned(),
+        ImportFileError::TooLarge { .. } => error_kind_text(ErrorKind::ImportTooLarge).to_owned(),
+        ImportFileError::Malformed(_) => "The file is not a LogiControl profile export.".to_owned(),
+        ImportFileError::SchemaUnsupported(_) => {
+            error_kind_text(ErrorKind::ImportSchemaUnsupported).to_owned()
+        }
+        ImportFileError::TooManyProfiles(n) => {
+            format!("The file holds {n} profiles; at most 256 can be imported.")
+        }
+        ImportFileError::ModelMismatch { file, wheel } => format!(
+            "This file was exported for a {}; the selected wheel is a {}.",
+            model_name(*file),
+            model_name(*wheel)
+        ),
+    }
+}
+
+// ---- Input test and force test ----------------------------------------------------------
+
+pub const AXIS_STEERING: &str = "Steering";
+pub const AXIS_ACCELERATOR: &str = "Accelerator";
+pub const AXIS_BRAKE: &str = "Brake";
+pub const AXIS_CLUTCH: &str = "Clutch";
+pub const AXIS_HAT: &str = "Hat switch";
+pub const NO_WHEEL_SELECTED: &str = "No wheel selected";
+pub const FORCE_DISABLED_BROKER: &str = "Testing needs a running broker.";
+pub const FORCE_DISABLED_NO_WHEEL: &str = "Select a wheel to test force feedback.";
+pub const FORCE_DISABLED_NOT_READY: &str = "Testing is available once the selected wheel is ready.";
+pub const FORCE_DISABLED_CONFLICT: &str =
+    "Testing is unavailable while the wheel's identity is ambiguous.";
+pub const FORCE_STOPPED_NO_ANSWER: &str =
+    "The test stopped because the broker did not confirm it in time. Press again to retry.";
+pub const FORCE_STOPPED_LATE: &str =
+    "The test stopped because a reply arrived late. Press again to retry.";
+
+pub fn usage_generic(page: u16, usage: u16) -> String {
+    format!("Usage {page:04X}:{usage:04X}")
+}
+
+pub fn input_error(error: &str) -> String {
+    format!("Input monitoring stopped: {error}")
+}
+
+pub fn possibly_stuck(names: &str) -> String {
+    format!("Possible stuck control: {names}. Move it through its full travel to verify.")
+}
+
+pub fn possibly_noisy(names: &str) -> String {
+    format!("Possible noisy input: {names}.")
+}
+
+// ---- Confirmations ------------------------------------------------------------------------
+
+pub const CONFIRM_STOP_TITLE: &str = "Stop broker";
+pub const CONFIRM_STOP_MESSAGE: &str =
+    "A game is currently using force feedback. Stop the broker and all force now?";
+pub const CONFIRM_STOP_ACCEPT: &str = "Stop broker";
+pub const CONFIRM_STOP_CANCEL: &str = "Keep running";
+pub const CONFIRM_UNSAVED_TITLE: &str = "Unsaved changes";
+pub const CONFIRM_UNSAVED_MESSAGE: &str = "Save your changes before continuing?";
 
 #[cfg(test)]
 mod tests {

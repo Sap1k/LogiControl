@@ -331,6 +331,7 @@ export component ProfilesPage inherits PageScaffold {
                 CheckBox {
                     text: @tr("Include local executable paths in the export");
                     checked <=> ProfilesState.export-include-paths;
+                    toggled => { ProfilesState.export-include-paths-changed(self.checked); }
                 }
             }
         }
@@ -543,6 +544,7 @@ export component ProfilesPage inherits PageScaffold {
                         limits: ProfilesState.limits;
                         status: ProfilesState.editor-status;
                         advanced-expanded <=> ProfilesState.advanced-expanded;
+                        advanced-toggled(e) => { ProfilesState.advanced-expanded-changed(e); }
                         value-changed(field, value) => { TuningActions.value-changed(TuningTarget.profile, field, value); }
                         soft-stop-toggled(on) => { TuningActions.soft-stop-toggled(TuningTarget.profile, on); }
                         save => { TuningActions.save(TuningTarget.profile); }

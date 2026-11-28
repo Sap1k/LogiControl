@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! Renders every page of the mock shell to PNG files with Slint's software
+//! Renders every page of the state-driven app (against the simulated broker
+//! of each scenario) to PNG files with Slint's software
 //! renderer, headless (no window is opened, no GPU is used).
 //!
 //! ```text
@@ -16,8 +17,9 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::Duration;
 
-use logicontrol_ui::mock::{self, Scenario};
-use logicontrol_ui::{AppState, MainWindow, Page, Theme, ThemeMode};
+use logicontrol_ui::prefs::ThemeMode as PrefTheme;
+use logicontrol_ui::scenario::{self, Execution, Scenario};
+use logicontrol_ui::{MainWindow, Page, Theme, ThemeMode};
 use slint::platform::software_renderer::{MinimalSoftwareWindow, RepaintBufferType};
 use slint::platform::{Platform, WindowAdapter};
 use slint::{ComponentHandle, Rgb8Pixel};
@@ -200,11 +202,18 @@ fn render(
     let window = MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer);
     *platform_window.borrow_mut() = Some(window.clone());
     let ui = MainWindow::new()?;
-    logicontrol_ui::install_helpers(&ui);
-    let _mock = mock::install(&ui, shot.scenario);
-    ui.global::<AppState>().set_current_page(shot.page);
-    ui.global::<Theme>()
-        .set_color_scheme(logicontrol_ui::color_scheme(shot.theme));
+    let theme = match shot.theme {
+        ThemeMode::Light => PrefTheme::Light,
+        ThemeMode::Dark => PrefTheme::Dark,
+        ThemeMode::System => PrefTheme::System,
+    };
+    let _app = scenario::launch(
+        &ui,
+        shot.scenario,
+        logicontrol_ui::present::page_from(shot.page),
+        theme,
+        Execution::Inline,
+    )?;
     ui.global::<Theme>().set_high_contrast(shot.high_contrast);
     let (width, height) = match shot.size {
         Size::Normal => (1120, 780),
