@@ -2791,7 +2791,9 @@ dependencies = [
  "logicontrol-protocol",
  "serde",
  "serde_json",
+ "sha2",
  "tempfile",
+ "time",
  "windows",
 ]
 
