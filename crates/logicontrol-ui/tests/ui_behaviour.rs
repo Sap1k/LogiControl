@@ -638,3 +638,21 @@ fn unsaved_changes_prompt_offers_save_discard_and_cancel() {
     assert!(!app.get_confirm().open);
     assert_eq!(app.get_current_page(), Page::Overview);
 }
+
+// ---- Page entrance ----------------------------------------------------------
+
+/// A page fades in when it is shown. 50 ms into the 250 ms entrance its
+/// content is partly transparent; once the entrance is over it is opaque.
+#[test]
+fn a_page_fades_in_when_it_is_shown() {
+    let (ui, _running) = window(Scenario::Ready, Page::Overview);
+    let refresh = find(&ui, "Refresh", AccessibleRole::Button);
+    let during = refresh.computed_opacity();
+    assert!(
+        during > 0.0 && during < 1.0,
+        "the page should still be fading in, opacity {during}"
+    );
+    i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(400));
+    slint::platform::update_timers_and_animations();
+    assert_eq!(refresh.computed_opacity(), 1.0);
+}

@@ -13,12 +13,15 @@ import { Theme, Easing } from "../theme.slint";
 export component PageScaffold inherits ScrollView {
     horizontal-scrollbar-policy: ScrollBarPolicy.always-off;
 
-    property <bool> entered;
-    init => { root.entered = true; }
-    opacity: root.entered ? 1 : 0;
-    y: root.entered ? 0px : Theme.motion-offset;
-    animate opacity { duration: Theme.motion-slow; easing: Easing.entrance; }
-    animate y { duration: Theme.motion-slow; easing: Easing.entrance; }
+    // Entrance progress: 0 at creation, animated to 1. It is assigned in `init`
+    // rather than bound to a flag set there: such a binding is first evaluated
+    // after `init`, starts at its end value, and never animates
+    // (see tests/entrance_animation.rs).
+    property <float> entrance: 0;
+    animate entrance { duration: Theme.motion-slow; easing: Easing.entrance; }
+    init => { root.entrance = 1; }
+    opacity: root.entrance;
+    y: (1 - root.entrance) * Theme.motion-offset;
 
     HorizontalLayout {
         padding-left: Theme.page-padding;

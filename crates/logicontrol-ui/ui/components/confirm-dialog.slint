@@ -35,12 +35,16 @@ export component DialogFrame inherits Rectangle {
     callback cancelled;
 
     property <length> margin: Theme.space-xl;
-    property <bool> entered;
+    // Entrance progress: 0 at creation, animated to 1. It is assigned in `init`
+    // rather than bound to a flag set there: such a binding is first evaluated
+    // after `init`, starts at its end value, and never animates
+    // (see tests/entrance_animation.rs).
+    property <float> entrance: 0;
+    animate entrance { duration: Theme.motion-normal; easing: Easing.entrance; }
 
     background: Theme.overlay-scrim;
     accessible-role: none;
-    opacity: root.entered ? 1 : 0;
-    animate opacity { duration: Theme.motion-normal; easing: Easing.entrance; }
+    opacity: root.entrance;
 
     // Swallow pointer input so the page underneath cannot be used.
     TouchArea {
@@ -58,7 +62,7 @@ export component DialogFrame inherits Rectangle {
     }
 
     init => {
-        root.entered = true;
+        root.entrance = 1;
         focus.focus();
     }
 
@@ -69,8 +73,7 @@ export component DialogFrame inherits Rectangle {
         width: min(root.dialog-width, root.width - 2 * root.margin);
         height: min(self.natural, self.limit);
         x: (root.width - self.width) / 2;
-        y: (root.height - self.height) / 2 + (root.entered ? 0px : Theme.motion-offset);
-        animate y { duration: Theme.motion-slow; easing: Easing.entrance; }
+        y: (root.height - self.height) / 2 + (1 - root.entrance) * Theme.motion-offset;
         background: Theme.dialog-background;
         border-radius: Theme.radius-m;
         border-width: 1px;

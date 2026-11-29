@@ -18,10 +18,14 @@ export component InfoBar inherits Rectangle {
     callback dismissed;
     callback action;
 
-    property <bool> entered;
-    init => { root.entered = true; }
-    opacity: root.entered ? 1 : 0;
-    animate opacity { duration: Theme.motion-normal; easing: Easing.entrance; }
+    // Entrance progress: 0 at creation, animated to 1. It is assigned in `init`
+    // rather than bound to a flag set there: such a binding is first evaluated
+    // after `init`, starts at its end value, and never animates
+    // (see tests/entrance_animation.rs).
+    property <float> entrance: 0;
+    animate entrance { duration: Theme.motion-normal; easing: Easing.entrance; }
+    init => { root.entrance = 1; }
+    opacity: root.entrance;
 
     background: KindGlyphs.background(kind);
     border-radius: Theme.radius-s;
