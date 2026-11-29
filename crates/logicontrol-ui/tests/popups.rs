@@ -67,7 +67,8 @@ fn find(ui: &MainWindow, label: &str, role: AccessibleRole) -> ElementHandle {
 }
 
 fn click_at(ui: &MainWindow, at: LogicalPosition) {
-    ui.window().dispatch_event(WindowEvent::PointerMoved { position: at });
+    ui.window()
+        .dispatch_event(WindowEvent::PointerMoved { position: at });
     ui.window().dispatch_event(WindowEvent::PointerPressed {
         position: at,
         button: PointerEventButton::Left,
@@ -90,8 +91,10 @@ fn click(ui: &MainWindow, e: &ElementHandle) {
 
 fn key(ui: &MainWindow, key: Key) {
     let text: SharedString = key.into();
-    ui.window().dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
-    ui.window().dispatch_event(WindowEvent::KeyReleased { text });
+    ui.window()
+        .dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
+    ui.window()
+        .dispatch_event(WindowEvent::KeyReleased { text });
     step(16);
 }
 

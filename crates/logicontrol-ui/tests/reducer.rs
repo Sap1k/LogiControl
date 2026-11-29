@@ -785,7 +785,10 @@ fn switching_the_profiles_wheel_keeps_the_page_while_the_new_set_loads() {
     // for the duration of the request, which reset the scroll position.
     let mut h = demo_harness();
     go(&mut h, Page::Profiles);
-    assert_eq!(present(&h.state).profiles.content_state, ContentState::Ready);
+    assert_eq!(
+        present(&h.state).profiles.content_state,
+        ContentState::Ready
+    );
     h.hold_requests = true;
     h.send(UiEvent::ProfilesWheelSelected(1));
     assert!(!h.held().is_empty(), "the new set is requested");
@@ -794,7 +797,10 @@ fn switching_the_profiles_wheel_keeps_the_page_while_the_new_set_loads() {
     assert_eq!(during.wheel_index, 1);
     h.hold_requests = false;
     h.release_held();
-    assert_eq!(present(&h.state).profiles.content_state, ContentState::Ready);
+    assert_eq!(
+        present(&h.state).profiles.content_state,
+        ContentState::Ready
+    );
 }
 
 #[test]

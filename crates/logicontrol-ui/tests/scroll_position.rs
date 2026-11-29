@@ -99,7 +99,10 @@ fn switching_the_event_filter_keeps_the_page_scrolled_to_the_events() {
         });
         step(50);
     }
-    let y_before = filter(&ui).expect("events card reachable").absolute_position().y;
+    let y_before = filter(&ui)
+        .expect("events card reachable")
+        .absolute_position()
+        .y;
     assert!(
         y_before > 0.0 && y_before < HEIGHT * 0.75,
         "page scrolled to the events: y={y_before}"
@@ -109,7 +112,10 @@ fn switching_the_event_filter_keeps_the_page_scrolled_to_the_events() {
         let segment = try_find(&ui, option, AccessibleRole::Tab).expect("filter option");
         click(&ui, &segment);
         step(500);
-        let y = filter(&ui).expect("events card still there").absolute_position().y;
+        let y = filter(&ui)
+            .expect("events card still there")
+            .absolute_position()
+            .y;
         assert!(
             (y - y_before).abs() < 40.0,
             "switching to {option:?} moved the events card from {y_before} to {y}"
@@ -118,6 +124,9 @@ fn switching_the_event_filter_keeps_the_page_scrolled_to_the_events() {
 
     // The periodic diagnostics poll (synchronised rows) keeps it too.
     step(10_000);
-    let y = filter(&ui).expect("events card still there").absolute_position().y;
+    let y = filter(&ui)
+        .expect("events card still there")
+        .absolute_position()
+        .y;
     assert!((y - y_before).abs() < 40.0, "poll moved the card to {y}");
 }

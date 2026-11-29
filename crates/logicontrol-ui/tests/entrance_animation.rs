@@ -9,20 +9,26 @@
 
 use std::time::Duration;
 
-slint::slint! {
-    export component FlagInInit inherits Window {
-        property <bool> entered;
-        out property <float> progress: root.entered ? 1 : 0;
-        animate progress { duration: 200ms; }
-        init => { root.entered = true; }
-    }
+// No `#[edition]`: build.rs compiles ui/ without one, and this pins the
+// behaviour of that same language edition.
+#[allow(deprecated)]
+mod components {
+    slint::slint! {
+        export component FlagInInit inherits Window {
+            property <bool> entered;
+            out property <float> progress: root.entered ? 1 : 0;
+            animate progress { duration: 200ms; }
+            init => { root.entered = true; }
+        }
 
-    export component AssignInInit inherits Window {
-        out property <float> progress: 0;
-        animate progress { duration: 200ms; }
-        init => { root.progress = 1; }
+        export component AssignInInit inherits Window {
+            out property <float> progress: 0;
+            animate progress { duration: 200ms; }
+            init => { root.progress = 1; }
+        }
     }
 }
+use components::{AssignInInit, FlagInInit};
 
 fn step(milliseconds: u64) {
     i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(milliseconds));

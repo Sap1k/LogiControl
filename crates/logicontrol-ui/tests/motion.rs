@@ -72,7 +72,10 @@ fn navigation_rail_collapse_and_expand_animate_the_width() {
     assert_eq!(rail_width(&ui), NAV_WIDTH);
     step(300);
 
-    click(&ui, &find(&ui, "Collapse navigation", AccessibleRole::Button));
+    click(
+        &ui,
+        &find(&ui, "Collapse navigation", AccessibleRole::Button),
+    );
     step(1);
     step(80);
     let middle = rail_width(&ui);
@@ -103,7 +106,10 @@ fn page_content_follows_the_rail_while_it_moves() {
     step(300);
     let offset = title().absolute_position().x - rail_width(&ui);
 
-    click(&ui, &find(&ui, "Collapse navigation", AccessibleRole::Button));
+    click(
+        &ui,
+        &find(&ui, "Collapse navigation", AccessibleRole::Button),
+    );
     step(1);
     step(80);
     // The page title keeps its distance from the rail's edge at every frame.
@@ -123,7 +129,10 @@ fn reduced_motion_collapses_the_rail_at_once() {
     let (ui, _running) = window(1120.0);
     step(300);
     ui.global::<Theme>().set_reduce_motion(true);
-    click(&ui, &find(&ui, "Collapse navigation", AccessibleRole::Button));
+    click(
+        &ui,
+        &find(&ui, "Collapse navigation", AccessibleRole::Button),
+    );
     step(1);
     assert_eq!(rail_width(&ui), NAV_WIDTH_COMPACT);
 }
