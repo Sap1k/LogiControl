@@ -413,6 +413,21 @@ proptest! {
         }
     }
 
+    /// Positive force turns right, which is a byte below 0x80; negative is
+    /// above; the two are mirrored about 0x80 (hardware observation,
+    /// 2026-11-29: the earlier implementation had the opposite sign).
+    #[test]
+    fn constant_force_byte_is_mirrored_about_centre(m in any::<i32>()) {
+        let protocol = ClassicWheelProtocol::new(catalog::definition(WheelModel::DrivingForceGT)).unwrap();
+        let byte = |m: i32| protocol.constant(FirmwareSlot::CONSTANT, FirmwareSlotOperation::Update, m).0[2];
+        let b = byte(m);
+        prop_assert!(b >= 0x01);
+        let scaled = (f64::from(m.clamp(-10_000, 10_000)) / 10_000.0 * 127.0).round() as i32;
+        prop_assert_eq!(scaled > 0, b < 0x80);
+        prop_assert_eq!(scaled < 0, b > 0x80);
+        prop_assert_eq!(u16::from(b) + u16::from(byte(m.saturating_neg())), 0x100);
+    }
+
     #[test]
     fn encoders_never_panic(
         slot in 0u8..4,

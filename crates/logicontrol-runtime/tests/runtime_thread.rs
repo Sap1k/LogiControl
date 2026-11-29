@@ -96,7 +96,9 @@ fn constant_force_reaches_the_wheel_as_a_slot_zero_report() {
         .protocol
         .constant(FirmwareSlot::CONSTANT, FirmwareSlotOperation::Start, 2_000)
         .0;
-    assert_eq!(expected, [0x11, 0x00, 0x99, 0, 0, 0, 0]);
+    // +2 000 turns right: 0x80 - 25 = 0x67 (the legacy encoder sent 0x99 = 0x80 + 25,
+    // which turned the wheel the wrong way; hardware observation 2026-11-29).
+    assert_eq!(expected, [0x11, 0x00, 0x67, 0, 0, 0, 0]);
     let writes = wheel.writes();
     // Attach: range, idle autocenter (parameters + disable); start: disable; then the force.
     assert_eq!(
@@ -119,7 +121,7 @@ fn constant_force_reaches_the_wheel_as_a_slot_zero_report() {
         .log
         .reports(logicontrol_hid::testing::OutputPath::Write)[4]
         .clone();
-    assert_eq!(full_report, vec![0x00, 0x11, 0x00, 0x99, 0, 0, 0, 0]);
+    assert_eq!(full_report, vec![0x00, 0x11, 0x00, 0x67, 0, 0, 0, 0]);
     assert_eq!(wheel.control.set_output_count(), 0);
     runtime.shutdown();
 }

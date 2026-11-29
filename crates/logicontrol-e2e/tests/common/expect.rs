@@ -5,7 +5,8 @@
 //! - the protocol encoder ([`Wheel`]) formats commands into 8-byte reports;
 //! - the legacy golden vectors (`fixtures/legacy/golden_reports.json`, bytes
 //!   captured from the .NET implementation that was verified on a physical
-//!   Driving Force GT) pin those encodings;
+//!   Driving Force GT) pin those encodings, except that the constant-force
+//!   sign is mirrored (see [`golden_constant_report`]);
 //! - a [`Mirror`] — a private `Coordinator` fed the same definitions at the
 //!   same broker times — gives the software force and firmware condition
 //!   changes the engine must produce.
@@ -261,6 +262,21 @@ pub fn golden_report(name: &str) -> String {
     let bytes = golden(name);
     assert_eq!(bytes.len(), 1, "{name} has {} reports", bytes.len());
     bytes[0].clone()
+}
+
+/// The legacy golden slot-0 constant-force report that the wheel must now
+/// receive for `force` (`operation` is `start` or `update`).
+///
+/// Recorded deviation: the legacy encoder had the constant-force sign
+/// reversed (on a physical wheel a "left" force turned it right; hardware
+/// observation 2026-11-29). The fixture byte for magnitude m is now expected
+/// for -m, so this returns the vector recorded for `-force`.
+pub fn golden_constant_report(model: WheelModel, operation: &str, force: i32) -> String {
+    golden_report(&format!(
+        "{}_constant_slot0_{operation}_{}",
+        golden_model(model),
+        -force
+    ))
 }
 
 /// The golden-vector name prefix of a model.

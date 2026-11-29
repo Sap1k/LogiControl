@@ -437,6 +437,12 @@ pub enum WheelIdentityStatus {
 }
 
 /// Direction of the low-force, hold-to-run force-feedback test.
+///
+/// `Left` becomes a negative software force and `Right` a positive one.
+/// Sign convention: a positive force turns the wheel to the right
+/// (clockwise, towards higher steering-axis values) and a negative force
+/// turns it to the left; established from a hardware observation on
+/// 2026-11-29.
 #[derive(Copy, Clone, Eq, PartialEq, Hash, Debug)]
 #[cfg_attr(feature = "control", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "control", serde(rename_all = "camelCase"))]

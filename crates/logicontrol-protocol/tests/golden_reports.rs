@@ -2,6 +2,10 @@
 
 //! Every vector in `fixtures/legacy/golden_reports.json` reproduced through the
 //! Rust catalog and encoders.
+//!
+//! One deviation is applied as a rule rather than a table: the constant-force
+//! vectors pin the legacy, reversed sign, so the fixture byte for magnitude
+//! `m` is expected for `-m` (see `evaluate`).
 
 mod common;
 
@@ -285,10 +289,17 @@ fn evaluate(entry: &Value) -> Outcome {
     }
 
     if has("magnitude") && has("slot") {
+        // Recorded deviation: the legacy encoder had the constant-force sign
+        // reversed (on a physical wheel, a "left" force turned it right;
+        // hardware observation 2026-11-29). The fixture byte for magnitude m
+        // is now produced for -m, so every constant-force vector is checked
+        // through that one transformation instead of a per-row table.
+        // `saturating_neg` maps i32::MIN to i32::MAX; both clamp to the full
+        // scale, so the rule holds at the extremes too.
         let command = p.constant(
             slot()?,
             operation(&inputs["operation"]),
-            i32_of(&inputs["magnitude"]),
+            i32_of(&inputs["magnitude"]).saturating_neg(),
         );
         return Ok(Some(reports(&p, &[command])));
     }
@@ -365,6 +376,48 @@ fn every_golden_report_vector_reproduces() {
     assert_eq!(not_mapped, ["ipc_header_start_effect"]);
     assert_eq!(checked, EXPECTED_VECTORS - 1);
     assert_eq!(fixture["existing_test_vectors_verified"].as_i64(), Some(33));
+}
+
+/// The constant-force sign deviation applied in `evaluate` still exists: every
+/// legacy constant-force vector off centre differs from the current encoder
+/// when the magnitude is NOT negated, and the centred ones do not. Fails if
+/// the deviation rule became unnecessary or the fixture stopped covering it.
+#[test]
+fn constant_force_sign_deviation_still_applies() {
+    let fixture = load("golden_reports.json");
+    let mut off_centre = 0usize;
+    for entry in fixture["vectors"].as_array().expect("vectors") {
+        let inputs = &entry["inputs"];
+        let Some(bytes) = entry["bytes"].as_array() else {
+            continue;
+        };
+        if inputs.get("magnitude").is_none() || inputs.get("slot").is_none() {
+            continue;
+        }
+        let Some(slot) = FirmwareSlot::from_i32(i32_of(&inputs["slot"])) else {
+            continue;
+        };
+        let p = protocol(model_of(inputs), true);
+        let unmirrored = p.constant(
+            slot,
+            operation(&inputs["operation"]),
+            i32_of(&inputs["magnitude"]),
+        );
+        let unmirrored = reports(&p, &[unmirrored]);
+        let expected: Vec<String> = bytes
+            .iter()
+            .map(|b| b.as_str().unwrap().to_owned())
+            .collect();
+        let legacy_byte = hex(&expected[0])[3 + usize::from(slot.index())];
+        let name = entry["name"].as_str().unwrap();
+        if legacy_byte == 0x80 {
+            assert_eq!(unmirrored, expected, "{name}: centre must not change");
+        } else {
+            assert_ne!(unmirrored, expected, "{name}: deviation no longer occurs");
+            off_centre += 1;
+        }
+    }
+    assert!(off_centre > 0, "no off-centre constant-force vectors left");
 }
 
 #[test]

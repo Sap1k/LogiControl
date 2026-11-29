@@ -296,6 +296,14 @@ fn running_force_test_ends_when_a_game_connects() {
     broker.advance(Micros::from_millis(100));
     control.set_force_test(&request).expect("renew");
     broker.expect_writes(mark, "force test force", |w| w.iter().any(|r| r[1] == 0x11));
+    // "Right" turns the wheel right: every non-zero slot-0 byte is below 0x80
+    // (the legacy encoder sent it above, turning the wheel left; hardware
+    // observation 2026-11-29).
+    let forces = slot0_forces(&broker.writes()[mark..]);
+    assert!(
+        forces.iter().any(|r| r[3] != 0x80) && forces.iter().all(|r| r[3] <= 0x80),
+        "{forces:02x?}"
+    );
 
     let dll = Dll::load();
     let game = dll.game();

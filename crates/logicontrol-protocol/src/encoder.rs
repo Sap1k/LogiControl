@@ -242,6 +242,15 @@ impl ClassicWheelProtocol {
 
     /// Constant force in `slot`. `magnitude` is clamped to `-10_000..=10_000`
     /// and mapped to `0x01..=0xFF` (centre `0x80`), rounded half away from zero.
+    ///
+    /// Sign convention: a positive force turns the wheel to the right
+    /// (clockwise, towards higher steering-axis values) and a negative force
+    /// turns it to the left; established from a hardware observation on
+    /// 2026-11-29. On the wire a positive magnitude therefore produces a byte
+    /// below `0x80` (`10_000` gives `0x01`) and a negative magnitude a byte
+    /// above it (`-10_000` gives `0xFF`); zero is `0x80`. The earlier
+    /// .NET/C++ implementation, and the legacy vectors in
+    /// `fixtures/legacy/golden_reports.json`, used the mirrored byte.
     pub fn constant(
         &self,
         slot: FirmwareSlot,
@@ -458,12 +467,19 @@ impl ClassicWheelProtocol {
 }
 
 /// `clamp(m, ±10000) / 10000.0 * 127.0`, rounded half away from zero
-/// (`MidpointRounding.AwayFromZero`), then `clamp(0x80 + v, 0x01, 0xFF)`.
+/// (`MidpointRounding.AwayFromZero`), then `clamp(0x80 - v, 0x01, 0xFF)`.
+///
+/// The centre-and-scale mapping follows new-lg4ff's constant-force
+/// encoding. The sign is the opposite of what the first implementation
+/// assumed (`0x80 + v`): on a physical wheel that turned "left" forces to the
+/// right (hardware observation, 2026-11-29). The byte produced for `m` is the
+/// legacy byte for `-m`; rounding half away from zero is odd-symmetric, so
+/// the mirror is exact.
 fn translate_signed_magnitude(magnitude: i32) -> u8 {
     let clamped = magnitude.clamp(-10_000, 10_000);
     // `f64::round` rounds half away from zero, matching the legacy call.
     let scaled = (f64::from(clamped) / 10_000.0 * 127.0).round() as i32;
-    (0x80 + scaled).clamp(0x01, 0xFF) as u8
+    (0x80 - scaled).clamp(0x01, 0xFF) as u8
 }
 
 /// `((clamp(v, ±10000) + 10000) * 65535 / 20000) >> 5`, in 64-bit, result `0..=2047`.
@@ -531,8 +547,10 @@ mod tests {
 
     #[test]
     fn constant_rounds_half_away_from_zero() {
-        // The full grid (including midpoints) is pinned by `golden_reports.json`;
-        // these are the boundary bytes asserted by the legacy unit tests.
+        // The full grid (including midpoints) is pinned by `golden_reports.json`
+        // with the legacy (mirrored) sign; these are the boundary bytes the
+        // legacy unit tests asserted, mirrored about 0x80 (positive turns
+        // right, which is a byte below 0x80; hardware observation 2026-11-29).
         let p = dfgt();
         let slot = FirmwareSlot::CONSTANT;
         assert_eq!(
@@ -541,16 +559,37 @@ mod tests {
         );
         assert_eq!(
             p.constant(slot, FirmwareSlotOperation::Start, -10_000).0[2],
-            0x01
-        );
-        assert_eq!(
-            p.constant(slot, FirmwareSlotOperation::Start, 10_000).0[2],
             0xFF
         );
         assert_eq!(
-            p.constant(slot, FirmwareSlotOperation::Start, i32::MIN).0[2],
+            p.constant(slot, FirmwareSlotOperation::Start, 10_000).0[2],
             0x01
         );
+        assert_eq!(
+            p.constant(slot, FirmwareSlotOperation::Start, i32::MIN).0[2],
+            0xFF
+        );
+        assert_eq!(
+            p.constant(slot, FirmwareSlotOperation::Start, i32::MAX).0[2],
+            0x01
+        );
+    }
+
+    #[test]
+    fn positive_force_is_below_centre_and_negative_above() {
+        // Regression for the reversed force direction seen on hardware
+        // (2026-11-29): positive turns right, which is a byte below 0x80.
+        let p = dfgt();
+        let byte = |m| {
+            p.constant(FirmwareSlot::CONSTANT, FirmwareSlotOperation::Update, m)
+                .0[2]
+        };
+        assert_eq!(byte(0), 0x80);
+        for m in [40, 1_000, 3_000, 10_000] {
+            assert!(byte(m) < 0x80, "{m}");
+            assert!(byte(-m) > 0x80, "{m}");
+            assert_eq!(u16::from(byte(m)) + u16::from(byte(-m)), 0x100, "{m}");
+        }
     }
 
     #[test]

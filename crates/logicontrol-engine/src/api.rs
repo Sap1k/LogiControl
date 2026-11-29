@@ -36,6 +36,11 @@ pub struct MixerSnapshot {
     pub timestamp: Micros,
     /// Sum of all software-mixed effects after gains, clamped to `-10_000..=10_000`.
     /// Sent to firmware slot 0 as a constant force.
+    ///
+    /// Sign convention: a positive force turns the wheel to the right
+    /// (clockwise, towards higher steering-axis values) and a negative force
+    /// turns it to the left; established from a hardware observation on
+    /// 2026-11-29.
     pub software_force: i32,
     pub active_effect_count: u32,
     /// Bit `n` set means condition slot `n` is occupied.

@@ -229,7 +229,9 @@ fn every_wheel_uses_direct_constant_encoding_in_every_firmware_slot() {
             let report = [&[protocol.report_id()][..], &command.0[..]].concat();
             let slot = usize::from(index);
             assert_eq!(report[2], 0x00);
-            assert_eq!(report[3 + slot], 0xFF);
+            // Full positive force (turn right) is 0x01 since the sign fix of
+            // 2026-11-29; the legacy encoder produced 0xFF.
+            assert_eq!(report[3 + slot], 0x01);
             assert!(report[3..3 + slot].iter().all(|b| *b == 0));
             assert!(report[4 + slot..].iter().all(|b| *b == 0));
         }
@@ -239,20 +241,22 @@ fn every_wheel_uses_direct_constant_encoding_in_every_firmware_slot() {
 #[test]
 fn constant_force_midpoints() {
     // ±5000 are the only inputs whose scaled value is an exact midpoint
-    // (±63.5); away-from-zero and half-to-even both give ±64 there.
+    // (±63.5); away-from-zero and half-to-even both give ±64 there. The bytes
+    // are mirrored about 0x80 relative to the legacy encoder: positive turns
+    // right, which is below 0x80 (hardware observation, 2026-11-29).
     let protocol = protocol(WheelModel::DrivingForceGT);
     let slot = FirmwareSlot::CONSTANT;
     assert_eq!(
         protocol
             .constant(slot, FirmwareSlotOperation::Start, 5_000)
             .0[2],
-        0xC0
+        0x40
     );
     assert_eq!(
         protocol
             .constant(slot, FirmwareSlotOperation::Start, -5_000)
             .0[2],
-        0x40
+        0xC0
     );
     assert_eq!(
         protocol.constant(slot, FirmwareSlotOperation::Start, 39).0[2],
@@ -260,7 +264,7 @@ fn constant_force_midpoints() {
     );
     assert_eq!(
         protocol.constant(slot, FirmwareSlotOperation::Start, 40).0[2],
-        0x81
+        0x7F
     );
 }
 

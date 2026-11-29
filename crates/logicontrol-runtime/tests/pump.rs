@@ -23,7 +23,9 @@ const UPDATE_SLOT0: u8 = 0x1C;
 //
 // Deviation: legacy asserted the last report was the force (`[3] == 0xFF`). The pump now
 // writes a final StopAll when it is dropped, so the last *force* report is checked and the
-// final report must be StopAll.
+// final report must be StopAll. The last force is +10 000, which is 0x01 since the
+// constant-force sign fix (positive turns right; hardware observation 2026-11-29); the
+// legacy byte was 0xFF.
 #[test]
 fn hid_pump_coalesces_slot_zero_while_a_write_is_pending() {
     for completion in [
@@ -64,7 +66,7 @@ fn hid_pump_coalesces_slot_zero_while_a_write_is_pending() {
             (1..=2).contains(&forces.len()),
             "{completion:?}: {writes:x?}"
         );
-        assert_eq!(forces.last().unwrap()[2], 0xFF);
+        assert_eq!(forces.last().unwrap()[2], 0x01);
         assert_eq!(writes.last().unwrap()[0], 0xF3);
         assert_eq!(wheel.control.set_output_count(), 0);
     }
@@ -214,8 +216,10 @@ fn software_force_is_clamped_at_the_output_stage() {
     pump.publish_software_force(i32::MIN);
     pump.flush(LONG).unwrap();
     let writes = wheel.writes();
-    assert_eq!(writes[0][2], 0xFF);
-    assert_eq!(writes[1][2], 0x01);
+    // Positive full scale turns right (0x01), negative full scale left (0xFF);
+    // mirrored from the legacy bytes by the sign fix of 2026-11-29.
+    assert_eq!(writes[0][2], 0x01);
+    assert_eq!(writes[1][2], 0xFF);
 }
 
 // Ported from RuntimeTests.HidWriteFailureAttemptsStopAllClosesTransportAndSignalsFault.

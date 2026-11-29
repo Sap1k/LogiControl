@@ -4,7 +4,8 @@
 //! provider DLL and the real broker, in native mode and after a
 //! compatibility-mode switch. Every report the wheel would receive is
 //! asserted, in order, against the protocol encoder and the legacy golden
-//! vectors.
+//! vectors (constant forces with the recorded sign deviation, see
+//! `golden_constant_report`).
 
 mod common;
 
@@ -32,7 +33,6 @@ fn native_hid(model: WheelModel) -> (FakeHid, String) {
 /// Bind, download and start a constant force, update its magnitude, stop,
 /// destroy and release; returns the write-log index after the attach.
 fn play_constant_lifecycle(broker: &Broker, dll: &Dll, wheel: &Wheel, path: &str) {
-    let model = golden_model(wheel.model);
     assert!(eventually(|| broker.host().open_connections() == 0));
     let game = dll.game();
     assert_eq!(game.bind(path), S_OK);
@@ -53,8 +53,10 @@ fn play_constant_lifecycle(broker: &Broker, dll: &Dll, wheel: &Wheel, path: &str
     let start = wheel.constant(FirmwareSlotOperation::Start, 5_000);
     assert_eq!(
         hex(&start),
-        golden_report(&format!("{model}_constant_slot0_start_5000"))
+        golden_constant_report(wheel.model, "start", 5_000)
     );
+    // A positive force turns the wheel right: a byte below 0x80.
+    assert!(start[3] < 0x80, "{start:02x?}");
     broker.expect_changes(mark, "start", &[wheel.disable_autocenter(), start.clone()]);
     assert_eq!(game.status(handle), Ok(DIEGES_PLAYING));
 
@@ -70,8 +72,9 @@ fn play_constant_lifecycle(broker: &Broker, dll: &Dll, wheel: &Wheel, path: &str
     let updated = wheel.constant(FirmwareSlotOperation::Update, -5_000);
     assert_eq!(
         hex(&updated),
-        golden_report(&format!("{model}_constant_slot0_update_-5000"))
+        golden_constant_report(wheel.model, "update", -5_000)
     );
+    assert!(updated[3] > 0x80, "{updated:02x?}");
     broker.expect_changes(mark, "update", std::slice::from_ref(&updated));
 
     // Stop: slot 0 stopped, idle autocenter restored (strength 0, off).
