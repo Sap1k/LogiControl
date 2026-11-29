@@ -97,7 +97,6 @@ struct Attached {
     attach: AttachId,
     pump: Arc<HidOutputPump>,
     device: HidDeviceInfo,
-    protocol: ClassicWheelProtocol,
     feed: Option<SteeringFeed>,
 }
 
@@ -384,22 +383,9 @@ impl OutputLink for RuntimeLink {
             attach,
             pump,
             device,
-            protocol,
             feed: feed.flatten(),
         });
         Ok(())
-    }
-
-    fn publish_barriers(&self, attach: AttachId, reports: &[Vec<u8>]) {
-        let attached = lock(&self.attached);
-        let Some(attached) = attached.as_ref().filter(|a| a.attach == attach) else {
-            return;
-        };
-        for report in reports {
-            if let Some(command) = command_of(report, &attached.protocol) {
-                attached.pump.publish_barrier(command);
-            }
-        }
     }
 
     fn detach(&self, request: &DetachRequest) -> Option<RuntimeSettings> {

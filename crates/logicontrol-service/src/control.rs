@@ -168,15 +168,21 @@ fn reapply(service: &Service, wheel: ConfigurationId) {
     }) else {
         return;
     };
-    let desired = owner
+    // A game's profile must never become what the wheel is re-attached with,
+    // so the device layer is told which kind of change this is.
+    let profile = owner
         .as_deref()
         .and_then(|path| service.store.resolve_for_executable(wheel, path))
-        .map(|(_, settings)| settings)
-        .or_else(|| service.store.default_runtime_settings(wheel));
+        .map(|(_, settings)| settings);
+    let from_profile = profile.is_some();
+    let desired = profile.or_else(|| service.store.default_runtime_settings(wheel));
     let Some(desired) = desired.filter(|desired| *desired != current) else {
         return;
     };
     let applied = match service.devices.get() {
+        Some(devices) if from_profile => devices
+            .apply_profile_settings(desired)
+            .map_err(Failure::coordinator),
         Some(devices) => devices.set_settings(desired).map_err(Failure::coordinator),
         None => service
             .call(move |c, now| c.set_runtime_settings(now, desired))
