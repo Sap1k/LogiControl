@@ -7,17 +7,75 @@ import { Spinner } from "std-widgets.slint";
 import { Theme, Icons, Easing } from "../theme.slint";
 import { MessageKind } from "../state.slint";
 
-// A Segoe Fluent Icons glyph.
-export component Icon inherits Text {
+// Steering wheel drawn as a vector (Segoe Fluent Icons has none; its "car"
+// glyph is not a wheel): outer rim, filled hub, three spokes at 9, 3 and
+// 6 o'clock. Strokes scale with the size, about 1.2 px at 16 px like the
+// Fluent glyphs, so it sits with them at 16, 20, 32 and 40 px.
+component SteeringWheelIcon {
+    in property <length> size: 16px;
+    in property <brush> color: Theme.text-primary;
+    property <length> stroke: max(1px, root.size * 0.075);
+    width: root.size;
+    height: root.size;
+
+    // Rim and spokes. Both paths share the 24-unit view box and the stroke
+    // width, so Slint fits them identically.
+    Path {
+        width: root.size;
+        height: root.size;
+        viewbox-width: 24;
+        viewbox-height: 24;
+        stroke: root.color;
+        stroke-width: root.stroke;
+        commands: "M 2 12 A 10 10 0 1 1 22 12 A 10 10 0 1 1 2 12 Z M 2 12 L 9.75 12 M 14.25 12 L 22 12 M 12 14.25 L 12 22";
+    }
+    // Hub.
+    Path {
+        width: root.size;
+        height: root.size;
+        viewbox-width: 24;
+        viewbox-height: 24;
+        fill: root.color;
+        stroke: root.color;
+        stroke-width: root.stroke;
+        commands: "M 9.75 12 A 2.25 2.25 0 1 1 14.25 12 A 2.25 2.25 0 1 1 9.75 12 Z";
+    }
+}
+
+// An icon: a Segoe Fluent Icons glyph, or one of the vector icons above when
+// `glyph` names one (Icons.wheel). Sized by `size`, coloured by `color`, and
+// aligned in its box like text.
+export component Icon {
     in property <string> glyph;
     in property <length> size: 16px;
-    text: glyph;
-    font-family: Theme.icon-font;
-    font-size: size;
-    color: Theme.text-primary;
-    horizontal-alignment: center;
-    vertical-alignment: center;
+    in property <brush> color: Theme.text-primary;
+    in property <TextHorizontalAlignment> horizontal-alignment: center;
+    in property <TextVerticalAlignment> vertical-alignment: center;
+    min-width: root.size;
+    min-height: root.size;
+    preferred-width: root.size;
+    preferred-height: root.size;
     accessible-role: none;
+
+    if root.glyph != Icons.wheel : Text {
+        text: root.glyph;
+        font-family: Theme.icon-font;
+        font-size: root.size;
+        color: root.color;
+        horizontal-alignment: root.horizontal-alignment;
+        vertical-alignment: root.vertical-alignment;
+        accessible-role: none;
+    }
+    if root.glyph == Icons.wheel : SteeringWheelIcon {
+        size: root.size;
+        color: root.color;
+        x: root.horizontal-alignment == TextHorizontalAlignment.left ? 0
+            : root.horizontal-alignment == TextHorizontalAlignment.right ? parent.width - self.width
+            : (parent.width - self.width) / 2;
+        y: root.vertical-alignment == TextVerticalAlignment.top ? 0
+            : root.vertical-alignment == TextVerticalAlignment.bottom ? parent.height - self.height
+            : (parent.height - self.height) / 2;
+    }
 }
 
 export component BodyText inherits Text {

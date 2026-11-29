@@ -163,7 +163,9 @@ export global Easing {
 // so the icon set can be replaced without touching layouts.
 export global Icons {
     out property <string> home: "\u{E80F}";
-    out property <string> wheel: "\u{E804}";
+    // Not a font glyph: the `Icon` component draws a steering wheel for this
+    // name (Segoe Fluent Icons has none; E804 is a car).
+    out property <string> wheel: "vector:steering-wheel";
     out property <string> profiles: "\u{E71D}";
     out property <string> input-test: "\u{E7FC}";
     out property <string> diagnostics: "\u{E9D9}";
