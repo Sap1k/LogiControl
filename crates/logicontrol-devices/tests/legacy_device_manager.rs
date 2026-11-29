@@ -523,15 +523,21 @@ fn dfp_rejects_unsupported_runtime_range_without_writing_hid() {
     assert_eq!(result, Err(ResultCode::InvalidArgument));
     assert_eq!(fixture.writes(&dfp.path).len(), before);
     assert_eq!(fixture.link.settings().range_degrees, 900);
-    // The supported discrete value goes through and reaches the wheel.
+    // The supported discrete value is applied to the runtime. Deviation from
+    // legacy: the device layer no longer publishes the range reports itself
+    // (legacy wrote `F8 02` / `81 0B` here and the runtime wrote them again);
+    // the runtime republishes the range when its settings change.
     let narrow = RuntimeSettings {
         range_degrees: 200,
         ..RuntimeSettings::DEFAULT
     };
     assert_eq!(driver.set_settings(narrow), Ok(()));
-    let writes = fixture.writes(&dfp.path);
-    assert_eq!(writes[before], vec![0, 0xF8, 0x02, 0, 0, 0, 0, 0]);
-    assert_eq!(writes[before + 1], vec![0, 0x81, 0x0B, 0, 0, 0, 0, 0]);
+    assert_eq!(fixture.link.settings().range_degrees, 200);
+    assert_eq!(
+        fixture.writes(&dfp.path).len(),
+        before,
+        "no report from the device layer"
+    );
 }
 
 #[test]
@@ -831,15 +837,13 @@ fn delayed_fault_from_replaced_pump_does_not_invalidate_replacement_wheel() {
     let g27_id = id_of(driver.snapshot(), WheelModel::G27);
     assert_eq!(driver.select(dfgt_id), Some(SelectResult::Applied));
 
-    fixture
-        .factory
-        .control(&dfgt.path)
-        .fail_next_write(HidError::Io(31));
     let narrow = RuntimeSettings {
         range_degrees: 540,
         ..RuntimeSettings::DEFAULT
     };
     assert_eq!(driver.set_settings(narrow), Ok(()));
+    // The DFGT's pump fails (legacy: the range write after the settings change).
+    fixture.link.inject_pump_fault();
     let faults = fixture.link.take_faults();
     assert_eq!(faults.len(), 1);
     // The fault is delivered only after the user selected the G27.

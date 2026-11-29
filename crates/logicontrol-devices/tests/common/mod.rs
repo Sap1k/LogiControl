@@ -93,7 +93,12 @@ struct Attached {
 }
 
 struct LinkState {
+    /// The coordinator's settings in effect (a game profile's while a game owns the wheel).
     settings: RuntimeSettings,
+    /// The wheel's own settings (what the service returns from `detach`).
+    wheel_settings: RuntimeSettings,
+    /// A game owns the wheel: applied settings are its profile's.
+    game_owner: bool,
     emergency_stop: bool,
     attached: Option<Attached>,
     events: Vec<LinkEvent>,
@@ -114,6 +119,8 @@ impl Default for RecordingLink {
         Self {
             state: Mutex::new(LinkState {
                 settings: RuntimeSettings::DEFAULT,
+                wheel_settings: RuntimeSettings::DEFAULT,
+                game_owner: false,
                 emergency_stop: false,
                 attached: None,
                 events: Vec::new(),
@@ -152,6 +159,39 @@ impl RecordingLink {
         std::mem::take(&mut self.lock().faults)
     }
 
+    /// A game takes (`true`) or releases (`false`) the wheel; while it owns
+    /// the wheel, applied settings are its profile's and the wheel's own
+    /// settings are kept aside.
+    pub fn set_game_owner(&self, owns: bool) {
+        let mut state = self.lock();
+        state.game_owner = owns;
+        if !owns {
+            state.settings = state.wheel_settings;
+        }
+    }
+
+    /// Simulates the output pump failing: it stops writing and the fault is
+    /// recorded and reported to the sink. Returns the failed attach.
+    pub fn inject_pump_fault(&self) -> Option<AttachId> {
+        let attach = {
+            let mut state = self.lock();
+            let attached = state.attached.as_mut()?;
+            attached.faulted = true;
+            let attach = attached.attach;
+            state.faults.push(attach);
+            attach
+        };
+        if let Some(sink) = self
+            .fault_sink
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_ref()
+        {
+            sink(attach);
+        }
+        Some(attach)
+    }
+
     pub fn set_fault_sink(&self, sink: impl Fn(AttachId) + Send + Sync + 'static) {
         *self.fault_sink.lock().unwrap_or_else(|e| e.into_inner()) = Some(Box::new(sink));
     }
@@ -170,6 +210,9 @@ impl OutputLink for RecordingLink {
     fn apply_settings(&self, settings: &RuntimeSettings) -> Result<(), LinkError> {
         let mut state = self.lock();
         state.settings = *settings;
+        if !state.game_owner {
+            state.wheel_settings = *settings;
+        }
         state.events.push(LinkEvent::Apply(*settings));
         Ok(())
     }
@@ -218,42 +261,6 @@ impl OutputLink for RecordingLink {
         }
     }
 
-    fn publish_barriers(&self, attach: AttachId, reports: &[Vec<u8>]) {
-        let mut faulted = None;
-        {
-            let mut state = self.lock();
-            let Some(attached) = state.attached.as_mut() else {
-                return;
-            };
-            if attached.attach != attach || attached.faulted {
-                return;
-            }
-            for report in reports {
-                if attached
-                    .transport
-                    .write_output_report(report, Duration::from_secs(1))
-                    .is_err()
-                {
-                    attached.faulted = true;
-                    faulted = Some(attach);
-                    break;
-                }
-            }
-            if let Some(attach) = faulted {
-                state.faults.push(attach);
-            }
-        }
-        if let Some(attach) = faulted
-            && let Some(sink) = self
-                .fault_sink
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .as_ref()
-        {
-            sink(attach);
-        }
-    }
-
     fn detach(&self, request: &DetachRequest) -> Option<RuntimeSettings> {
         let mut state = self.lock();
         state.events.push(LinkEvent::Detach {
@@ -262,7 +269,10 @@ impl OutputLink for RecordingLink {
             reset_effects: request.reset_effects,
         });
         if request.reset_effects {
+            // Like the service: the reset releases the owner and its profile.
             state.events.push(LinkEvent::DeviceRemoved);
+            state.game_owner = false;
+            state.settings = state.wheel_settings;
         }
         let matches = state
             .attached
@@ -279,7 +289,7 @@ impl OutputLink for RecordingLink {
                 .write_output_report(&stop, request.stop_timeout);
         }
         drop(attached);
-        Some(state.settings)
+        Some(state.wheel_settings)
     }
 
     fn device_ready_changed(&self, ready: bool) {

@@ -9,7 +9,6 @@ mod common;
 use common::*;
 use logicontrol_common::{ConfigurationId, DeviceId, ManualClock, Micros};
 use logicontrol_devices::SelectError;
-use logicontrol_hid::HidError;
 use logicontrol_hid::testing::{FakeCalibrationMonitor, FakeEnumerator, OutputPath, devices};
 use logicontrol_protocol::ipc::ResultCode;
 use logicontrol_protocol::{DeviceLifecycleState, RuntimeSettings, WheelModel};
@@ -113,15 +112,13 @@ fn output_fault_from_the_pump_faults_and_recovers_after_the_debounce() {
     let handle = fixture.spawn(test_options(), &clock);
     assert!(wait_until(&handle, |s| s.ready));
 
-    fixture
-        .factory
-        .control(&native.path)
-        .fail_next_write(HidError::NotConnected);
     let narrow = RuntimeSettings {
         range_degrees: 540,
         ..RuntimeSettings::DEFAULT
     };
     assert_eq!(handle.set_settings(narrow), Ok(()));
+    // The pump fails; the link reports it through the handle.
+    assert!(fixture.link.inject_pump_fault().is_some());
     assert!(wait_until(&handle, |s| s.lifecycle_reason == "continuous-output-fault"));
     assert_eq!(
         handle.snapshot().lifecycle_state,

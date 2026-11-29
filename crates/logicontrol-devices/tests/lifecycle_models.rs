@@ -413,16 +413,12 @@ fn output_fault_faults_then_recovers_on_rescan() {
     let fixture = Fixture::new(FakeEnumerator::with_devices(vec![native.clone()]));
     let mut driver = fixture.inline();
     driver.scan_once();
-    fixture
-        .factory
-        .control(&native.path)
-        .fail_next_write(HidError::NotConnected);
     let narrow = RuntimeSettings {
         range_degrees: 540,
         ..RuntimeSettings::DEFAULT
     };
     assert_eq!(driver.set_settings(narrow), Ok(()));
-    let fault = fixture.link.take_faults()[0];
+    let fault = fixture.link.inject_pump_fault().expect("attached");
     let writes_before = fixture.writes(&native.path).len();
 
     driver.report_output_fault(fault);

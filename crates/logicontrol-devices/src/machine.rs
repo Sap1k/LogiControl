@@ -113,6 +113,18 @@ pub mod reasons {
     pub const SUPERSEDED: &str = "superseded";
 }
 
+/// Where a settings change comes from.
+#[derive(Copy, Clone, Eq, PartialEq, Hash, Debug)]
+pub enum SettingsOrigin {
+    /// The user's settings for the wheel. Remembered per wheel and applied
+    /// again when the wheel re-attaches.
+    Wheel,
+    /// A game profile applied while a game owns the wheel. Applied to the
+    /// runtime but never remembered: a profile's range must not become what
+    /// the wheel re-attaches with.
+    Profile,
+}
+
 /// Identifies one operation. Completion events carry it; a completion whose
 /// id is not the outstanding operation's is ignored.
 #[derive(Copy, Clone, Ord, PartialOrd, Eq, PartialEq, Hash, Debug)]
@@ -255,6 +267,9 @@ pub enum DeviceEvent {
     SetSettings {
         /// The settings.
         settings: RuntimeSettings,
+        /// Whether these are the wheel's own settings (remembered for its
+        /// next attach) or a game profile's (applied, never remembered).
+        origin: SettingsOrigin,
         /// Where to answer.
         reply: ReplyId,
     },
@@ -331,13 +346,13 @@ pub enum DeviceAction {
         /// The operation.
         op: OpId,
     },
-    /// Apply settings through the link, then publish `barriers` on the
-    /// attach, then answer `reply` with the link's result.
+    /// Apply settings through the link, then answer `reply` with the link's
+    /// result. The runtime republishes range and autocenter to an attached
+    /// wheel itself when its settings change; the device layer sends no
+    /// report for a settings change.
     ApplySettings {
         /// Validated settings.
         settings: RuntimeSettings,
-        /// Range reports for the attached, ready wheel.
-        barriers: Option<(AttachId, Vec<Vec<u8>>)>,
         /// Where to answer.
         reply: ReplyId,
     },
@@ -398,7 +413,6 @@ struct WheelRecord {
 struct Attachment {
     device: DeviceId,
     path: String,
-    definition: &'static WheelDefinition,
     attach: AttachId,
     ready: bool,
 }
@@ -473,7 +487,7 @@ struct InFlight {
     id: OpId,
     kind: OpKind,
     detach_reason: Option<String>,
-    attach_target: Option<(DeviceId, String, &'static WheelDefinition)>,
+    attach_target: Option<(DeviceId, String)>,
     superseded: bool,
 }
 
@@ -483,6 +497,7 @@ struct Pending {
     selection_detach: bool,
     replies: Vec<ReplyId>,
     fault: Option<AttachId>,
+    removals: Vec<(ConfigurationId, ReplyId)>,
 }
 
 #[derive(Default, Debug)]
@@ -604,6 +619,7 @@ impl DeviceMachine {
             && !self.pending.selection_detach
             && self.pending.replies.is_empty()
             && self.pending.fault.is_none()
+            && self.pending.removals.is_empty()
     }
 
     /// [`DeviceAction::Exit`] was emitted.
@@ -662,7 +678,11 @@ impl DeviceMachine {
             DeviceEvent::DetachDone { op, settings } => self.on_detach_done(now, op, settings),
             DeviceEvent::OutputFault { attach } => self.on_output_fault(now, attach),
             DeviceEvent::Select { device, reply } => self.on_select(now, device, reply),
-            DeviceEvent::SetSettings { settings, reply } => self.on_set_settings(settings, reply),
+            DeviceEvent::SetSettings {
+                settings,
+                origin,
+                reply,
+            } => self.on_set_settings(settings, origin, reply),
             DeviceEvent::RemoveConfiguration {
                 configuration,
                 reply,
@@ -818,6 +838,9 @@ impl DeviceMachine {
     fn try_start(&mut self, now: Micros) {
         if self.op.is_some() || self.transition.is_some() || self.exited {
             return;
+        }
+        if !self.shutting_down {
+            self.process_removals();
         }
         if self.shutting_down {
             if let Some(attachment) = &self.attachment {
@@ -1489,7 +1512,7 @@ impl DeviceMachine {
             }
         });
         if let Some(op) = &mut self.op {
-            op.attach_target = Some((wheel, path, definition));
+            op.attach_target = Some((wheel, path));
         }
     }
 
@@ -1509,14 +1532,13 @@ impl DeviceMachine {
         let routed = !current.superseded && self.transition.is_some();
         if !routed {
             if result.is_ok()
-                && let Some((wheel, path, definition)) = current.attach_target
+                && let Some((wheel, path)) = current.attach_target
             {
                 // The link owns a transport nobody wants any more; record it
                 // (not ready) so that the next transition detaches it.
                 self.attachment = Some(Attachment {
                     device: wheel,
                     path,
-                    definition,
                     attach,
                     ready: false,
                 });
@@ -1545,7 +1567,6 @@ impl DeviceMachine {
                 self.attachment = Some(Attachment {
                     device: target.wheel,
                     path: target.device.path.clone(),
-                    definition: target.identity.definition,
                     attach,
                     ready: true,
                 });
@@ -1626,7 +1647,12 @@ impl DeviceMachine {
         self.try_start(now);
     }
 
-    fn on_set_settings(&mut self, settings: RuntimeSettings, reply: ReplyId) {
+    fn on_set_settings(
+        &mut self,
+        settings: RuntimeSettings,
+        origin: SettingsOrigin,
+        reply: ReplyId,
+    ) {
         if self.shutting_down {
             self.reply(
                 reply,
@@ -1642,7 +1668,6 @@ impl DeviceMachine {
             return;
         }
         let selected = self.candidates.iter().find(|c| c.id == self.selected);
-        let mut barriers = None;
         if let Some(candidate) = selected {
             let definition = candidate.identity.definition;
             if !definition.steering_range.supports(settings.range_degrees) {
@@ -1652,35 +1677,39 @@ impl DeviceMachine {
                 );
                 return;
             }
-            let id = candidate.id;
-            self.settings_by_wheel.insert(id, settings);
-            if let Some(attachment) = &self.attachment
-                && attachment.device == id
-                && attachment.ready
-                && let Ok(protocol) = ClassicWheelProtocol::new(attachment.definition)
-                && let Ok(range) = protocol.range(settings.range_degrees)
-            {
-                let reports: Vec<Vec<u8>> = range
-                    .as_slice()
-                    .iter()
-                    .filter_map(|c| frame(c, protocol.report_id(), protocol.report_len()))
-                    .collect();
-                barriers = Some((attachment.attach, reports));
+            if origin == SettingsOrigin::Wheel {
+                self.settings_by_wheel.insert(candidate.id, settings);
             }
         }
-        self.out.push(DeviceAction::ApplySettings {
-            settings,
-            barriers,
-            reply,
-        });
+        self.out
+            .push(DeviceAction::ApplySettings { settings, reply });
     }
 
     fn on_remove_configuration(&mut self, configuration: ConfigurationId, reply: ReplyId) {
-        let refuse = ReplyOutcome::Removal(Err(ResultCode::InvalidArgument));
-        if self.op.is_some() || self.transition.is_some() || self.shutting_down {
-            self.reply(reply, refuse);
+        if self.shutting_down {
+            self.reply(
+                reply,
+                ReplyOutcome::Removal(Err(ResultCode::InvalidArgument)),
+            );
             return;
         }
+        // Queued behind a running transition (for example the detach of the
+        // wheel that just left) and decided once it has ended, so the answer
+        // does not depend on when the caller asked.
+        self.pending.removals.push((configuration, reply));
+        if self.op.is_none() && self.transition.is_none() {
+            self.process_removals();
+        }
+    }
+
+    fn process_removals(&mut self) {
+        for (configuration, reply) in std::mem::take(&mut self.pending.removals) {
+            self.remove_configuration(configuration, reply);
+        }
+    }
+
+    fn remove_configuration(&mut self, configuration: ConfigurationId, reply: ReplyId) {
+        let refuse = ReplyOutcome::Removal(Err(ResultCode::InvalidArgument));
         let ids: Vec<DeviceId> = self
             .registry
             .iter()
@@ -1728,6 +1757,12 @@ impl DeviceMachine {
         }
         for pending in std::mem::take(&mut self.pending.replies) {
             self.reply(pending, ReplyOutcome::Select(SelectResult::ShutDown));
+        }
+        for (_, reply) in std::mem::take(&mut self.pending.removals) {
+            self.reply(
+                reply,
+                ReplyOutcome::Removal(Err(ResultCode::InvalidArgument)),
+            );
         }
         self.pending = Pending::default();
         self.try_start(now);

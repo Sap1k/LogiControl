@@ -40,7 +40,7 @@ pub use link::{
 };
 pub use machine::{
     DeviceAction, DeviceEvent, DeviceMachine, OpId, OperationError, ReplyId, ReplyOutcome,
-    SelectResult, SwitchReport, TimerId, reasons,
+    SelectResult, SettingsOrigin, SwitchReport, TimerId, reasons,
 };
 pub use options::DeviceOptions;
 pub use snapshot::{DeviceSnapshot, WheelCandidate};

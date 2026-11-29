@@ -18,7 +18,8 @@
 use crate::executor::{Executor, HidBackend, OpControl};
 use crate::link::{AttachId, OutputLink, WheelConfigResolver};
 use crate::machine::{
-    DeviceAction, DeviceEvent, DeviceMachine, ReplyId, ReplyOutcome, SelectResult, TimerId,
+    DeviceAction, DeviceEvent, DeviceMachine, ReplyId, ReplyOutcome, SelectResult, SettingsOrigin,
+    TimerId,
 };
 use crate::options::DeviceOptions;
 use crate::snapshot::DeviceSnapshot;
@@ -69,7 +70,7 @@ pub enum SelectError {
 
 enum Request {
     Select(DeviceId),
-    SetSettings(RuntimeSettings),
+    SetSettings(RuntimeSettings, SettingsOrigin),
     Remove(ConfigurationId),
     Shutdown,
 }
@@ -186,29 +187,48 @@ impl DeviceManagerHandle {
         }
     }
 
-    /// Validates and applies runtime settings to the selected wheel (range
-    /// support per wheel: the Driving Force Pro accepts only 200 and 900),
-    /// remembers them for the wheel and sends the range to an attached wheel.
+    /// Validates the wheel's own runtime settings (range support per wheel:
+    /// the Driving Force Pro accepts only 200 and 900), remembers them for the
+    /// selected wheel's next attach and applies them through the link. The
+    /// runtime sends the range to an attached wheel itself.
     ///
     /// Must not be called from the runtime thread (see [`OutputLink`]).
     pub fn set_settings(&self, settings: RuntimeSettings) -> Result<(), ResultCode> {
-        match self
-            .inner
-            .request(Request::SetSettings(settings), Some(self.short_timeout()))
-        {
+        self.set_settings_from(settings, SettingsOrigin::Wheel)
+    }
+
+    /// Like [`set_settings`](Self::set_settings) for a game profile's
+    /// settings: validated and applied, but never remembered for the wheel,
+    /// so a profile's range cannot become what the wheel re-attaches with.
+    pub fn apply_profile_settings(&self, settings: RuntimeSettings) -> Result<(), ResultCode> {
+        self.set_settings_from(settings, SettingsOrigin::Profile)
+    }
+
+    fn set_settings_from(
+        &self,
+        settings: RuntimeSettings,
+        origin: SettingsOrigin,
+    ) -> Result<(), ResultCode> {
+        match self.inner.request(
+            Request::SetSettings(settings, origin),
+            Some(self.short_timeout()),
+        ) {
             Some(ReplyOutcome::Settings(result)) => result,
             Some(_) => Err(ResultCode::InternalError),
             None => Err(ResultCode::Timeout),
         }
     }
 
-    /// Forgets a disconnected wheel's saved configuration. Refused
-    /// (`InvalidArgument`) while a transition is in progress, while the wheel
-    /// is present, or when the store refuses.
+    /// Forgets a disconnected wheel's saved configuration. A request made
+    /// while a transition runs (for example the detach of the wheel that just
+    /// left) is decided when it ends, at most `select_timeout` later. Refused
+    /// (`InvalidArgument`) while the wheel is present or attached, during
+    /// shutdown, or when the store refuses.
     pub fn remove_configuration(&self, configuration: ConfigurationId) -> Result<(), ResultCode> {
+        let timeout = self.inner.options.select_timeout.to_duration();
         match self
             .inner
-            .request(Request::Remove(configuration), Some(self.short_timeout()))
+            .request(Request::Remove(configuration), Some(timeout))
         {
             Some(ReplyOutcome::Removal(result)) => result,
             Some(_) => Err(ResultCode::InternalError),
@@ -463,7 +483,8 @@ impl Driver {
         self.replies.insert(id, reply);
         let event = match request {
             Request::Select(device) => DeviceEvent::Select { device, reply: id },
-            Request::SetSettings(settings) => DeviceEvent::SetSettings {
+            Request::SetSettings(settings, origin) => DeviceEvent::SetSettings {
+                origin,
                 settings,
                 reply: id,
             },
@@ -502,27 +523,15 @@ impl Driver {
                     control.cancel();
                 }
             }
-            DeviceAction::ApplySettings {
-                settings,
-                barriers,
-                reply,
-            } => {
-                let outcome = match self.link.apply_settings(&settings) {
-                    Ok(()) => {
-                        if let Some((attach, reports)) = barriers {
-                            self.link.publish_barriers(attach, &reports);
-                        }
-                        Ok(())
-                    }
-                    Err(error) => {
-                        self.diagnostics.record(
-                            Severity::Warning,
-                            "wheel-lifecycle",
-                            format!("runtime settings were not applied: {error}"),
-                        );
-                        Err(ResultCode::Timeout)
-                    }
-                };
+            DeviceAction::ApplySettings { settings, reply } => {
+                let outcome = self.link.apply_settings(&settings).map_err(|error| {
+                    self.diagnostics.record(
+                        Severity::Warning,
+                        "wheel-lifecycle",
+                        format!("runtime settings were not applied: {error}"),
+                    );
+                    ResultCode::Timeout
+                });
                 self.answer(reply, ReplyOutcome::Settings(outcome));
             }
             DeviceAction::Reply { reply, outcome } => self.answer(reply, outcome),

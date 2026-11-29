@@ -170,16 +170,20 @@ pub struct DetachRequest {
 ///    publishing force), the pump no longer accepts reports, a StopAll report
 ///    was written as the last report unless the transport had already failed
 ///    (bounded by `stop_timeout`), and the transport was dropped. It returns
-///    the settings in effect when it was called (legacy: remembered per wheel
-///    on detach) or `None` when nothing was attached.
+///    the settings the wheel should be re-attached with: the wheel's own
+///    settings, never a game profile's (for example the settings in effect
+///    after the effect reset released the owner and its profile), or `None`
+///    when nothing was attached. The device manager remembers them for the
+///    wheel and applies them at its next attach.
 /// 4. When the pump fails while attached, the implementer stops publishing to
 ///    it immediately and calls
 ///    [`DeviceManagerHandle::report_output_fault`](crate::DeviceManagerHandle::report_output_fault)
 ///    with the attach's [`AttachId`]. The device manager then calls `detach`
 ///    (with `reset_effects`), which must not write StopAll to the failed transport.
-/// 5. `publish_barriers` enqueues reports behind everything already
-///    published, without waiting; it is ignored when `attach` is not the
-///    current attach.
+/// 5. A settings change ([`apply_settings`](Self::apply_settings)) is
+///    reflected on an attached wheel by the runtime itself (range and
+///    autocenter republished in order with rendering); the device manager
+///    sends no report for it.
 pub trait OutputLink: Send + Sync {
     /// Applies settings to the coordinator (legacy `coordinator.SetRuntimeSettings`
     /// through `runtime.Invoke`). The settings were validated already.
@@ -190,10 +194,6 @@ pub trait OutputLink: Send + Sync {
 
     /// Takes ownership of an initialised transport (see the ordering guarantees).
     fn attach(&self, attachment: LinkAttachment, cancel: &CancelToken) -> Result<(), LinkError>;
-
-    /// Publishes ordered barrier reports on the current attach (legacy
-    /// `output.PublishBarrier` of the range reports after a settings change).
-    fn publish_barriers(&self, attach: AttachId, reports: &[Vec<u8>]);
 
     /// Gives up the attached transport (see the ordering guarantees).
     fn detach(&self, request: &DetachRequest) -> Option<RuntimeSettings>;

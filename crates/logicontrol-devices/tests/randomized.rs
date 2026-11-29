@@ -16,7 +16,8 @@ mod common;
 use common::FakeResolver;
 use logicontrol_common::{ConfigurationId, DeviceId, Micros, NullDiagnostics};
 use logicontrol_devices::{
-    AttachId, DeviceAction, DeviceEvent, DeviceMachine, OpId, OperationError, ReplyId, TimerId,
+    AttachId, DeviceAction, DeviceEvent, DeviceMachine, OpId, OperationError, ReplyId,
+    SettingsOrigin, TimerId,
 };
 use logicontrol_hid::testing::{DEFAULT_OBSERVATION, devices};
 use logicontrol_hid::{HidDeviceInfo, HidError};
@@ -225,6 +226,11 @@ fn run(script: &[(u8, u8, u16)]) -> (usize, usize) {
             7 => {
                 sim.next_reply += 1;
                 DeviceEvent::SetSettings {
+                    origin: if choice % 2 == 0 {
+                        SettingsOrigin::Wheel
+                    } else {
+                        SettingsOrigin::Profile
+                    },
                     settings: RuntimeSettings {
                         range_degrees: [40, 200, 540, 900, 1000][usize::from(choice) % 5],
                         ..RuntimeSettings::DEFAULT

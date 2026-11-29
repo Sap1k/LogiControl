@@ -8,7 +8,8 @@
 use crate::executor::{Executor, HidBackend, OpControl};
 use crate::link::{AttachId, OutputLink, WheelConfigResolver};
 use crate::machine::{
-    DeviceAction, DeviceEvent, DeviceMachine, ReplyId, ReplyOutcome, SelectResult, TimerId,
+    DeviceAction, DeviceEvent, DeviceMachine, ReplyId, ReplyOutcome, SelectResult, SettingsOrigin,
+    TimerId,
 };
 use crate::options::DeviceOptions;
 use crate::snapshot::DeviceSnapshot;
@@ -129,20 +130,12 @@ impl InlineDriver {
                 DeviceAction::CancelOperation { op } => {
                     self.cancelled.insert(op.0);
                 }
-                DeviceAction::ApplySettings {
-                    settings,
-                    barriers,
-                    reply,
-                } => {
-                    let outcome = match self.executor.link.apply_settings(&settings) {
-                        Ok(()) => {
-                            if let Some((attach, reports)) = barriers {
-                                self.executor.link.publish_barriers(attach, &reports);
-                            }
-                            Ok(())
-                        }
-                        Err(_) => Err(ResultCode::Timeout),
-                    };
+                DeviceAction::ApplySettings { settings, reply } => {
+                    let outcome = self
+                        .executor
+                        .link
+                        .apply_settings(&settings)
+                        .map_err(|_| ResultCode::Timeout);
                     self.replies.insert(reply, ReplyOutcome::Settings(outcome));
                 }
                 DeviceAction::Reply { reply, outcome } => {
@@ -283,10 +276,27 @@ impl InlineDriver {
         }
     }
 
-    /// Sets runtime settings.
+    /// Sets the wheel's own runtime settings ([`SettingsOrigin::Wheel`]).
     pub fn set_settings(&mut self, settings: RuntimeSettings) -> Result<(), ResultCode> {
+        self.set_settings_from(settings, SettingsOrigin::Wheel)
+    }
+
+    /// Applies a game profile's settings ([`SettingsOrigin::Profile`]).
+    pub fn apply_profile_settings(&mut self, settings: RuntimeSettings) -> Result<(), ResultCode> {
+        self.set_settings_from(settings, SettingsOrigin::Profile)
+    }
+
+    fn set_settings_from(
+        &mut self,
+        settings: RuntimeSettings,
+        origin: SettingsOrigin,
+    ) -> Result<(), ResultCode> {
         let reply = self.reply_id();
-        self.send(DeviceEvent::SetSettings { settings, reply });
+        self.send(DeviceEvent::SetSettings {
+            settings,
+            origin,
+            reply,
+        });
         match self.take_reply(reply) {
             Some(ReplyOutcome::Settings(result)) => result,
             _ => Err(ResultCode::InternalError),
@@ -303,6 +313,10 @@ impl InlineDriver {
             configuration,
             reply,
         });
+        if !self.replies.contains_key(&reply) {
+            // Queued behind a running transition.
+            self.settle();
+        }
         match self.take_reply(reply) {
             Some(ReplyOutcome::Removal(result)) => result,
             _ => Err(ResultCode::InternalError),
