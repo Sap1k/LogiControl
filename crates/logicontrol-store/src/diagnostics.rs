@@ -385,8 +385,15 @@ impl DiagnosticBuffer {
         })
     }
 
-    /// Waits (up to 5 s) until every line queued before this call is written.
-    /// Returns false on timeout or when there is no log. For tests and shutdown.
+    /// Blocks until every line queued before this call has been written
+    /// (including any rotation it caused): the flush request travels through
+    /// the same FIFO queue as the lines, and the writer acknowledges it only
+    /// after handling everything ahead of it. Returns false when there is no
+    /// log or the writer thread is gone.
+    ///
+    /// There is deliberately no timeout, so a slow disk cannot make a caller
+    /// believe the log is complete when it is not. Shutdown that must not wait
+    /// on a stalled disk relies on `Drop`, which waits at most 2 s.
     pub fn flush(&self) -> bool {
         let sender = lock(&self.sender).clone();
         let Some(sender) = sender else {
@@ -397,7 +404,7 @@ impl DiagnosticBuffer {
         if sender.send(Message::Flush(ack_tx)).is_err() {
             return false;
         }
-        ack_rx.recv_timeout(Duration::from_secs(5)).is_ok()
+        ack_rx.recv().is_ok()
     }
 
     /// Log lines dropped because the writer queue was full.

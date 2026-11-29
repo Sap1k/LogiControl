@@ -41,11 +41,20 @@ fn flood_keeps_ring_and_all_three_utf8_log_files_within_their_bounds() {
     let dir = tempfile::tempdir().unwrap();
     let buffer = buffer(Some(dir.path()));
     let unicode = "\u{754c}".repeat(600);
+    // `record` drops lines by design when the writer falls behind (see
+    // `record_never_blocks_on_a_stalled_writer`). This test is about rotation,
+    // so it feeds the writer in batches far below the queue capacity (1024)
+    // and drains it between them; then every line is guaranteed to reach disk.
     for i in 0..1_500 {
         buffer.add(Severity::Info, "test", &format!("{i}: {unicode}"));
+        if i % 100 == 99 {
+            assert!(buffer.flush());
+        }
     }
     buffer.add(Severity::Info, "test", "latest event");
     assert!(buffer.flush());
+    assert_eq!(buffer.dropped_lines(), 0, "precondition: nothing dropped");
+    assert_eq!(buffer.io_errors(), 0);
 
     let snapshot = buffer.snapshot();
     assert_eq!(snapshot.len(), 256);
@@ -220,4 +229,39 @@ fn record_never_blocks_on_a_stalled_writer() {
     let text = std::fs::read_to_string(dir.path().join("broker.log")).unwrap();
     let written = text.lines().count() as u64;
     assert_eq!(written + buffer.dropped_lines(), 1000);
+}
+
+#[test]
+fn flush_returns_only_after_every_earlier_line_and_rotation_is_done() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut options =
+        DiagnosticOptions::new(Some(dir.path().to_path_buf()), Arc::new(TestClock::new()));
+    options.queue_capacity = 64;
+    let buffer = DiagnosticBuffer::new(options);
+    // A nearly full current log, so the queued lines force a rotation.
+    std::fs::File::create(dir.path().join("broker.log"))
+        .unwrap()
+        .set_len(MAX_LOG_BYTES - 10)
+        .unwrap();
+    {
+        // Queue lines while the writer cannot run; nothing reaches disk yet.
+        let _stall = buffer.stall_writer_for_tests();
+        for i in 0..32 {
+            buffer.record(Severity::Info, "test", format!("queued {i}"));
+        }
+        assert!(!dir.path().join("broker.log.1").exists());
+    }
+    assert!(buffer.flush());
+    assert_eq!(buffer.dropped_lines(), 0);
+    assert_eq!(
+        std::fs::metadata(dir.path().join("broker.log.1"))
+            .unwrap()
+            .len(),
+        MAX_LOG_BYTES - 10,
+        "the rotation happened before flush returned"
+    );
+    let text = std::fs::read_to_string(dir.path().join("broker.log")).unwrap();
+    let lines: Vec<&str> = text.lines().collect();
+    assert_eq!(lines.len(), 32);
+    assert!(lines[0].contains("queued 0") && lines[31].contains("queued 31"));
 }
