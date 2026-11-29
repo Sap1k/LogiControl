@@ -13,9 +13,12 @@ Supported wheels: Driving Force Pro, G25, Driving Force GT and G27.
 
 LogiControl is experimental.
 
-- This version is a rewrite in Rust. **It has not yet been tested on a
-  physical wheel.** Everything that touches a wheel is covered by automated
-  tests against simulated devices only.
+- This version is a rewrite in Rust. The maintainer has run it on a physical
+  wheel and it works end to end, including force feedback in games, but
+  **it has not yet been through a recorded validation run.** One fault found
+  in that first run, a reversed force direction, has been corrected and not
+  yet re-checked on hardware. Everything else that touches a wheel is covered
+  by automated tests against simulated devices.
 - The earlier .NET/C++ implementation was tested on a Driving Force GT:
   mode switching, the 900° range, reconnecting, and force feedback in
   DirectInput games worked. That evidence does not carry over automatically

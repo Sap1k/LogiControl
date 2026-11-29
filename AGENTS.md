@@ -88,8 +88,11 @@ available for further development or validation.
   deterministically. Small hardware-specific corrections may be made in a
   later validation pass when the wheel becomes available again.
 
-The Rust stack as a whole has not run on a physical wheel. The recorded DFGT
-evidence was produced by the earlier .NET/C++ implementation.
+The Rust stack has run on the maintainer's physical wheel once (2026-11-29,
+informally: it works end to end; the force direction was found reversed and
+has since been corrected in code). It has not been through a recorded
+validation run, so nothing is promoted to physically verified. The recorded
+DFGT evidence was produced by the earlier .NET/C++ implementation.
 
 ## Repository boundaries
 
