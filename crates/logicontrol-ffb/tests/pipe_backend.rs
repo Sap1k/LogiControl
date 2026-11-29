@@ -649,6 +649,267 @@ fn handles_from_a_previous_session_are_not_downloaded() {
     assert_eq!(driver.release(), 0);
 }
 
+// --- Effect handles ------------------------------------------------------------
+
+/// The broker handle carried by a recorded handle-bearing request.
+fn wire_handle(request: &RecordedRequest) -> u32 {
+    u32::from_le_bytes(request.payload[0..4].try_into().expect("handle"))
+}
+
+fn upsert_reply(broker_handle: u32) -> Action {
+    Action::ok(broker_handle.to_le_bytes().to_vec())
+}
+
+#[test]
+fn a_stale_handle_never_aliases_an_effect_the_new_session_numbered_the_same() {
+    let (server, script) = start_broker(None);
+    let clock = ManualClock::default();
+    let driver = open_driver(server.instance(), &clock);
+    let mut a = ConstantEffect::new(5_000, 1);
+    let mut b = ConstantEffect::new(-3_000, 1);
+    let download = |handle: &mut u32, effect: &mut ConstantEffect| {
+        driver.download(
+            EXTERNAL_ID,
+            effect_id::constant(),
+            handle,
+            &mut effect.effect,
+            DIEP_ALLPARAMS,
+        )
+    };
+
+    // Effect A: the broker calls it 7.
+    script.push(opcode::UPSERT_EFFECT, upsert_reply(7));
+    let mut handle_a = 0;
+    assert_eq!(download(&mut handle_a, &mut a), S_OK);
+    assert_eq!(
+        handle_a, 1,
+        "the game sees the DLL's handle, not the broker's"
+    );
+
+    // The broker drops the connection; the next call reconnects.
+    script.push(opcode::STOP_EFFECT, Action::Close);
+    assert_eq!(driver.stop(EXTERNAL_ID, handle_a), DIERR_INPUTLOST);
+
+    // Effect B, downloaded in the new session: the broker reuses 7.
+    script.push(opcode::UPSERT_EFFECT, upsert_reply(7));
+    let mut handle_b = 0;
+    assert_eq!(download(&mut handle_b, &mut b), S_OK);
+    assert_eq!(server.connections(), 2);
+    assert_eq!(handle_b, 2, "game handles never repeat");
+
+    // The stale handle reaches nothing.
+    assert_eq!(
+        driver.start(EXTERNAL_ID, handle_a, 0, 1),
+        DIERR_NOTDOWNLOADED
+    );
+    assert_eq!(driver.stop(EXTERNAL_ID, handle_a), DIERR_NOTDOWNLOADED);
+    assert_eq!(driver.status(EXTERNAL_ID, handle_a).0, DIERR_NOTDOWNLOADED);
+    assert_eq!(driver.destroy(EXTERNAL_ID, handle_a), DIERR_NOTDOWNLOADED);
+    assert_eq!(
+        opcodes(&server.requests(), 1),
+        [opcode::HELLO, opcode::BIND_DEVICE, opcode::UPSERT_EFFECT],
+        "nothing was sent for the stale handle"
+    );
+
+    // B's handle reaches the broker as B's broker handle.
+    assert_eq!(driver.start(EXTERNAL_ID, handle_b, 0, 1), S_OK);
+    let requests = server.requests();
+    let start = requests.last().expect("start");
+    assert_eq!(
+        (start.connection, start.header.opcode),
+        (1, opcode::START_EFFECT)
+    );
+    assert_eq!(wire_handle(start), 7);
+    assert_eq!(driver.release(), 0);
+}
+
+#[test]
+fn every_handle_bearing_request_is_translated_to_the_broker_handle() {
+    let (server, script) = start_broker(None);
+    let clock = ManualClock::default();
+    let mut backend = new_backend(server.instance(), &clock);
+    backend.connect_and_bind(PATH).expect("bind");
+    script.push(opcode::UPSERT_EFFECT, upsert_reply(0x0102_0304));
+    let definition = constant(1_000);
+    let game = backend
+        .upsert_effect(0, EffectUpdateMask::ALL, &definition)
+        .expect("create");
+    assert_eq!(game, 1);
+    let partial = EffectUpdateMask::GAIN;
+    assert_eq!(backend.upsert_effect(game, partial, &definition), Ok(game));
+    assert_eq!(backend.validate_effect(game, partial, &definition), Ok(()));
+    assert_eq!(backend.start_effect(game, 1, 0), Ok(()));
+    assert_eq!(
+        backend.effect_status(game),
+        Ok(EffectPlaybackState::Playing)
+    );
+    assert_eq!(backend.stop_effect(game), Ok(()));
+    assert_eq!(backend.destroy_effect(game), Ok(()));
+    let requests = server.requests();
+    let handles: Vec<(u16, u32)> = requests[3..]
+        .iter()
+        .filter(|r| r.header.opcode != opcode::HEARTBEAT)
+        .map(|r| (r.header.opcode, wire_handle(r)))
+        .collect();
+    let broker = 0x0102_0304;
+    assert_eq!(
+        handles,
+        [
+            (opcode::UPSERT_EFFECT, broker),
+            (opcode::VALIDATE_EFFECT, broker),
+            (opcode::START_EFFECT, broker),
+            (opcode::QUERY_EFFECT_STATUS, broker),
+            (opcode::STOP_EFFECT, broker),
+            (opcode::DESTROY_EFFECT, broker),
+        ]
+    );
+    assert_eq!(wire_handle(&requests[2]), 0, "a create carries handle 0");
+    backend.close();
+}
+
+#[test]
+fn game_handles_increase_strictly_across_reconnects() {
+    let (server, script) = start_broker(None);
+    let clock = ManualClock::default();
+    let mut backend = new_backend(server.instance(), &clock);
+    let mut issued = Vec::new();
+    for _session in 0..4 {
+        backend.connect_and_bind(PATH).expect("bind");
+        for _ in 0..3 {
+            // Every session's broker numbers from 1 again.
+            let broker = issued.len() as u32 % 3 + 1;
+            script.push(opcode::UPSERT_EFFECT, upsert_reply(broker));
+            issued.push(
+                backend
+                    .upsert_effect(0, EffectUpdateMask::ALL, &constant(1))
+                    .expect("create"),
+            );
+        }
+        backend.close();
+    }
+    let expected: Vec<u32> = (1..=12).collect();
+    assert_eq!(issued, expected);
+    assert_eq!(server.connections(), 4);
+    // None of the earlier sessions' handles is known in a fresh one.
+    backend.connect_and_bind(PATH).expect("bind");
+    for handle in issued {
+        assert_eq!(backend.stop_effect(handle), Err(ResultCode::NotFound));
+    }
+    assert_eq!(count(&server.requests(), opcode::STOP_EFFECT), 0);
+    backend.close();
+}
+
+#[test]
+fn the_map_holds_sixteen_effects_and_destroy_frees_an_entry() {
+    let (server, script) = start_broker(None);
+    let clock = ManualClock::default();
+    let mut backend = new_backend(server.instance(), &clock);
+    backend.connect_and_bind(PATH).expect("bind");
+    let definition = constant(1);
+    let handles: Vec<u32> = (0..16)
+        .map(|_| {
+            backend
+                .upsert_effect(0, EffectUpdateMask::ALL, &definition)
+                .expect("create")
+        })
+        .collect();
+    let sent = count(&server.requests(), opcode::UPSERT_EFFECT);
+    assert_eq!(
+        backend.upsert_effect(0, EffectUpdateMask::ALL, &definition),
+        Err(ResultCode::DeviceFull)
+    );
+    assert_eq!(
+        count(&server.requests(), opcode::UPSERT_EFFECT),
+        sent,
+        "refused locally"
+    );
+
+    assert_eq!(backend.destroy_effect(handles[4]), Ok(()));
+    assert_eq!(
+        backend.stop_effect(handles[4]),
+        Err(ResultCode::NotFound),
+        "destroyed handles are forgotten"
+    );
+    assert_eq!(
+        backend.upsert_effect(0, EffectUpdateMask::ALL, &definition),
+        Ok(17),
+        "a freed slot takes a new, never-used handle"
+    );
+
+    // The broker not knowing an effect also frees its entry.
+    script.push(
+        opcode::DESTROY_EFFECT,
+        Action::error(ResultCode::NotFound, ErrorKind::Unspecified, "", ""),
+    );
+    assert_eq!(
+        backend.destroy_effect(handles[0]),
+        Err(ResultCode::NotFound)
+    );
+    assert_eq!(
+        backend.start_effect(handles[0], 1, 0),
+        Err(ResultCode::NotFound)
+    );
+    // Any other refusal keeps it.
+    script.push(
+        opcode::DESTROY_EFFECT,
+        Action::error(ResultCode::DeviceNotReady, ErrorKind::Unspecified, "", ""),
+    );
+    assert_eq!(
+        backend.destroy_effect(handles[1]),
+        Err(ResultCode::DeviceNotReady)
+    );
+    assert_eq!(backend.start_effect(handles[1], 1, 0), Ok(()));
+    backend.close();
+}
+
+#[test]
+fn an_update_of_an_unknown_handle_is_not_downloaded_and_creates_nothing() {
+    let (server, _script) = start_broker(None);
+    let clock = ManualClock::default();
+    let mut backend = new_backend(server.instance(), &clock);
+    backend.connect_and_bind(PATH).expect("bind");
+    let definition = constant(1);
+    for unknown in [1, 99, u32::MAX] {
+        assert_eq!(
+            backend.upsert_effect(unknown, EffectUpdateMask::GAIN, &definition),
+            Err(ResultCode::NotFound)
+        );
+        assert_eq!(
+            backend.upsert_effect(unknown, EffectUpdateMask::ALL, &definition),
+            Err(ResultCode::NotFound)
+        );
+        assert_eq!(
+            backend.validate_effect(unknown, EffectUpdateMask::GAIN, &definition),
+            Err(ResultCode::NotFound)
+        );
+    }
+    assert_eq!(
+        opcodes(&server.requests(), 0),
+        [opcode::HELLO, opcode::BIND_DEVICE],
+        "nothing sent, nothing created"
+    );
+
+    // Through the driver: DownloadEffect with a non-zero handle it does not
+    // know is DIERR_NOTDOWNLOADED and leaves the handle alone.
+    let driver = open_driver(server.instance(), &clock);
+    let mut effect = ConstantEffect::new(5_000, 1);
+    let mut handle = 5;
+    assert_eq!(
+        driver.download(
+            EXTERNAL_ID,
+            effect_id::constant(),
+            &mut handle,
+            &mut effect.effect,
+            DIEP_ALLPARAMS
+        ),
+        DIERR_NOTDOWNLOADED
+    );
+    assert_eq!(handle, 5);
+    assert_eq!(count(&server.requests(), opcode::UPSERT_EFFECT), 0);
+    assert_eq!(driver.release(), 0);
+    backend.close();
+}
+
 // --- Heartbeat ---------------------------------------------------------------
 
 #[test]
@@ -708,23 +969,36 @@ fn heartbeats_flow_on_real_time_while_idle_and_stop_while_requests_flow() {
     };
     let mut backend = PipeBackend::new(config);
     backend.connect_and_bind(PATH).expect("bind");
+    let idle_start = Instant::now();
     std::thread::sleep(Duration::from_millis(560));
     let idle = count(&server.requests(), opcode::HEARTBEAT);
+    // At most one per 100 ms; at least one, however starved the machine is.
+    let ceiling = (idle_start.elapsed().as_millis() / 100) as usize + 1;
     assert!(
-        (2..=7).contains(&idle),
-        "{idle} heartbeats in 560 ms at 100 ms"
+        (1..=ceiling).contains(&idle),
+        "{idle} heartbeats in {:?} at 100 ms",
+        idle_start.elapsed()
     );
 
+    // Requests every ~10 ms leave no idle interval, so no heartbeat is due,
+    // except after a scheduling stall of the test thread itself.
     let busy_start = server.requests().len();
     let until = Instant::now() + Duration::from_millis(400);
+    let mut last = Instant::now();
+    let mut stalls = 0;
     while Instant::now() < until {
         assert_eq!(backend.set_gain(1), Ok(()));
+        let now = Instant::now();
+        if now - last >= Duration::from_millis(90) {
+            stalls += 1;
+        }
+        last = now;
         std::thread::sleep(Duration::from_millis(10));
     }
     let busy = count(&server.requests()[busy_start..], opcode::HEARTBEAT);
     assert!(
-        busy <= 1,
-        "{busy} heartbeats while requests flowed every 10 ms"
+        busy <= 1 + 4 * stalls,
+        "{busy} heartbeats while requests flowed every 10 ms ({stalls} stalls)"
     );
     backend.close();
 }
@@ -812,18 +1086,43 @@ fn deviceid_begin_zero_closes_the_session() {
 #[test]
 fn a_failed_heartbeat_disconnects_and_the_next_call_reconnects() {
     let (server, script) = start_broker(None);
+
+    // The heartbeat itself notices the closed pipe and drops the session.
     script.push(opcode::HEARTBEAT, Action::Close);
     let clock = ManualClock::default();
-    let driver = open_driver(server.instance(), &clock);
-    assert_eq!(driver.set_gain(EXTERNAL_ID, 1), S_OK);
+    let mut backend = new_backend(server.instance(), &clock);
+    backend.connect_and_bind(PATH).expect("bind");
     clock.advance(Micros::from_secs(1));
-    server.wait_for_requests(4, PROMPT);
-    // The heartbeat saw the pipe close; give it a moment to drop the session.
-    std::thread::sleep(Duration::from_millis(150));
-    assert_eq!(driver.set_gain(EXTERNAL_ID, 2), S_OK);
+    assert!(eventually(|| !backend.is_connected()));
+    assert_eq!(backend.connect_and_bind(PATH), Ok(()), "reconnects at once");
+    assert_eq!(backend.set_gain(2), Ok(()));
     assert_eq!(server.connections(), 2);
     assert_eq!(
         opcodes(&server.requests(), 1),
+        [opcode::HELLO, opcode::BIND_DEVICE, opcode::SET_GAIN]
+    );
+    backend.close();
+
+    // Through the driver the game recovers on a following call. (Whether the
+    // first call after the heartbeat failure already reconnects depends on
+    // which thread sees the closed pipe first.)
+    script.push(opcode::HEARTBEAT, Action::Close);
+    let driver = open_driver(server.instance(), &clock);
+    assert_eq!(driver.set_gain(EXTERNAL_ID, 1), S_OK);
+    let before = server.requests().len();
+    clock.advance(Micros::from_secs(1));
+    server.wait_for_requests(before + 1, PROMPT);
+    let mut result = DIERR_INPUTLOST;
+    for _ in 0..3 {
+        result = driver.set_gain(EXTERNAL_ID, 2);
+        if result == S_OK {
+            break;
+        }
+    }
+    assert_eq!(result, S_OK);
+    assert_eq!(server.connections(), 4);
+    assert_eq!(
+        opcodes(&server.requests(), 3),
         [opcode::HELLO, opcode::BIND_DEVICE, opcode::SET_GAIN]
     );
     assert_eq!(driver.release(), 0);

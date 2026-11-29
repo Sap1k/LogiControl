@@ -68,7 +68,9 @@ use logicontrol_protocol::model::{
     EffectDefinition, EffectPlaybackState, EffectUpdateMask, ProviderDeviceCommand,
     ProviderDeviceState,
 };
+use logicontrol_protocol::validate::MAXIMUM_EFFECTS_PER_SESSION;
 use std::fmt;
+use std::num::NonZeroU32;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -565,23 +567,85 @@ fn heartbeat_loop(
     }
 }
 
+/// Issues the effect handles the game sees: 1, 2, 3, ... for the lifetime
+/// of one backend (one COM object), never 0 and never repeated.
+#[derive(Debug)]
+struct HandleAllocator {
+    /// The next handle to issue; `None` once all `u32::MAX` handles are used.
+    next: Option<NonZeroU32>,
+}
+
+impl HandleAllocator {
+    const fn new() -> Self {
+        Self {
+            next: Some(NonZeroU32::MIN),
+        }
+    }
+
+    fn is_exhausted(&self) -> bool {
+        self.next.is_none()
+    }
+
+    fn issue(&mut self) -> Option<NonZeroU32> {
+        let handle = self.next?;
+        self.next = handle.checked_add(1);
+        Some(handle)
+    }
+}
+
+/// The effects of one broker session: the game's handle and the broker's
+/// handle for each, at most [`MAXIMUM_EFFECTS_PER_SESSION`] entries.
+#[derive(Debug, Default)]
+struct EffectMap {
+    entries: Vec<(NonZeroU32, u32)>,
+}
+
+impl EffectMap {
+    fn broker_handle(&self, game: u32) -> Option<u32> {
+        self.entries
+            .iter()
+            .find(|(g, _)| g.get() == game)
+            .map(|&(_, broker)| broker)
+    }
+
+    fn is_full(&self) -> bool {
+        self.entries.len() >= MAXIMUM_EFFECTS_PER_SESSION
+    }
+
+    /// Records a new effect. A broker handle already mapped (which a correct
+    /// broker never returns twice) loses its old game handle, so one broker
+    /// effect is never reachable through two game handles.
+    fn insert(&mut self, game: NonZeroU32, broker: u32) {
+        self.entries.retain(|&(_, b)| b != broker);
+        self.entries.push((game, broker));
+    }
+
+    /// Points `game` at `broker` (after an update answered with another handle).
+    fn remap(&mut self, game: u32, broker: u32) {
+        self.entries
+            .retain(|&(g, b)| g.get() == game || b != broker);
+        if let Some(entry) = self.entries.iter_mut().find(|(g, _)| g.get() == game) {
+            entry.1 = broker;
+        }
+    }
+
+    fn remove(&mut self, game: u32) {
+        self.entries.retain(|&(g, _)| g.get() != game);
+    }
+}
+
 /// One bound broker session.
 struct Session {
     shared: Arc<Shared>,
     heartbeat: Option<Heartbeat>,
-    /// Effect handles UpsertEffect created on this connection and not yet
-    /// destroyed. Handles from an earlier connection are answered with
-    /// `NotFound` locally; see [`PipeBackend`].
-    handles: Vec<u32>,
+    /// The effects downloaded on this connection. A new session starts
+    /// empty, so every game handle from an earlier one is unknown.
+    effects: EffectMap,
 }
 
 impl Session {
     fn is_open(&self) -> bool {
         self.shared.is_open()
-    }
-
-    fn owns(&self, handle: u32) -> bool {
-        self.handles.contains(&handle)
     }
 
     /// Stops the heartbeat, sends Goodbye if `goodbye` and the connection is
@@ -619,19 +683,31 @@ enum Link {
 /// The IPC v2 provider-pipe client behind one COM driver object. See the
 /// module documentation for its states and the heartbeat.
 ///
-/// # Effect handles across reconnects
+/// # Effect handles
 ///
-/// A reconnect opens a new broker session, which owns none of the effects
-/// downloaded on the previous one. Operations naming a handle that was not
-/// created on the current connection fail with `NotFound` without being
-/// sent; the driver maps that to `DIERR_NOTDOWNLOADED`, exactly what the
-/// broker answers for an unknown handle. Checking locally also keeps a stale
-/// handle from addressing an effect that a restarted broker happened to give
-/// the same number.
+/// The handle the game holds is this backend's own, never the broker's: a
+/// counter issues 1, 2, 3, ... for the lifetime of the backend (one COM
+/// object), and each session maps the handles issued on it to the broker's
+/// handles, translating on every call.
+///
+/// A reconnect opens a new broker session, which owns none of the earlier
+/// effects and numbers its handles independently, so the map starts empty.
+/// Every handle from an earlier session is then unknown: operations naming
+/// it fail with `NotFound` (`DIERR_NOTDOWNLOADED`) without anything being
+/// sent, and because game handles never repeat, a stale handle can never
+/// alias an effect downloaded later, whatever numbers the broker reuses.
+///
+/// An update (`UpsertEffect` with a non-zero handle) of an unknown handle is
+/// `NotFound` as well, never a silent re-create: in the DirectInput driver
+/// contract a non-zero `*pdwEffect` names an effect the driver already
+/// holds, the legacy provider forwarded it to a broker that answered
+/// `NotFound` for unknown handles, and DirectInput itself downloads again
+/// with a zero handle after an unload.
 pub struct PipeBackend {
     config: PipeBackendConfig,
     pipe: Option<PipeName>,
     link: Link,
+    handles: HandleAllocator,
 }
 
 impl fmt::Debug for PipeBackend {
@@ -650,6 +726,7 @@ impl PipeBackend {
             config,
             pipe: None,
             link: Link::Idle,
+            handles: HandleAllocator::new(),
         }
     }
 
@@ -762,7 +839,7 @@ impl PipeBackend {
         Ok(Session {
             shared,
             heartbeat,
-            handles: Vec::new(),
+            effects: EffectMap::default(),
         })
     }
 
@@ -776,12 +853,20 @@ impl PipeBackend {
         }
     }
 
-    /// Fails with `NotFound` unless `handle` belongs to the current session.
-    fn owned(&mut self, handle: u32) -> Result<(), ResultCode> {
-        if self.session()?.owns(handle) {
-            Ok(())
-        } else {
-            Err(ResultCode::NotFound)
+    /// The broker's handle for the game's `handle` in the current session,
+    /// or `NotFound` (nothing is sent) when the session does not know it.
+    fn broker_handle(&mut self, handle: u32) -> Result<u32, ResultCode> {
+        self.session()?
+            .effects
+            .broker_handle(handle)
+            .ok_or(ResultCode::NotFound)
+    }
+
+    /// The current session's effects, if it is still bound.
+    fn effects(&mut self) -> Option<&mut EffectMap> {
+        match &mut self.link {
+            Link::Bound(session) => Some(&mut session.effects),
+            _ => None,
         }
     }
 
@@ -834,10 +919,12 @@ impl ProviderBackend for PipeBackend {
         mask: EffectUpdateMask,
         definition: &EffectDefinition,
     ) -> Result<(), ResultCode> {
-        if handle != 0 {
-            self.owned(handle)?;
-        }
-        let request = EffectRequest::new(handle, mask, definition.clone());
+        let broker = if handle == 0 {
+            0
+        } else {
+            self.broker_handle(handle)?
+        };
+        let request = EffectRequest::new(broker, mask, definition.clone());
         self.call_unit(&ProviderRequest::ValidateEffect(request))
     }
 
@@ -848,50 +935,76 @@ impl ProviderBackend for PipeBackend {
         definition: &EffectDefinition,
     ) -> Result<u32, ResultCode> {
         if handle != 0 {
-            self.owned(handle)?;
+            // Update of an effect this session holds.
+            let broker = self.broker_handle(handle)?;
+            let request = EffectRequest::new(broker, mask, definition.clone());
+            let response = self.call(&ProviderRequest::UpsertEffect(request))?;
+            let ProviderResponse::UpsertEffect { handle: assigned } = response else {
+                return Err(ResultCode::InternalError);
+            };
+            if assigned == 0 {
+                return Err(ResultCode::InternalError);
+            }
+            if assigned != broker
+                && let Some(effects) = self.effects()
+            {
+                effects.remap(handle, assigned);
+            }
+            return Ok(handle);
         }
-        let request = EffectRequest::new(handle, mask, definition.clone());
+        // Create. Refuse before sending when no game handle could be issued
+        // for the result, so the broker is never left with an unreachable effect.
+        if self.session()?.effects.is_full() || self.handles.is_exhausted() {
+            return Err(ResultCode::DeviceFull);
+        }
+        let request = EffectRequest::new(0, mask, definition.clone());
         let response = self.call(&ProviderRequest::UpsertEffect(request))?;
-        let ProviderResponse::UpsertEffect { handle: assigned } = response else {
+        let ProviderResponse::UpsertEffect { handle: broker } = response else {
             return Err(ResultCode::InternalError);
         };
-        if let Link::Bound(session) = &mut self.link
-            && assigned != 0
-            && !session.owns(assigned)
-        {
-            session.handles.push(assigned);
+        if broker == 0 {
+            return Err(ResultCode::InternalError);
         }
-        Ok(assigned)
+        let Some(game) = self.handles.issue() else {
+            return Err(ResultCode::DeviceFull);
+        };
+        // `call` succeeded, so the session is still bound.
+        let Some(effects) = self.effects() else {
+            return Err(ResultCode::SessionLost);
+        };
+        effects.insert(game, broker);
+        Ok(game.get())
     }
 
     fn start_effect(&mut self, handle: u32, iterations: u32, flags: u32) -> Result<(), ResultCode> {
-        self.owned(handle)?;
+        let broker = self.broker_handle(handle)?;
         self.call_unit(&ProviderRequest::StartEffect(StartEffectRequest {
-            handle,
+            handle: broker,
             iterations,
             flags,
         }))
     }
 
     fn stop_effect(&mut self, handle: u32) -> Result<(), ResultCode> {
-        self.owned(handle)?;
-        self.call_unit(&ProviderRequest::StopEffect { handle })
+        let broker = self.broker_handle(handle)?;
+        self.call_unit(&ProviderRequest::StopEffect { handle: broker })
     }
 
     fn destroy_effect(&mut self, handle: u32) -> Result<(), ResultCode> {
-        self.owned(handle)?;
-        let result = self.call_unit(&ProviderRequest::DestroyEffect { handle });
+        let broker = self.broker_handle(handle)?;
+        let result = self.call_unit(&ProviderRequest::DestroyEffect { handle: broker });
+        // Gone from the broker either way (destroyed, or unknown to it).
         if matches!(result, Ok(()) | Err(ResultCode::NotFound))
-            && let Link::Bound(session) = &mut self.link
+            && let Some(effects) = self.effects()
         {
-            session.handles.retain(|&owned| owned != handle);
+            effects.remove(handle);
         }
         result
     }
 
     fn effect_status(&mut self, handle: u32) -> Result<EffectPlaybackState, ResultCode> {
-        self.owned(handle)?;
-        match self.call(&ProviderRequest::QueryEffectStatus { handle })? {
+        let broker = self.broker_handle(handle)?;
+        match self.call(&ProviderRequest::QueryEffectStatus { handle: broker })? {
             ProviderResponse::QueryEffectStatus { state } => Ok(state),
             _ => Err(ResultCode::InternalError),
         }
@@ -971,6 +1084,40 @@ mod tests {
         assert_eq!(hello.role(), Some(Role::Provider));
         assert_eq!(hello.arch(), Some(Arch::current()));
         assert_eq!(hello.client_version, CLIENT_VERSION);
+    }
+
+    #[test]
+    fn game_handles_start_at_one_and_never_repeat() {
+        let mut handles = HandleAllocator::new();
+        assert_eq!(handles.issue().map(NonZeroU32::get), Some(1));
+        assert_eq!(handles.issue().map(NonZeroU32::get), Some(2));
+        handles.next = NonZeroU32::new(u32::MAX);
+        assert_eq!(handles.issue().map(NonZeroU32::get), Some(u32::MAX));
+        assert!(handles.is_exhausted());
+        assert_eq!(handles.issue(), None, "no wrap to 0 or 1");
+    }
+
+    #[test]
+    fn the_effect_map_is_bounded_and_one_to_one() {
+        let game = |n| NonZeroU32::new(n).unwrap();
+        let mut map = EffectMap::default();
+        for n in 1..=MAXIMUM_EFFECTS_PER_SESSION as u32 {
+            assert!(!map.is_full());
+            map.insert(game(n), 100 + n);
+        }
+        assert!(map.is_full());
+        assert_eq!(map.broker_handle(3), Some(103));
+        map.remove(3);
+        assert_eq!(map.broker_handle(3), None);
+        assert!(!map.is_full());
+        // A broker handle mapped twice keeps only the newest game handle.
+        map.insert(game(40), 101);
+        assert_eq!(map.broker_handle(1), None);
+        assert_eq!(map.broker_handle(40), Some(101));
+        map.remap(40, 102);
+        assert_eq!(map.broker_handle(40), Some(102));
+        assert_eq!(map.broker_handle(2), None);
+        assert_eq!(map.broker_handle(0), None);
     }
 
     #[test]
