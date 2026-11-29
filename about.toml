@@ -1,0 +1,61 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# cargo-about configuration: generates THIRD_PARTY_LICENSES.html, the full
+# licence texts of every Rust crate linked into the shipped binaries.
+# tools/release/package.ps1 runs:
+#
+#   cargo about generate --locked --fail --config about.toml --output-file <out> about.hbs
+#
+# The hand-maintained THIRD_PARTY_NOTICES.md (protocol provenance, DFGT
+# Control, non-crate sources) ships next to the generated file.
+#
+# Keep this list in step with [licenses] allow in deny.toml. The order is the
+# preference used for "A OR B" expressions: permissive licences first.
+accepted = [
+    "MIT",
+    "Apache-2.0",
+    "Zlib",
+    "BSD-3-Clause",
+    "BSD-2-Clause",
+    "ISC",
+    "0BSD",
+    "BSL-1.0",
+    "Unicode-3.0",
+    "Unlicense",
+    "CC0-1.0",
+]
+
+# Only Windows is shipped.
+targets = ["x86_64-pc-windows-msvc", "i686-pc-windows-msvc"]
+
+# Build scripts, proc-macros used only at build time and dev-dependencies are
+# not part of the binaries.
+ignore-build-dependencies = true
+ignore-dev-dependencies = true
+# Workspace crates (publish = false) are LogiControl itself, covered by LICENSE.
+private = { ignore = true }
+
+# Slint is used under its GPL-3.0-only option (see deny.toml). GPL-3.0-only is
+# accepted for these crates only, so the two LicenseRef options are never
+# selected.
+[slint]
+accepted = ["GPL-3.0-only"]
+[slint-macros]
+accepted = ["GPL-3.0-only"]
+[i-slint-backend-selector]
+accepted = ["GPL-3.0-only"]
+[i-slint-backend-winit]
+accepted = ["GPL-3.0-only"]
+[i-slint-common]
+accepted = ["GPL-3.0-only"]
+[i-slint-core]
+accepted = ["GPL-3.0-only"]
+[i-slint-core-macros]
+accepted = ["GPL-3.0-only"]
+[i-slint-renderer-femtovg]
+accepted = ["GPL-3.0-only"]
+[i-slint-renderer-software]
+accepted = ["GPL-3.0-only"]
+# Reached through the slint-macros proc-macro (compile time only).
+[i-slint-compiler]
+accepted = ["GPL-3.0-only"]

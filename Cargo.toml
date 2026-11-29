@@ -1,0 +1,70 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+[workspace]
+resolver = "3"
+members = [
+    "crates/logicontrol-common",
+    "crates/logicontrol-protocol",
+    "crates/logicontrol-hid",
+    "crates/logicontrol-engine",
+    "crates/logicontrol-runtime",
+    "crates/logicontrol-devices",
+    "crates/logicontrol-store",
+    "crates/logicontrol-ipc",
+    "crates/logicontrol-client",
+    "crates/logicontrol-service",
+    "crates/logicontrol-broker",
+    "crates/logicontrol-ffb",
+    "crates/logicontrol-ui",
+    "crates/logicontrol-setup",
+    "crates/logicontrol-e2e",
+]
+
+[workspace.package]
+version = "0.3.0"
+edition = "2024"
+rust-version = "1.100"
+license = "GPL-3.0-or-later"
+repository = "https://github.com/Sap1k/LogiControl"
+publish = false
+
+[workspace.dependencies]
+# Workspace crates.
+logicontrol-common = { path = "crates/logicontrol-common" }
+logicontrol-protocol = { path = "crates/logicontrol-protocol" }
+logicontrol-hid = { path = "crates/logicontrol-hid" }
+logicontrol-engine = { path = "crates/logicontrol-engine" }
+logicontrol-runtime = { path = "crates/logicontrol-runtime" }
+logicontrol-devices = { path = "crates/logicontrol-devices" }
+logicontrol-store = { path = "crates/logicontrol-store" }
+logicontrol-ipc = { path = "crates/logicontrol-ipc" }
+logicontrol-client = { path = "crates/logicontrol-client" }
+logicontrol-service = { path = "crates/logicontrol-service" }
+logicontrol-ffb = { path = "crates/logicontrol-ffb" }
+
+# Third-party crates. Each crate enables only the features it needs.
+windows = { version = "0.62" }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1" }
+uuid = { version = "1.29", default-features = false, features = ["std"] }
+time = { version = "0.3", features = ["serde", "formatting", "parsing", "macros"] }
+sha2 = { version = "0.11" }
+slint = { version = "1.19" }
+slint-build = { version = "1.19" }
+i-slint-backend-testing = { version = "=1.19.1" }
+png = { version = "0.18" }
+proptest = { version = "1.12" }
+tempfile = { version = "3.27" }
+
+[workspace.lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+unused_must_use = "deny"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+undocumented_unsafe_blocks = "warn"
+
+[profile.release]
+lto = "thin"
+codegen-units = 16
+debug = "line-tables-only"

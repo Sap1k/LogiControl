@@ -1,0 +1,151 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+// The force-feedback provider card: status headline in plain words, the
+// action that fits the state, and the technical detail behind an expander.
+// Used on the Overview (leading card on first run, quiet row once installed)
+// and on the Settings page (with Repair and Uninstall).
+
+import { Button, Spinner } from "std-widgets.slint";
+import { Theme, Icons } from "../theme.slint";
+import { ProviderState, ProviderStatus, ProviderLine, MessageKind } from "../state.slint";
+import { Card } from "card.slint";
+import { DetailLine } from "setting-row.slint";
+import { Icon, KindGlyphs, SecondaryText, StrongText, Expander } from "primitives.slint";
+
+component Sentence inherits HorizontalLayout {
+    in property <string> text;
+    spacing: Theme.space-s;
+    Icon {
+        glyph: Icons.chevron-right;
+        size: 10px;
+        width: 12px;
+        vertical-alignment: top;
+        color: Theme.text-secondary;
+    }
+    SecondaryText {
+        text: root.text;
+        horizontal-stretch: 1;
+    }
+}
+
+export component ProviderCard inherits Card {
+    // Settings variant: Repair is also offered when installed, plus Uninstall.
+    in property <bool> settings-variant;
+
+    property <MessageKind> kind: ProviderState.status == ProviderStatus.installed ? MessageKind.success
+        : ProviderState.status == ProviderStatus.needs-repair || ProviderState.status == ProviderStatus.foreign ? MessageKind.warning
+        : ProviderState.status == ProviderStatus.unknown ? MessageKind.error
+        : MessageKind.info;
+    property <bool> show-repair: ProviderState.can-repair
+        && (ProviderState.status == ProviderStatus.needs-repair || root.settings-variant);
+
+    accessible-role: groupbox;
+    accessible-label: @tr("Force-feedback provider");
+
+    HorizontalLayout {
+        spacing: Theme.space-l;
+        Rectangle {
+            width: 40px;
+            height: 40px;
+            border-radius: 20px;
+            background: KindGlyphs.background(root.kind);
+            Icon {
+                glyph: ProviderState.status == ProviderStatus.not-installed ? Icons.plug : KindGlyphs.glyph(root.kind);
+                size: 18px;
+                color: KindGlyphs.foreground(root.kind);
+            }
+        }
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: center;
+            spacing: Theme.space-xs;
+            Text {
+                text: ProviderState.title;
+                font-size: Theme.body-large.size;
+                font-weight: 600;
+                color: Theme.text-primary;
+                wrap: word-wrap;
+                accessible-role: AccessibleRole.text;
+            }
+            if ProviderState.detail != "" : SecondaryText { text: ProviderState.detail; }
+        }
+    }
+
+    if ProviderState.reasons.length > 0 : VerticalLayout {
+        spacing: Theme.space-xs;
+        padding-left: 56px;
+        for reason in ProviderState.reasons : Sentence { text: reason.value; }
+    }
+
+    if ProviderState.busy : HorizontalLayout {
+        spacing: Theme.space-s;
+        padding-left: 56px;
+        alignment: start;
+        Spinner {
+            indeterminate: true;
+            width: 20px;
+            height: 20px;
+        }
+        SecondaryText {
+            text: ProviderState.busy-text;
+            vertical-alignment: center;
+        }
+    }
+
+    property <bool> any-action: ProviderState.can-install || root.show-repair || ProviderState.can-replace
+        || ProviderState.can-retry || (root.settings-variant && ProviderState.can-uninstall);
+    if root.any-action : HorizontalLayout {
+        alignment: start;
+        spacing: Theme.space-s;
+        padding-left: 56px;
+        if ProviderState.can-install : Button {
+            text: @tr("Install");
+            primary: true;
+            clicked => { ProviderState.install(); }
+        }
+        if root.show-repair : Button {
+            text: @tr("Repair");
+            primary: ProviderState.status == ProviderStatus.needs-repair;
+            clicked => { ProviderState.repair(); }
+        }
+        if ProviderState.can-replace : Button {
+            text: @tr("Replace");
+            primary: true;
+            clicked => { ProviderState.replace(); }
+        }
+        if ProviderState.can-retry : Button {
+            text: @tr("Retry");
+            primary: true;
+            clicked => { ProviderState.retry(); }
+        }
+        if root.settings-variant && ProviderState.can-uninstall : Button {
+            text: @tr("Uninstall");
+            clicked => { ProviderState.uninstall(); }
+        }
+    }
+
+    if ProviderState.lines.length > 0 || ProviderState.result-title != "" : VerticalLayout {
+        // Aligned with the headline text.
+        padding-left: 40px;
+        Expander {
+            title: @tr("Details");
+            subtitle: @tr("For 64-bit and 32-bit games and each wheel model");
+            expanded <=> ProviderState.details-expanded;
+            toggled(e) => { ProviderState.details-expanded-changed(e); }
+            VerticalLayout {
+                spacing: Theme.space-s;
+                padding-top: Theme.space-s;
+                for l in ProviderState.lines : DetailLine {
+                    label: l.label;
+                    value: l.value;
+                }
+                if ProviderState.result-title != "" : VerticalLayout {
+                    spacing: Theme.space-xs;
+                    padding-top: Theme.space-s;
+                    StrongText { text: ProviderState.result-title; }
+                    for l in ProviderState.result-lines : Sentence { text: l.value; }
+                }
+            }
+        }
+    }
+}

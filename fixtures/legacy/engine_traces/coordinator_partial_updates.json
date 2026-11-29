@@ -1,0 +1,1780 @@
+{
+  "name": "coordinator_partial_updates",
+  "description": "BrokerSessionCoordinator.UpsertEffect with partial EffectUpdateMask values merged by TryMerge: per-field masks, TypeSpecific, envelope removal, axis change rejected, kind change rejected, unknown mask bits rejected, new effect (handle 0) requires mask All, invalid merged result rejected, validate-only, and condition Update emission when a started condition is updated.",
+  "target": "broker_session_coordinator",
+  "config": {},
+  "steps": [
+    {
+      "index": 0,
+      "t_us": 0,
+      "op": "open_session",
+      "args": {
+        "executable_path": null
+      },
+      "result": {
+        "broker_result": "ok",
+        "owner_session_id": 0,
+        "session_id": 1
+      }
+    },
+    {
+      "index": 1,
+      "t_us": 0,
+      "op": "upsert_effect",
+      "args": {
+        "session_id": 1,
+        "handle": 0,
+        "update_mask": {
+          "value": 8,
+          "bits": [
+            "gain"
+          ],
+          "unknown_bits": 0
+        },
+        "definition": {
+          "kind": "constant",
+          "kind_id": 1,
+          "common": {
+            "duration_us": 100000,
+            "start_delay_us": 0,
+            "sample_period_us": 0,
+            "gain": 5000,
+            "direction": 10000,
+            "axis_identifier": 17,
+            "envelope": {
+              "attack_level": 1000,
+              "attack_time_us": 2000,
+              "fade_level": 3000,
+              "fade_time_us": 4000
+            }
+          },
+          "magnitude": 1000
+        },
+        "validate_only": false
+      },
+      "result": {
+        "broker_result": "invalid_argument",
+        "owner_session_id": 0,
+        "assigned_handle": 0
+      }
+    },
+    {
+      "index": 2,
+      "t_us": 0,
+      "op": "upsert_effect",
+      "args": {
+        "session_id": 1,
+        "handle": 0,
+        "update_mask": {
+          "value": 255,
+          "bits": [
+            "duration",
+            "start_delay",
+            "sample_period",
+            "gain",
+            "direction",
+            "envelope",
+            "type_specific",
+            "axis"
+          ],
+          "unknown_bits": 0
+        },
+        "definition": {
+          "kind": "constant",
+          "kind_id": 1,
+          "common": {
+            "duration_us": 100000,
+            "start_delay_us": 0,
+            "sample_period_us": 0,
+            "gain": 5000,
+            "direction": 10000,
+            "axis_identifier": 17,
+            "envelope": {
+              "attack_level": 1000,
+              "attack_time_us": 2000,
+              "fade_level": 3000,
+              "fade_time_us": 4000
+            }
+          },
+          "magnitude": 1000
+        },
+        "validate_only": false
+      },
+      "result": {
+        "broker_result": "ok",
+        "owner_session_id": 0,
+        "assigned_handle": 1
+      }
+    },
+    {
+      "index": 3,
+      "t_us": 0,
+      "op": "upsert_effect",
+      "args": {
+        "session_id": 1,
+        "handle": 1,
+        "update_mask": {
+          "value": 8,
+          "bits": [
+            "gain"
+          ],
+          "unknown_bits": 0
+        },
+        "definition": {
+          "kind": "constant",
+          "kind_id": 1,
+          "common": {
+            "duration_us": 1,
+            "start_delay_us": 2,
+            "sample_period_us": 3,
+            "gain": 7000,
+            "direction": -4000,
+            "axis_identifier": 17,
+            "envelope": null
+          },
+          "magnitude": 9000
+        },
+        "validate_only": false
+      },
+      "result": {
+        "broker_result": "ok",
+        "owner_session_id": 0,
+        "assigned_handle": 1
+      }
+    },
+    {
+      "index": 4,
+      "t_us": 0,
+      "op": "query_effect",
+      "args": {
+        "session_id": 1,
+        "handle": 1
+      },
+      "result": {
+        "broker_result": "ok",
+        "owner_session_id": 0,
+        "state": "downloaded",
+        "state_value": 0,
+        "definition": {
+          "kind": "constant",
+          "kind_id": 1,
+          "common": {
+            "duration_us": 100000,
+            "start_delay_us": 0,
+            "sample_period_us": 0,
+            "gain": 7000,
+            "direction": 10000,
+            "axis_identifier": 17,
+            "envelope": {
+              "attack_level": 1000,
+              "attack_time_us": 2000,
+              "fade_level": 3000,
+              "fade_time_us": 4000
+            }
+          },
+          "magnitude": 1000
+        }
+      }
+    },
+    {
+      "index": 5,
+      "t_us": 0,
+      "op": "upsert_effect",
+      "args": {
+        "session_id": 1,
+        "handle": 1,
+        "update_mask": {
+          "value": 1,
+          "bits": [
+            "duration"
+          ],
+          "unknown_bits": 0
+        },
+        "definition": {
+          "kind": "constant",
+          "kind_id": 1,
+          "common": {
+            "duration_us": 1,
+            "start_delay_us": 2,
+            "sample_period_us": 3,
+            "gain": 7000,
+            "direction": -4000,
+            "axis_identifier": 17,
+            "envelope": null
+          },
+          "magnitude": 9000
+        },
+        "validate_only": false
+      },
+      "result": {
+        "broker_result": "ok",
+        "owner_session_id": 0,
+        "assigned_handle": 1
+      }
+    },
+    {
+      "index": 6,
+      "t_us": 0,
+      "op": "query_effect",
+      "args": {
+        "session_id": 1,
+        "handle": 1
+      },
+      "result": {
+        "broker_result": "ok",
+        "owner_session_id": 0,
+        "state": "downloaded",
+        "state_value": 0,
+        "definition": {
+          "kind": "constant",
+          "kind_id": 1,
+          "common": {
+            "duration_us": 1,
+            "start_delay_us": 0,
+            "sample_period_us": 0,
+            "gain": 7000,
+            "direction": 10000,
+            "axis_identifier": 17,
+            "envelope": {
+              "attack_level": 1000,
+              "attack_time_us": 2000,
+              "fade_level": 3000,
+              "fade_time_us": 4000
+            }
+          },
+          "magnitude": 1000
+        }
+      }
+    },
+    {
+      "index": 7,
+      "t_us": 0,
+      "op": "upsert_effect",
+      "args": {
+        "session_id": 1,
+        "handle": 1,
+        "update_mask": {
+          "value": 2,
+          "bits": [
+            "start_delay"
+          ],
+          "unknown_bits": 0
+        },
+        "definition": {
+          "kind": "constant",
+          "kind_id": 1,
+          "common": {
+            "duration_us": 1,
+            "start_delay_us": 2,
+            "sample_period_us": 3,
+            "gain": 7000,
+            "direction": -4000,
+            "axis_identifier": 17,
+            "envelope": null
+          },
+          "magnitude": 9000
+        },
+        "validate_only": false
+      },
+      "result": {
+        "broker_result": "ok",
+        "owner_session_id": 0,
+        "assigned_handle": 1
+      }
+    },
+    {
+      "index": 8,
+      "t_us": 0,
+      "op": "query_effect",
+      "args": {
+        "session_id": 1,
+        "handle": 1
+      },
+      "result": {
+        "broker_result": "ok",
+        "owner_session_id": 0,
+        "state": "downloaded",
+        "state_value": 0,
+        "definition": {
+          "kind": "constant",
+          "kind_id": 1,
+          "common": {
+            "duration_us": 1,
+            "start_delay_us": 2,
+            "sample_period_us": 0,
+            "gain": 7000,
+            "direction": 10000,
+            "axis_identifier": 17,
+            "envelope": {
+              "attack_level": 1000,
+              "attack_time_us": 2000,
+              "fade_level": 3000,
+              "fade_time_us": 4000
+            }
+          },
+          "magnitude": 1000
+        }
+      }
+    },
+    {
+      "index": 9,
+      "t_us": 0,
+      "op": "upsert_effect",
+      "args": {
+        "session_id": 1,
+        "handle": 1,
+        "update_mask": {
+          "value": 4,
+          "bits": [
+            "sample_period"
+          ],
+          "unknown_bits": 0
+        },
+        "definition": {
+          "kind": "constant",
+          "kind_id": 1,
+          "common": {
+            "duration_us": 1,
+            "start_delay_us": 2,
+            "sample_period_us": 3,
+            "gain": 7000,
+            "direction": -4000,
+            "axis_identifier": 17,
+            "envelope": null
+          },
+          "magnitude": 9000
+        },
+        "validate_only": false
+      },
+      "result": {
+        "broker_result": "ok",
+        "owner_session_id": 0,
+        "assigned_handle": 1
+      }
+    },
+    {
+      "index": 10,
+      "t_us": 0,
+      "op": "query_effect",
+      "args": {
+        "session_id": 1,
+        "handle": 1
+      },
+      "result": {
+        "broker_result": "ok",
+        "owner_session_id": 0,
+        "state": "downloaded",
+        "state_value": 0,
+        "definition": {
+          "kind": "constant",
+          "kind_id": 1,
+          "common": {
+            "duration_us": 1,
+            "start_delay_us": 2,
+            "sample_period_us": 3,
+            "gain": 7000,
+            "direction": 10000,
+            "axis_identifier": 17,
+            "envelope": {
+              "attack_level": 1000,
+              "attack_time_us": 2000,
+              "fade_level": 3000,
+              "fade_time_us": 4000
+            }
+          },
+          "magnitude": 1000
+        }
+      }
+    },
+    {
+      "index": 11,
+      "t_us": 0,
+      "op": "upsert_effect",
+      "args": {
+        "session_id": 1,
+        "handle": 1,
+        "update_mask": {
+          "value": 16,
+          "bits": [
+            "direction"
+          ],
+          "unknown_bits": 0
+        },
+        "definition": {
+          "kind": "constant",
+          "kind_id": 1,
+          "common": {
+            "duration_us": 1,
+            "start_delay_us": 2,
+            "sample_period_us": 3,
+            "gain": 7000,
+            "direction": -4000,
+            "axis_identifier": 17,
+            "envelope": null
+          },
+          "magnitude": 9000
+        },
+        "validate_only": false
+      },
+      "result": {
+        "broker_result": "ok",
+        "owner_session_id": 0,
+        "assigned_handle": 1
+      }
+    },
+    {
+      "index": 12,
+      "t_us": 0,
+      "op": "query_effect",
+      "args": {
+        "session_id": 1,
+        "handle": 1
+      },
+      "result": {
+        "broker_result": "ok",
+        "owner_session_id": 0,
+        "state": "downloaded",
+        "state_value": 0,
+        "definition": {
+          "kind": "constant",
+          "kind_id": 1,
+          "common": {
+            "duration_us": 1,
+            "start_delay_us": 2,
+            "sample_period_us": 3,
+            "gain": 7000,
+            "direction": -4000,
+            "axis_identifier": 17,
+            "envelope": {
+              "attack_level": 1000,
+              "attack_time_us": 2000,
+              "fade_level": 3000,
+              "fade_time_us": 4000
+            }
+          },
+          "magnitude": 1000
+        }
+      }
+    },
+    {
+      "index": 13,
+      "t_us": 0,
+      "op": "upsert_effect",
+      "args": {
+        "session_id": 1,
+        "handle": 1,
+        "update_mask": {
+          "value": 32,
+          "bits": [
+            "envelope"
+          ],
+          "unknown_bits": 0
+        },
+        "definition": {
+          "kind": "constant",
+          "kind_id": 1,
+          "common": {
+            "duration_us": 1,
+            "start_delay_us": 2,
+            "sample_period_us": 3,
+            "gain": 7000,
+            "direction": -4000,
+            "axis_identifier": 17,
+            "envelope": null
+          },
+          "magnitude": 9000
+        },
+        "validate_only": false
+      },
+      "result": {
+        "broker_result": "ok",
+        "owner_session_id": 0,
+        "assigned_handle": 1
+      }
+    },
+    {
+      "index": 14,
+      "t_us": 0,
+      "op": "query_effect",
+      "args": {
+        "session_id": 1,
+        "handle": 1
+      },
+      "result": {
+        "broker_result": "ok",
+        "owner_session_id": 0,
+        "state": "downloaded",
+        "state_value": 0,
+        "definition": {
+          "kind": "constant",
+          "kind_id": 1,
+          "common": {
+            "duration_us": 1,
+            "start_delay_us": 2,
+            "sample_period_us": 3,
+            "gain": 7000,
+            "direction": -4000,
+            "axis_identifier": 17,
+            "envelope": null
+          },
+          "magnitude": 1000
+        }
+      }
+    },
+    {
+      "index": 15,
+      "t_us": 0,
+      "op": "upsert_effect",
+      "args": {
+        "session_id": 1,
+        "handle": 1,
+        "update_mask": {
+          "value": 64,
+          "bits": [
+            "type_specific"
+          ],
+          "unknown_bits": 0
+        },
+        "definition": {
+          "kind": "constant",
+          "kind_id": 1,
+          "common": {
+            "duration_us": 1,
+            "start_delay_us": 2,
+            "sample_period_us": 3,
+            "gain": 7000,
+            "direction": -4000,
+            "axis_identifier": 17,
+            "envelope": null
+          },
+          "magnitude": 9000
+        },
+        "validate_only": false
+      },
+      "result": {
+        "broker_result": "ok",
+        "owner_session_id": 0,
+        "assigned_handle": 1
+      }
+    },
+    {
+      "index": 16,
+      "t_us": 0,
+      "op": "query_effect",
+      "args": {
+        "session_id": 1,
+        "handle": 1
+      },
+      "result": {
+        "broker_result": "ok",
+        "owner_session_id": 0,
+        "state": "downloaded",
+        "state_value": 0,
+        "definition": {
+          "kind": "constant",
+          "kind_id": 1,
+          "common": {
+            "duration_us": 1,
+            "start_delay_us": 2,
+            "sample_period_us": 3,
+            "gain": 7000,
+            "direction": -4000,
+            "axis_identifier": 17,
+            "envelope": null
+          },
+          "magnitude": 9000
+        }
+      }
+    },
+    {
+      "index": 17,
+      "t_us": 0,
+      "op": "upsert_effect",
+      "args": {
+        "session_id": 1,
+        "handle": 1,
+        "update_mask": {
+          "value": 0,
+          "bits": [],
+          "unknown_bits": 0
+        },
+        "definition": {
+          "kind": "constant",
+          "kind_id": 1,
+          "common": {
+            "duration_us": 1,
+            "start_delay_us": 2,
+            "sample_period_us": 3,
+            "gain": 7000,
+            "direction": -4000,
+            "axis_identifier": 17,
+            "envelope": null
+          },
+          "magnitude": 9000
+        },
+        "validate_only": false
+      },
+      "result": {
+        "broker_result": "ok",
+        "owner_session_id": 0,
+        "assigned_handle": 1
+      }
+    },
+    {
+      "index": 18,
+      "t_us": 0,
+      "op": "query_effect",
+      "args": {
+        "session_id": 1,
+        "handle": 1
+      },
+      "result": {
+        "broker_result": "ok",
+        "owner_session_id": 0,
+        "state": "downloaded",
+        "state_value": 0,
+        "definition": {
+          "kind": "constant",
+          "kind_id": 1,
+          "common": {
+            "duration_us": 1,
+            "start_delay_us": 2,
+            "sample_period_us": 3,
+            "gain": 7000,
+            "direction": -4000,
+            "axis_identifier": 17,
+            "envelope": null
+          },
+          "magnitude": 9000
+        }
+      }
+    },
+    {
+      "index": 19,
+      "t_us": 0,
+      "op": "upsert_effect",
+      "args": {
+        "session_id": 1,
+        "handle": 1,
+        "update_mask": {
+          "value": 128,
+          "bits": [
+            "axis"
+          ],
+          "unknown_bits": 0
+        },
+        "definition": {
+          "kind": "constant",
+          "kind_id": 1,
+          "common": {
+            "duration_us": 1,
+            "start_delay_us": 2,
+            "sample_period_us": 3,
+            "gain": 7000,
+            "direction": -4000,
+            "axis_identifier": 17,
+            "envelope": null
+          },
+          "magnitude": 9000
+        },
+        "validate_only": false
+      },
+      "result": {
+        "broker_result": "ok",
+        "owner_session_id": 0,
+        "assigned_handle": 1
+      }
+    },
+    {
+      "index": 20,
+      "t_us": 0,
+      "op": "query_effect",
+      "args": {
+        "session_id": 1,
+        "handle": 1
+      },
+      "result": {
+        "broker_result": "ok",
+        "owner_session_id": 0,
+        "state": "downloaded",
+        "state_value": 0,
+        "definition": {
+          "kind": "constant",
+          "kind_id": 1,
+          "common": {
+            "duration_us": 1,
+            "start_delay_us": 2,
+            "sample_period_us": 3,
+            "gain": 7000,
+            "direction": -4000,
+            "axis_identifier": 17,
+            "envelope": null
+          },
+          "magnitude": 9000
+        }
+      }
+    },
+    {
+      "index": 21,
+      "t_us": 0,
+      "op": "upsert_effect",
+      "args": {
+        "session_id": 1,
+        "handle": 1,
+        "update_mask": {
+          "value": 128,
+          "bits": [
+            "axis"
+          ],
+          "unknown_bits": 0
+        },
+        "definition": {
+          "kind": "constant",
+          "kind_id": 1,
+          "common": {
+            "duration_us": 1,
+            "start_delay_us": 2,
+            "sample_period_us": 3,
+            "gain": 7000,
+            "direction": -4000,
+            "axis_identifier": 18,
+            "envelope": null
+          },
+          "magnitude": 9000
+        },
+        "validate_only": false
+      },
+      "result": {
+        "broker_result": "invalid_argument",
+        "owner_session_id": 0,
+        "assigned_handle": 0
+      }
+    },
+    {
+      "index": 22,
+      "t_us": 0,
+      "op": "upsert_effect",
+      "args": {
+        "session_id": 1,
+        "handle": 1,
+        "update_mask": {
+          "value": 8,
+          "bits": [
+            "gain"
+          ],
+          "unknown_bits": 0
+        },
+        "definition": {
+          "kind": "constant",
+          "kind_id": 1,
+          "common": {
+            "duration_us": 1,
+            "start_delay_us": 2,
+            "sample_period_us": 3,
+            "gain": 1234,
+            "direction": -4000,
+            "axis_identifier": 18,
+            "envelope": null
+          },
+          "magnitude": 9000
+        },
+        "validate_only": false
+      },
+      "result": {
+        "broker_result": "ok",
+        "owner_session_id": 0,
+        "assigned_handle": 1
+      }
+    },
+    {
+      "index": 23,
+      "t_us": 0,
+      "op": "query_effect",
+      "args": {
+        "session_id": 1,
+        "handle": 1
+      },
+      "result": {
+        "broker_result": "ok",
+        "owner_session_id": 0,
+        "state": "downloaded",
+        "state_value": 0,
+        "definition": {
+          "kind": "constant",
+          "kind_id": 1,
+          "common": {
+            "duration_us": 1,
+            "start_delay_us": 2,
+            "sample_period_us": 3,
+            "gain": 1234,
+            "direction": -4000,
+            "axis_identifier": 17,
+            "envelope": null
+          },
+          "magnitude": 9000
+        }
+      }
+    },
+    {
+      "index": 24,
+      "t_us": 0,
+      "op": "upsert_effect",
+      "args": {
+        "session_id": 1,
+        "handle": 1,
+        "update_mask": {
+          "value": 8,
+          "bits": [
+            "gain"
+          ],
+          "unknown_bits": 0
+        },
+        "definition": {
+          "kind": "ramp",
+          "kind_id": 2,
+          "common": {
+            "duration_us": 4294967295,
+            "start_delay_us": 0,
+            "sample_period_us": 0,
+            "gain": 10000,
+            "direction": 10000,
+            "axis_identifier": 0,
+            "envelope": null
+          },
+          "start": 0,
+          "end": 0
+        },
+        "validate_only": false
+      },
+      "result": {
+        "broker_result": "invalid_argument",
+        "owner_session_id": 0,
+        "assigned_handle": 0
+      }
+    },
+    {
+      "index": 25,
+      "t_us": 0,
+      "op": "upsert_effect",
+      "args": {
+        "session_id": 1,
+        "handle": 1,
+        "update_mask": {
+          "value": 256,
+          "bits": [],
+          "unknown_bits": 256
+        },
+        "definition": {
+          "kind": "constant",
+          "kind_id": 1,
+          "common": {
+            "duration_us": 1,
+            "start_delay_us": 2,
+            "sample_period_us": 3,
+            "gain": 7000,
+            "direction": -4000,
+            "axis_identifier": 17,
+            "envelope": null
+          },
+          "magnitude": 9000
+        },
+        "validate_only": false
+      },
+      "result": {
+        "broker_result": "invalid_argument",
+        "owner_session_id": 0,
+        "assigned_handle": 0
+      }
+    },
+    {
+      "index": 26,
+      "t_us": 0,
+      "op": "upsert_effect",
+      "args": {
+        "session_id": 1,
+        "handle": 1,
+        "update_mask": {
+          "value": 8,
+          "bits": [
+            "gain"
+          ],
+          "unknown_bits": 0
+        },
+        "definition": {
+          "kind": "constant",
+          "kind_id": 1,
+          "common": {
+            "duration_us": 1,
+            "start_delay_us": 2,
+            "sample_period_us": 3,
+            "gain": 10001,
+            "direction": -4000,
+            "axis_identifier": 17,
+            "envelope": null
+          },
+          "magnitude": 9000
+        },
+        "validate_only": false
+      },
+      "result": {
+        "broker_result": "invalid_argument",
+        "owner_session_id": 0,
+        "assigned_handle": 0
+      }
+    },
+    {
+      "index": 27,
+      "t_us": 0,
+      "op": "upsert_effect",
+      "args": {
+        "session_id": 1,
+        "handle": 1,
+        "update_mask": {
+          "value": 1,
+          "bits": [
+            "duration"
+          ],
+          "unknown_bits": 0
+        },
+        "definition": {
+          "kind": "constant",
+          "kind_id": 1,
+          "common": {
+            "duration_us": 1,
+            "start_delay_us": 2,
+            "sample_period_us": 3,
+            "gain": 7000,
+            "direction": -4000,
+            "axis_identifier": 17,
+            "envelope": null
+          },
+          "magnitude": 50000
+        },
+        "validate_only": false
+      },
+      "result": {
+        "broker_result": "ok",
+        "owner_session_id": 0,
+        "assigned_handle": 1
+      }
+    },
+    {
+      "index": 28,
+      "t_us": 0,
+      "op": "upsert_effect",
+      "args": {
+        "session_id": 1,
+        "handle": 1,
+        "update_mask": {
+          "value": 64,
+          "bits": [
+            "type_specific"
+          ],
+          "unknown_bits": 0
+        },
+        "definition": {
+          "kind": "constant",
+          "kind_id": 1,
+          "common": {
+            "duration_us": 1,
+            "start_delay_us": 2,
+            "sample_period_us": 3,
+            "gain": 7000,
+            "direction": -4000,
+            "axis_identifier": 17,
+            "envelope": null
+          },
+          "magnitude": 50000
+        },
+        "validate_only": false
+      },
+      "result": {
+        "broker_result": "invalid_argument",
+        "owner_session_id": 0,
+        "assigned_handle": 0
+      }
+    },
+    {
+      "index": 29,
+      "t_us": 0,
+      "op": "upsert_effect",
+      "args": {
+        "session_id": 1,
+        "handle": 1,
+        "update_mask": {
+          "value": 255,
+          "bits": [
+            "duration",
+            "start_delay",
+            "sample_period",
+            "gain",
+            "direction",
+            "envelope",
+            "type_specific",
+            "axis"
+          ],
+          "unknown_bits": 0
+        },
+        "definition": {
+          "kind": "constant",
+          "kind_id": 1,
+          "common": {
+            "duration_us": 4294967295,
+            "start_delay_us": 0,
+            "sample_period_us": 0,
+            "gain": 10000,
+            "direction": 10000,
+            "axis_identifier": 0,
+            "envelope": null
+          },
+          "magnitude": 2000
+        },
+        "validate_only": true
+      },
+      "result": {
+        "broker_result": "invalid_argument",
+        "owner_session_id": 0,
+        "assigned_handle": 0
+      }
+    },
+    {
+      "index": 30,
+      "t_us": 0,
+      "op": "query_effect",
+      "args": {
+        "session_id": 1,
+        "handle": 1
+      },
+      "result": {
+        "broker_result": "ok",
+        "owner_session_id": 0,
+        "state": "downloaded",
+        "state_value": 0,
+        "definition": {
+          "kind": "constant",
+          "kind_id": 1,
+          "common": {
+            "duration_us": 1,
+            "start_delay_us": 2,
+            "sample_period_us": 3,
+            "gain": 1234,
+            "direction": -4000,
+            "axis_identifier": 17,
+            "envelope": null
+          },
+          "magnitude": 9000
+        }
+      }
+    },
+    {
+      "index": 31,
+      "t_us": 0,
+      "op": "upsert_effect",
+      "args": {
+        "session_id": 1,
+        "handle": 0,
+        "update_mask": {
+          "value": 255,
+          "bits": [
+            "duration",
+            "start_delay",
+            "sample_period",
+            "gain",
+            "direction",
+            "envelope",
+            "type_specific",
+            "axis"
+          ],
+          "unknown_bits": 0
+        },
+        "definition": {
+          "kind": "constant",
+          "kind_id": 1,
+          "common": {
+            "duration_us": 4294967295,
+            "start_delay_us": 0,
+            "sample_period_us": 0,
+            "gain": 10000,
+            "direction": 10000,
+            "axis_identifier": 0,
+            "envelope": null
+          },
+          "magnitude": 2000
+        },
+        "validate_only": true
+      },
+      "result": {
+        "broker_result": "ok",
+        "owner_session_id": 0,
+        "assigned_handle": 0
+      }
+    },
+    {
+      "index": 32,
+      "t_us": 0,
+      "op": "upsert_effect",
+      "args": {
+        "session_id": 1,
+        "handle": 999,
+        "update_mask": {
+          "value": 255,
+          "bits": [
+            "duration",
+            "start_delay",
+            "sample_period",
+            "gain",
+            "direction",
+            "envelope",
+            "type_specific",
+            "axis"
+          ],
+          "unknown_bits": 0
+        },
+        "definition": {
+          "kind": "constant",
+          "kind_id": 1,
+          "common": {
+            "duration_us": 4294967295,
+            "start_delay_us": 0,
+            "sample_period_us": 0,
+            "gain": 10000,
+            "direction": 10000,
+            "axis_identifier": 0,
+            "envelope": null
+          },
+          "magnitude": 2000
+        },
+        "validate_only": false
+      },
+      "result": {
+        "broker_result": "not_found",
+        "owner_session_id": 0,
+        "assigned_handle": 0
+      }
+    },
+    {
+      "index": 33,
+      "t_us": 0,
+      "op": "upsert_effect",
+      "args": {
+        "session_id": 1,
+        "handle": 0,
+        "update_mask": {
+          "value": 255,
+          "bits": [
+            "duration",
+            "start_delay",
+            "sample_period",
+            "gain",
+            "direction",
+            "envelope",
+            "type_specific",
+            "axis"
+          ],
+          "unknown_bits": 0
+        },
+        "definition": {
+          "kind": "custom",
+          "kind_id": 12,
+          "common": {
+            "duration_us": 30000,
+            "start_delay_us": 0,
+            "sample_period_us": 10000,
+            "gain": 10000,
+            "direction": 10000,
+            "axis_identifier": 0,
+            "envelope": null
+          },
+          "samples": [
+            1,
+            2,
+            3
+          ]
+        },
+        "validate_only": false
+      },
+      "result": {
+        "broker_result": "ok",
+        "owner_session_id": 0,
+        "assigned_handle": 2
+      }
+    },
+    {
+      "index": 34,
+      "t_us": 0,
+      "op": "upsert_effect",
+      "args": {
+        "session_id": 1,
+        "handle": 2,
+        "update_mask": {
+          "value": 12,
+          "bits": [
+            "sample_period",
+            "gain"
+          ],
+          "unknown_bits": 0
+        },
+        "definition": {
+          "kind": "custom",
+          "kind_id": 12,
+          "common": {
+            "duration_us": 4294967295,
+            "start_delay_us": 0,
+            "sample_period_us": 1,
+            "gain": 2500,
+            "direction": 10000,
+            "axis_identifier": 0,
+            "envelope": null
+          },
+          "samples": [
+            0
+          ]
+        },
+        "validate_only": false
+      },
+      "result": {
+        "broker_result": "ok",
+        "owner_session_id": 0,
+        "assigned_handle": 2
+      }
+    },
+    {
+      "index": 35,
+      "t_us": 0,
+      "op": "query_effect",
+      "args": {
+        "session_id": 1,
+        "handle": 2
+      },
+      "result": {
+        "broker_result": "ok",
+        "owner_session_id": 0,
+        "state": "downloaded",
+        "state_value": 0,
+        "definition": {
+          "kind": "custom",
+          "kind_id": 12,
+          "common": {
+            "duration_us": 30000,
+            "start_delay_us": 0,
+            "sample_period_us": 1,
+            "gain": 2500,
+            "direction": 10000,
+            "axis_identifier": 0,
+            "envelope": null
+          },
+          "samples": [
+            1,
+            2,
+            3
+          ]
+        }
+      }
+    },
+    {
+      "index": 36,
+      "t_us": 0,
+      "op": "upsert_effect",
+      "args": {
+        "session_id": 1,
+        "handle": 0,
+        "update_mask": {
+          "value": 255,
+          "bits": [
+            "duration",
+            "start_delay",
+            "sample_period",
+            "gain",
+            "direction",
+            "envelope",
+            "type_specific",
+            "axis"
+          ],
+          "unknown_bits": 0
+        },
+        "definition": {
+          "kind": "sine",
+          "kind_id": 4,
+          "common": {
+            "duration_us": 4294967295,
+            "start_delay_us": 0,
+            "sample_period_us": 0,
+            "gain": 10000,
+            "direction": 10000,
+            "axis_identifier": 0,
+            "envelope": null
+          },
+          "magnitude": 5000,
+          "offset": 0,
+          "phase_hundredths_deg": 0,
+          "period_us": 10000
+        },
+        "validate_only": false
+      },
+      "result": {
+        "broker_result": "ok",
+        "owner_session_id": 0,
+        "assigned_handle": 3
+      }
+    },
+    {
+      "index": 37,
+      "t_us": 0,
+      "op": "upsert_effect",
+      "args": {
+        "session_id": 1,
+        "handle": 3,
+        "update_mask": {
+          "value": 64,
+          "bits": [
+            "type_specific"
+          ],
+          "unknown_bits": 0
+        },
+        "definition": {
+          "kind": "square",
+          "kind_id": 3,
+          "common": {
+            "duration_us": 4294967295,
+            "start_delay_us": 0,
+            "sample_period_us": 0,
+            "gain": 10000,
+            "direction": 10000,
+            "axis_identifier": 0,
+            "envelope": null
+          },
+          "magnitude": 5000,
+          "offset": 0,
+          "phase_hundredths_deg": 0,
+          "period_us": 10000
+        },
+        "validate_only": false
+      },
+      "result": {
+        "broker_result": "invalid_argument",
+        "owner_session_id": 0,
+        "assigned_handle": 0
+      }
+    },
+    {
+      "index": 38,
+      "t_us": 0,
+      "op": "upsert_effect",
+      "args": {
+        "session_id": 1,
+        "handle": 3,
+        "update_mask": {
+          "value": 64,
+          "bits": [
+            "type_specific"
+          ],
+          "unknown_bits": 0
+        },
+        "definition": {
+          "kind": "sine",
+          "kind_id": 4,
+          "common": {
+            "duration_us": 4294967295,
+            "start_delay_us": 0,
+            "sample_period_us": 0,
+            "gain": 1,
+            "direction": 10000,
+            "axis_identifier": 0,
+            "envelope": null
+          },
+          "magnitude": 2000,
+          "offset": 100,
+          "phase_hundredths_deg": 9000,
+          "period_us": 1
+        },
+        "validate_only": false
+      },
+      "result": {
+        "broker_result": "ok",
+        "owner_session_id": 0,
+        "assigned_handle": 3
+      }
+    },
+    {
+      "index": 39,
+      "t_us": 0,
+      "op": "query_effect",
+      "args": {
+        "session_id": 1,
+        "handle": 3
+      },
+      "result": {
+        "broker_result": "ok",
+        "owner_session_id": 0,
+        "state": "downloaded",
+        "state_value": 0,
+        "definition": {
+          "kind": "sine",
+          "kind_id": 4,
+          "common": {
+            "duration_us": 4294967295,
+            "start_delay_us": 0,
+            "sample_period_us": 0,
+            "gain": 10000,
+            "direction": 10000,
+            "axis_identifier": 0,
+            "envelope": null
+          },
+          "magnitude": 2000,
+          "offset": 100,
+          "phase_hundredths_deg": 9000,
+          "period_us": 1
+        }
+      }
+    },
+    {
+      "index": 40,
+      "t_us": 0,
+      "op": "upsert_effect",
+      "args": {
+        "session_id": 1,
+        "handle": 0,
+        "update_mask": {
+          "value": 255,
+          "bits": [
+            "duration",
+            "start_delay",
+            "sample_period",
+            "gain",
+            "direction",
+            "envelope",
+            "type_specific",
+            "axis"
+          ],
+          "unknown_bits": 0
+        },
+        "definition": {
+          "kind": "spring",
+          "kind_id": 8,
+          "common": {
+            "duration_us": 4294967295,
+            "start_delay_us": 0,
+            "sample_period_us": 0,
+            "gain": 10000,
+            "direction": 10000,
+            "axis_identifier": 0,
+            "envelope": null
+          },
+          "offset": 0,
+          "positive_coefficient": 5000,
+          "negative_coefficient": -5000,
+          "positive_saturation": 10000,
+          "negative_saturation": 10000,
+          "dead_band": 0
+        },
+        "validate_only": false
+      },
+      "result": {
+        "broker_result": "ok",
+        "owner_session_id": 0,
+        "assigned_handle": 4
+      }
+    },
+    {
+      "index": 41,
+      "t_us": 0,
+      "op": "start_effect",
+      "args": {
+        "session_id": 1,
+        "handle": 4,
+        "iterations": 1,
+        "solo": false,
+        "restart": true
+      },
+      "result": {
+        "broker_result": "ok",
+        "owner_session_id": 1
+      }
+    },
+    {
+      "index": 42,
+      "t_us": 0,
+      "op": "render",
+      "args": {},
+      "output": {
+        "snapshot": {
+          "timestamp_us": 0,
+          "software_force": 0,
+          "active_effect_count": 1,
+          "condition_slot_mask": 2,
+          "unclamped_peak": 0,
+          "clipped_ticks": 0,
+          "rendered_ticks": 1
+        },
+        "stop_all_barrier": false,
+        "output_inhibited": false,
+        "condition_changes": [
+          {
+            "change": "start",
+            "slot": 1,
+            "handle": 4,
+            "definition": {
+              "kind": "spring",
+              "kind_id": 8,
+              "common": {
+                "duration_us": 4294967295,
+                "start_delay_us": 0,
+                "sample_period_us": 0,
+                "gain": 10000,
+                "direction": 10000,
+                "axis_identifier": 0,
+                "envelope": null
+              },
+              "offset": 0,
+              "positive_coefficient": 5000,
+              "negative_coefficient": -5000,
+              "positive_saturation": 10000,
+              "negative_saturation": 10000,
+              "dead_band": 0
+            }
+          }
+        ],
+        "has_active_effects": true,
+        "runtime_settings": {
+          "range_degrees": 900,
+          "master_gain": 10000,
+          "periodic_gain": 10000,
+          "spring_gain": 10000,
+          "damper_gain": 10000,
+          "friction_gain": 10000,
+          "boundary_force": 3000,
+          "idle_autocenter": 0
+        }
+      }
+    },
+    {
+      "index": 43,
+      "t_us": 0,
+      "op": "upsert_effect",
+      "args": {
+        "session_id": 1,
+        "handle": 4,
+        "update_mask": {
+          "value": 64,
+          "bits": [
+            "type_specific"
+          ],
+          "unknown_bits": 0
+        },
+        "definition": {
+          "kind": "spring",
+          "kind_id": 8,
+          "common": {
+            "duration_us": 4294967295,
+            "start_delay_us": 0,
+            "sample_period_us": 0,
+            "gain": 10000,
+            "direction": 10000,
+            "axis_identifier": 0,
+            "envelope": null
+          },
+          "offset": 0,
+          "positive_coefficient": 1000,
+          "negative_coefficient": -1000,
+          "positive_saturation": 2000,
+          "negative_saturation": 3000,
+          "dead_band": 0
+        },
+        "validate_only": false
+      },
+      "result": {
+        "broker_result": "ok",
+        "owner_session_id": 1,
+        "assigned_handle": 4
+      }
+    },
+    {
+      "index": 44,
+      "t_us": 0,
+      "op": "render",
+      "args": {},
+      "output": {
+        "snapshot": {
+          "timestamp_us": 0,
+          "software_force": 0,
+          "active_effect_count": 1,
+          "condition_slot_mask": 2,
+          "unclamped_peak": 0,
+          "clipped_ticks": 0,
+          "rendered_ticks": 2
+        },
+        "stop_all_barrier": false,
+        "output_inhibited": false,
+        "condition_changes": [
+          {
+            "change": "update",
+            "slot": 1,
+            "handle": 4,
+            "definition": {
+              "kind": "spring",
+              "kind_id": 8,
+              "common": {
+                "duration_us": 4294967295,
+                "start_delay_us": 0,
+                "sample_period_us": 0,
+                "gain": 10000,
+                "direction": 10000,
+                "axis_identifier": 0,
+                "envelope": null
+              },
+              "offset": 0,
+              "positive_coefficient": 1000,
+              "negative_coefficient": -1000,
+              "positive_saturation": 2000,
+              "negative_saturation": 3000,
+              "dead_band": 0
+            }
+          }
+        ],
+        "has_active_effects": true,
+        "runtime_settings": {
+          "range_degrees": 900,
+          "master_gain": 10000,
+          "periodic_gain": 10000,
+          "spring_gain": 10000,
+          "damper_gain": 10000,
+          "friction_gain": 10000,
+          "boundary_force": 3000,
+          "idle_autocenter": 0
+        }
+      }
+    },
+    {
+      "index": 45,
+      "t_us": 0,
+      "op": "upsert_effect",
+      "args": {
+        "session_id": 1,
+        "handle": 4,
+        "update_mask": {
+          "value": 24,
+          "bits": [
+            "gain",
+            "direction"
+          ],
+          "unknown_bits": 0
+        },
+        "definition": {
+          "kind": "spring",
+          "kind_id": 8,
+          "common": {
+            "duration_us": 4294967295,
+            "start_delay_us": 0,
+            "sample_period_us": 0,
+            "gain": 5000,
+            "direction": -10000,
+            "axis_identifier": 0,
+            "envelope": null
+          },
+          "offset": 0,
+          "positive_coefficient": 5000,
+          "negative_coefficient": -5000,
+          "positive_saturation": 10000,
+          "negative_saturation": 10000,
+          "dead_band": 0
+        },
+        "validate_only": false
+      },
+      "result": {
+        "broker_result": "ok",
+        "owner_session_id": 1,
+        "assigned_handle": 4
+      }
+    },
+    {
+      "index": 46,
+      "t_us": 0,
+      "op": "render",
+      "args": {},
+      "output": {
+        "snapshot": {
+          "timestamp_us": 0,
+          "software_force": 0,
+          "active_effect_count": 1,
+          "condition_slot_mask": 2,
+          "unclamped_peak": 0,
+          "clipped_ticks": 0,
+          "rendered_ticks": 3
+        },
+        "stop_all_barrier": false,
+        "output_inhibited": false,
+        "condition_changes": [
+          {
+            "change": "update",
+            "slot": 1,
+            "handle": 4,
+            "definition": {
+              "kind": "spring",
+              "kind_id": 8,
+              "common": {
+                "duration_us": 4294967295,
+                "start_delay_us": 0,
+                "sample_period_us": 0,
+                "gain": 10000,
+                "direction": 10000,
+                "axis_identifier": 0,
+                "envelope": null
+              },
+              "offset": 0,
+              "positive_coefficient": -500,
+              "negative_coefficient": 500,
+              "positive_saturation": 1000,
+              "negative_saturation": 1500,
+              "dead_band": 0
+            }
+          }
+        ],
+        "has_active_effects": true,
+        "runtime_settings": {
+          "range_degrees": 900,
+          "master_gain": 10000,
+          "periodic_gain": 10000,
+          "spring_gain": 10000,
+          "damper_gain": 10000,
+          "friction_gain": 10000,
+          "boundary_force": 3000,
+          "idle_autocenter": 0
+        }
+      }
+    },
+    {
+      "index": 47,
+      "t_us": 0,
+      "op": "query_effect",
+      "args": {
+        "session_id": 1,
+        "handle": 4
+      },
+      "result": {
+        "broker_result": "ok",
+        "owner_session_id": 1,
+        "state": "playing",
+        "state_value": 2,
+        "definition": {
+          "kind": "spring",
+          "kind_id": 8,
+          "common": {
+            "duration_us": 4294967295,
+            "start_delay_us": 0,
+            "sample_period_us": 0,
+            "gain": 5000,
+            "direction": -10000,
+            "axis_identifier": 0,
+            "envelope": null
+          },
+          "offset": 0,
+          "positive_coefficient": 1000,
+          "negative_coefficient": -1000,
+          "positive_saturation": 2000,
+          "negative_saturation": 3000,
+          "dead_band": 0
+        }
+      }
+    }
+  ]
+}

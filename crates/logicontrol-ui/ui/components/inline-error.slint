@@ -1,0 +1,32 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+// Inline validation or status message placed directly under the field or
+// button it refers to. Instantiate it conditionally
+// (`if text != "" : InlineError { ... }`) so it takes no space when empty.
+
+import { Theme } from "../theme.slint";
+import { MessageKind } from "../state.slint";
+import { Icon, KindGlyphs } from "primitives.slint";
+
+export component InlineError inherits HorizontalLayout {
+    in property <string> text;
+    in property <MessageKind> kind: MessageKind.error;
+    spacing: Theme.space-xs;
+    accessible-role: AccessibleRole.text;
+    accessible-label: text;
+
+    Icon {
+        glyph: KindGlyphs.glyph(root.kind);
+        size: 12px;
+        width: 14px;
+        color: KindGlyphs.foreground(root.kind);
+        vertical-alignment: top;
+    }
+    Text {
+        text: root.text;
+        horizontal-stretch: 1;
+        font-size: Theme.caption.size;
+        color: root.kind == MessageKind.error ? Theme.critical : (root.kind == MessageKind.success ? Theme.success : Theme.text-secondary);
+        wrap: word-wrap;
+    }
+}

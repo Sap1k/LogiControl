@@ -1,0 +1,47 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+[package]
+name = "logicontrol-ffb"
+description = "LogiControl DirectInput force-feedback provider (in-process COM server, x86 and x64)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+build = "build.rs"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+logicontrol-common = { workspace = true }
+logicontrol-protocol = { workspace = true }
+# The provider-pipe client behind `pipe::PipeBackend`.
+logicontrol-ipc = { workspace = true }
+windows = { workspace = true, features = [
+    "Win32_Foundation",
+    "Win32_Devices_HumanInterfaceDevice",
+    "Win32_System_Com",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Threading",
+] }
+# The `#[implement]` macro (re-exported as `windows::core::implement`) expands
+# to paths under `::windows_core`, so the crate must name it directly. Same
+# version the `windows` crate already pulls in; no new code in the graph.
+windows-core = { version = "0.62" }
+
+[dev-dependencies]
+# Test-only: reads the legacy fixtures. Never linked into the DLL.
+serde_json = { workspace = true }
+# Test-only: guard pages (VirtualAlloc/VirtualProtect) prove that hostile
+# inputs are rejected without reading past the caller's buffers.
+windows = { workspace = true, features = [
+    "Win32_System_Memory",
+    # The loader test lists this process's threads by name.
+    "Win32_System_Diagnostics_ToolHelp",
+] }
+# Test-only: scripted provider-pipe servers on unique instance names.
+logicontrol-ipc = { workspace = true, features = ["testing"] }
+
+[lints]
+workspace = true

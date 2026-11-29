@@ -1,0 +1,707 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+// State interface between the Rust state model and the Slint presentation.
+//
+// RULES
+//   * Rust owns every value. `in` properties are written only by Rust.
+//     `in-out` properties are written by Rust and also by a widget bound to
+//     them (check boxes, search boxes, expanders); Rust reads them back and is
+//     told about every user change through the matching callback.
+//   * Every user command is a callback. Slint never performs an action itself:
+//     it does not change pages, close dialogs, toggle settings or save. Rust
+//     handles the callback and writes the resulting state back.
+//   * List models are `[struct]` with a stable `key` string. Rust is expected
+//     to back them with `slint::VecModel` (or another `Model`) and update rows
+//     in place with `set_row_data`, `insert` and `remove`, matched by key. No
+//     component assumes a list is rebuilt, and callbacks pass the key rather
+//     than a row index.
+//   * Strings that come from Rust are already formatted and localised by Rust
+//     (`src/strings.rs`). Strings written in `.slint` go through `@tr`.
+//   * Every in-out property has a change callback (or is passed with a
+//     command), so Rust's state always knows what the widget shows; Rust
+//     writes a property only when its own value for it changes.
+//   * Rust side: `src/app.rs` wires every callback below to a `UiEvent`
+//     (`src/reduce.rs`); `src/present.rs` computes every `in` value.
+//
+// GLOBALS (each documented below)
+//   AppState          window chrome: navigation, header, emergency stop,
+//                     info bar, confirmation dialog, busy indicator
+//   OverviewState     Overview page
+//   WheelState        Wheel page, including the wheel-default tuning editor
+//   ProfilesState     Profiles page, profile editor, import preview dialog
+//   InputTestState    Input Test page, including the hold-to-run force test
+//   DiagnosticsState  Diagnostics page
+//   SettingsState     Settings page
+//   Helpers           pure helper callbacks implemented in Rust
+
+// ============================================================================
+// Shared enums and structs
+// ============================================================================
+
+export enum Page { overview, wheel, profiles, input-test, diagnostics, settings }
+
+// Severity of an info-bar message, inline status or diagnostic event. It is
+// always shown with an icon and text, never by colour alone.
+export enum MessageKind { info, success, warning, error }
+
+// Connection to the broker, as shown in the header and on the Overview page.
+export enum BrokerStatus {
+    // Trying to reach or start the broker.
+    starting,
+    // Connected.
+    running,
+    // Not running (never started, or stopped by the user).
+    stopped,
+    // LogiControl tried to start the broker and the process failed.
+    // OverviewState.launch-failure holds the details.
+    launch-failed,
+    // Was connected; the pipe broke. LogiControl keeps retrying.
+    connection-lost,
+    // A broker answers but cannot be used: incompatible protocol version or
+    // a pipe owned by another account. OverviewState.status-detail says which.
+    incompatible,
+}
+
+// What a page that depends on a wheel should show.
+export enum ContentState {
+    broker-stopped,
+    loading,
+    no-wheel,
+    ready,
+}
+
+// Which tuning editor a callback refers to.
+export enum TuningTarget { wheel-default, profile }
+
+export enum TuningField {
+    range-degrees,
+    master-percent,
+    idle-centering-percent,
+    soft-stop-percent,
+    periodic-percent,
+    spring-percent,
+    damper-percent,
+    friction-percent,
+}
+
+export enum ForceDirection { left, right }
+
+export enum ImportAction { add, replace, skip, reject }
+
+export enum ImportPolicy { skip, replace }
+
+export enum SeverityFilter { all, warnings-and-errors, errors-only }
+
+export enum ThemeMode { system, light, dark }
+
+// A message in the dismissible info bar area under the header.
+export struct InfoMessage {
+    // Stable identity; passed back by AppState.dismiss-message.
+    key: string,
+    kind: MessageKind,
+    title: string,
+    text: string,
+    // When non-empty an action button with this label is shown; clicking it
+    // calls AppState.message-action(key).
+    action-label: string,
+}
+
+// The in-window confirmation dialog. Rust opens it by setting `open: true`
+// and closes it (after a choice or programmatically) by setting `open: false`.
+export struct ConfirmRequest {
+    open: bool,
+    // Identifies what is being confirmed; echoed back in the callbacks.
+    token: string,
+    title: string,
+    message: string,
+    accept-label: string,
+    // Optional third button between accept and cancel ("Discard" in the
+    // unsaved-changes prompt); hidden when empty. Clicking it calls
+    // AppState.confirm-alternate(token).
+    alternate-label: string,
+    cancel-label: string,
+    // Shows the accept button in the danger style.
+    destructive: bool,
+}
+
+// A label/value row (technical details, counters).
+export struct DetailRow {
+    label: string,
+    value: string,
+}
+
+// ============================================================================
+// AppState: window chrome
+// ============================================================================
+export global AppState {
+    // Page shown. Rust sets it in response to `navigate` (so Rust can stop a
+    // running force test or ask about unsaved changes first).
+    in property <Page> current-page: Page.overview;
+    // Requested page change from the navigation rail or an in-page link.
+    callback navigate(page: Page);
+
+    // Header. `status-text` e.g. "Driving Force GT is ready";
+    // `active-profile-text` is the already-formatted "Active profile: ...".
+    in property <BrokerStatus> broker-status: BrokerStatus.starting;
+    in property <string> status-text;
+    in property <MessageKind> status-kind: MessageKind.info;
+    in property <string> active-profile-text;
+
+    // Emergency stop. While latched the header button becomes "Reset
+    // Emergency Stop". The Emergency stop button is always available (it is
+    // harmless without a broker); `emergency-stop-available` is false only
+    // for the Reset button while the broker is unreachable.
+    in property <bool> emergency-stop-latched;
+    in property <bool> emergency-stop-available: true;
+    callback emergency-stop();
+    // Rust answers by opening the confirmation dialog; the actual reset is
+    // sent only from `confirm-accepted("reset-emergency-stop")`.
+    callback reset-emergency-stop-requested();
+
+    // Info bar under the header. Newest first. Rust removes rows on dismiss
+    // or after a timeout.
+    in property <[InfoMessage]> messages;
+    callback dismiss-message(key: string);
+    callback message-action(key: string);
+
+    // Confirmation dialog (modal overlay inside the window).
+    in property <ConfirmRequest> confirm;
+    // Rust ignores a token that is not the open dialog's (stale or duplicate).
+    callback confirm-accepted(token: string);
+    callback confirm-alternate(token: string);
+    callback confirm-cancelled(token: string);
+
+    // A request is in flight; shows a thin progress line under the header.
+    in property <bool> busy;
+
+    // Navigation rail: compact (icons only) when the window is narrow or
+    // when the user collapses it. in-out: the rail's toggle writes it.
+    in-out property <bool> nav-collapsed;
+    callback nav-collapsed-changed(collapsed: bool);
+
+    // Copy a string to the clipboard (paths, device paths). Rust performs it
+    // and normally posts a short success message.
+    callback copy-text(text: string);
+    // Open a URL in the default browser.
+    callback open-link(url: string);
+
+    // Window icon (the application icon at the window's DPI; empty in tests).
+    in property <image> app-icon;
+    // Non-empty while the running broker has the experimental soft stop off:
+    // shown next to the soft-stop controls of both tuning editors.
+    in property <string> soft-stop-note;
+}
+
+// ============================================================================
+// ProviderState: the DirectInput force-feedback provider
+// ============================================================================
+
+export enum ProviderStatus {
+    // First status read not finished.
+    checking,
+    // Nothing registered: the Overview leads with the install card.
+    not-installed,
+    installed,
+    // Ours, but changed or moved: Repair.
+    needs-repair,
+    // Another provider is registered: Replace (after confirmation).
+    foreign,
+    // The status could not be read: the reason and Retry.
+    unknown,
+}
+
+// A label/value line (per architecture, per wheel) or, with an empty label,
+// a sentence (reasons, setup messages). Keyed.
+export struct ProviderLine {
+    key: string,
+    label: string,
+    value: string,
+    // Shown with a success glyph instead of a neutral one.
+    ok: bool,
+}
+
+export global ProviderState {
+    in property <ProviderStatus> status: ProviderStatus.checking;
+    // Plain headline and one or two sentences (already formatted).
+    in property <string> title;
+    in property <string> detail;
+    // The card is shown first on the Overview (not installed, repair,
+    // foreign, unknown); when installed it is a quiet row further down.
+    in property <bool> leads;
+    // Details on demand: 64-bit and 32-bit games, then each wheel model.
+    in property <[ProviderLine]> lines;
+    // Why repair is needed, what is registered, or the read error.
+    in property <[ProviderLine]> reasons;
+    // A setup action is running (all action buttons disabled).
+    in property <bool> busy;
+    in property <string> busy-text;
+    in property <bool> can-install;
+    in property <bool> can-repair;
+    in property <bool> can-replace;
+    in property <bool> can-uninstall;
+    in property <bool> can-retry;
+    // What the last setup run reported (details expander); empty title = none.
+    in property <string> result-title;
+    in property <[ProviderLine]> result-lines;
+    in-out property <bool> details-expanded;
+    callback details-expanded-changed(expanded: bool);
+    // Each opens a confirmation first (Rust side).
+    callback install();
+    callback repair();
+    callback replace();
+    callback uninstall();
+    callback retry();
+}
+
+// ============================================================================
+// OverviewState
+// ============================================================================
+
+// Shown when BrokerStatus is launch-failed.
+export struct LaunchFailure {
+    executable-path: string,
+    // Formatted, e.g. "0xC0000135" or "1"; empty when the process never ran.
+    exit-code: string,
+    error-text: string,
+}
+
+export struct SessionInfo {
+    // e.g. "Assetto Corsa" or "No game is using force feedback".
+    application: string,
+    // e.g. "Assetto Corsa (custom)" or "Wheel default".
+    profile: string,
+    // Formatted, e.g. "900°".
+    steering-range: string,
+    // Formatted, e.g. "85%".
+    overall-strength: string,
+    // True while a game holds force feedback.
+    game-active: bool,
+}
+
+export global OverviewState {
+    in property <string> status-title;
+    in property <string> status-detail;
+    in property <MessageKind> status-kind: MessageKind.info;
+    in property <LaunchFailure> launch-failure;
+    in property <SessionInfo> session;
+    // Selection mode, e.g. automatic: true + "Driving Force GT".
+    in property <bool> selection-automatic: true;
+    in property <string> active-wheel-name;
+    in property <string> selection-detail;
+
+    callback start-broker();
+    callback retry-launch();
+    callback refresh();
+}
+
+// ============================================================================
+// WheelState
+// ============================================================================
+
+export struct WheelRow {
+    // ConfigurationId as a string; stable.
+    key: string,
+    display-name: string,
+    // e.g. "Connected, ready", "Saved, not connected", "Switching mode".
+    status-text: string,
+    status-kind: MessageKind,
+    connected: bool,
+    ready: bool,
+    // The wheel LogiControl currently drives (Overview.is_selected).
+    active: bool,
+    // Identity conflict: this connection matches more than one saved wheel.
+    identity-conflict: bool,
+    // Technical details, already formatted ("0xC29A", "1326", "16 bytes").
+    model-name: string,
+    presented-pid: string,
+    revision: string,
+    driver-service: string,
+    driver-provider: string,
+    driver-inf: string,
+    input-report: string,
+    output-report: string,
+    feature-report: string,
+    device-path: string,
+}
+
+// Values shown by a tuning editor (percentages 0..=100, range in degrees).
+export struct TuningValues {
+    range-degrees: int,
+    master-percent: int,
+    idle-centering-percent: int,
+    soft-stop-enabled: bool,
+    soft-stop-percent: int,
+    periodic-percent: int,
+    spring-percent: int,
+    damper-percent: int,
+    friction-percent: int,
+}
+
+// Range limits of the wheel being edited. `discrete-ranges` non-empty means
+// the wheel supports only those ranges (Driving Force Pro: [200, 900]) and
+// the editor shows a segmented control instead of a slider.
+export struct TuningLimits {
+    range-min: int,
+    range-max: int,
+    range-step: int,
+    // At most four entries.
+    discrete-ranges: [int],
+    // Formatted labels for discrete-ranges, same order ("200°", "900°").
+    discrete-labels: [string],
+}
+
+// Save-area state of a tuning editor.
+export struct EditorStatus {
+    // Editing allowed (broker running, wheel present or saved).
+    enabled: bool,
+    // There are unsaved edits.
+    dirty: bool,
+    // Saving now; buttons disabled.
+    busy: bool,
+    // "Save and apply" when the edited settings are live, otherwise "Save".
+    apply-on-save: bool,
+    // Validation passed; Save enabled when also dirty.
+    can-save: bool,
+    // e.g. "Saved at 14:02" after a save; cleared on the next edit.
+    saved-text: string,
+    // Inline error for the whole editor (broker rejected the save).
+    error-text: string,
+}
+
+export global WheelState {
+    in property <ContentState> content-state: ContentState.loading;
+    // Connected and saved wheels. Keyed by `key`.
+    in property <[WheelRow]> wheels;
+    // Row index of the wheel being edited on this page (-1 when none). This
+    // is independent of which wheel is active.
+    in property <int> edited-index: -1;
+    // True when the edited wheel is also the active one.
+    in property <bool> edited-is-active;
+    in property <bool> selection-automatic: true;
+    // "Remove saved wheel" is enabled only for a disconnected saved wheel;
+    // `remove-hint` explains why when it is not.
+    in property <bool> can-remove;
+    in property <string> remove-hint;
+    in property <string> identity-warning;
+    in-out property <bool> details-expanded;
+    callback details-expanded-changed(expanded: bool);
+
+    // Wheel default tuning editor.
+    in property <TuningValues> tuning;
+    in property <TuningLimits> limits;
+    in property <EditorStatus> editor;
+    // Shared with ProfilesState.advanced-expanded and persisted.
+    in-out property <bool> advanced-expanded;
+    callback advanced-expanded-changed(expanded: bool);
+
+    // Changes the wheel being edited (asks about unsaved changes first).
+    callback edit-wheel(key: string);
+    callback use-this-wheel(key: string);
+    callback use-automatic-selection();
+    callback remove-saved-wheel(key: string);
+    callback start-broker();
+}
+
+// ============================================================================
+// TuningActions: commands from both tuning editors
+// ============================================================================
+// The wheel-default editor (WheelState.tuning/limits/editor) and the profile
+// editor (ProfilesState.tuning/limits/editor-status) share these callbacks;
+// `target` says which one. Rust validates the value, updates the matching
+// TuningValues, sets EditorStatus.dirty and runs Validate/Save on request.
+export global TuningActions {
+    callback value-changed(target: TuningTarget, field: TuningField, value: int);
+    callback soft-stop-toggled(target: TuningTarget, enabled: bool);
+    callback save(target: TuningTarget);
+    callback revert(target: TuningTarget);
+}
+
+// ============================================================================
+// ProfilesState
+// ============================================================================
+
+export struct ProfileRow {
+    // Profile UUID as a string; empty for the new, unsaved profile (listed
+    // last while it is open in the editor).
+    key: string,
+    name: string,
+    publisher: string,
+    // One or two letters used as the icon placeholder until icons are
+    // extracted off the UI thread.
+    monogram: string,
+    // The executable's icon (filled in by the glue from its icon cache) and
+    // whether there is one; otherwise the monogram is shown.
+    icon: image,
+    has-icon: bool,
+    // Executable path the icon is looked up by (not shown).
+    icon-key: string,
+    // Unsaved changes (shows a dot in the list).
+    dirty: bool,
+    // The profile that is active in the current driving session.
+    active: bool,
+}
+
+// Profile editor fields. The tuning part lives in ProfilesState.tuning.
+export struct ProfileEditor {
+    // A profile is being edited (false: empty state in the editor pane).
+    open: bool,
+    // New profile that has never been saved.
+    is-new: bool,
+    name: string,
+    // Inline validation, e.g. "Use at most 128 characters."; empty when valid.
+    name-error: string,
+    executable-path: string,
+    // e.g. "Another profile already uses this executable."
+    executable-error: string,
+    product-name: string,
+    publisher: string,
+    monogram: string,
+}
+
+export struct RecentAppRow {
+    // Normalised executable path; stable.
+    key: string,
+    product-name: string,
+    publisher: string,
+    executable-name: string,
+    // Formatted, e.g. "Today 13:40".
+    last-seen: string,
+    monogram: string,
+    // As in ProfileRow.
+    icon: image,
+    has-icon: bool,
+    icon-key: string,
+    // A profile already exists for this executable.
+    has-profile: bool,
+}
+
+export struct ImportEntryRow {
+    key: string,
+    name: string,
+    executable: string,
+    action: ImportAction,
+    // Why (for skip, replace and reject), already formatted.
+    reason: string,
+}
+
+export struct ImportPreview {
+    open: bool,
+    // e.g. "profiles-g27.json"
+    file-name: string,
+    policy: ImportPolicy,
+    // e.g. "2 to add, 1 to replace, 1 rejected"
+    summary: string,
+    // False when any entry is rejected (import is all-or-nothing).
+    can-import: bool,
+    busy: bool,
+}
+
+export global ProfilesState {
+    in property <ContentState> content-state: ContentState.loading;
+    // Wheel selector (names of saved and connected wheels, same order as
+    // WheelState.wheels) and the selected index.
+    in property <[string]> wheel-names;
+    in property <int> wheel-index: -1;
+    // e.g. "Each profile applies to a game on this wheel." or the
+    // disconnected-wheel note.
+    in property <string> wheel-detail;
+    callback wheel-selected(index: int);
+
+    in property <[ProfileRow]> profiles;
+    // Row index of the profile open in the editor (-1 none).
+    in property <int> selected-index: -1;
+    in property <ProfileEditor> editor;
+    in property <TuningValues> tuning;
+    in property <TuningLimits> limits;
+    in property <EditorStatus> editor-status;
+    in-out property <bool> advanced-expanded;
+    callback advanced-expanded-changed(expanded: bool);
+
+    // Recently detected games: ONE searchable list. Rust filters the model
+    // in response to `recent-search-changed`.
+    in property <[RecentAppRow]> recent-apps;
+    in-out property <string> recent-search;
+    in property <int> recent-selected-index: -1;
+    callback recent-search-changed(text: string);
+    callback recent-selected(key: string);
+    callback add-recent-app(key: string);
+
+    // Export option that belongs only to Export.
+    in-out property <bool> export-include-paths;
+    callback export-include-paths-changed(include: bool);
+
+    callback new-profile();
+    callback import-profiles();
+    callback export-profiles(include-paths: bool);
+    callback select-profile(key: string);
+    callback name-edited(text: string);
+    callback browse-executable();
+    // Save and Revert of the whole profile (name, executable and tuning)
+    // arrive as TuningActions.save(TuningTarget.profile) / revert(...).
+    // Duplicate opens the executable picker first (Rust side).
+    callback duplicate-profile();
+    // Rust confirms through AppState.confirm before deleting.
+    callback delete-profile();
+
+    // Import preview dialog.
+    in property <ImportPreview> import-preview;
+    in property <[ImportEntryRow]> import-entries;
+    callback import-policy-changed(policy: ImportPolicy);
+    callback import-confirm();
+    callback import-cancel();
+    callback start-broker();
+}
+
+// ============================================================================
+// InputTestState
+// ============================================================================
+
+export struct AxisRow {
+    key: string,
+    name: string,
+    // 0.0 ..= 1.0
+    normalized: float,
+    // Formatted, e.g. "48.7%".
+    percent-text: string,
+    // Raw values table.
+    usage: string,
+    raw: string,
+    logical-min: string,
+    logical-max: string,
+    // Shown as a percentage bar (false for a hat switch, which reports a
+    // direction code; it is listed only in the raw values table).
+    bar: bool,
+}
+
+export struct ButtonTile {
+    // One-based HID button number.
+    number: int,
+    pressed: bool,
+}
+
+export global InputTestState {
+    in property <ContentState> content-state: ContentState.loading;
+    in property <string> hint;
+    // Steering angle in degrees within the active range (negative = left).
+    in property <float> steering-degrees;
+    // Formatted, e.g. "-123.4°", and the range it is relative to "of 900°".
+    in property <string> steering-text;
+    in property <string> steering-range-text;
+    in property <[AxisRow]> axes;
+    in property <[ButtonTile]> buttons;
+    in property <string> observed-range;
+    in-out property <bool> raw-expanded;
+    callback raw-expanded-changed(expanded: bool);
+    callback reset-observations();
+
+    // Force-feedback direction test (hold to run).
+    // `force-target` names the exact wheel the test will drive, e.g.
+    // "Driving Force GT, VID 046D, PID C29A, revision 1326".
+    in property <string> force-target;
+    in property <bool> force-test-enabled;
+    // Why the test is disabled (game connected, emergency stop, no wheel).
+    in property <string> force-test-disabled-reason;
+    // Incrementing this forces both hold buttons back to released (they then
+    // emit force-test-pressed(dir, false) if they were held).
+    in property <int> force-release-epoch;
+    // Direction currently held, for the status line ("" when none).
+    in property <string> force-status-text;
+    // Why the last hold ended unexpectedly (error reply, late reply, no
+    // answer); "" otherwise. There is no automatic retry: press again.
+    in property <string> force-error;
+    // Emitted by the hold-to-run buttons: true on press, false on any
+    // release (pointer up/cancel/exit, Space up, focus or window loss,
+    // disabling, forced release). Rust renews the broker lease every 100 ms
+    // while pressed and stops on false.
+    callback force-test-pressed(direction: ForceDirection, pressed: bool);
+}
+
+// ============================================================================
+// DiagnosticsState
+// ============================================================================
+
+export struct EventRow {
+    key: string,
+    // Formatted local time.
+    time: string,
+    severity: MessageKind,
+    // "Info", "Warning", "Error" (localised).
+    severity-text: string,
+    area: string,
+    message: string,
+}
+
+export global DiagnosticsState {
+    in property <string> health-title;
+    in property <string> health-detail;
+    in property <MessageKind> health-kind: MessageKind.info;
+    in property <[DetailRow]> health-details;
+    in property <[DetailRow]> counters;
+    in-out property <bool> counters-expanded;
+    callback counters-expanded-changed(expanded: bool);
+
+    // Separate from ProfilesState.export-include-paths; persisted.
+    in-out property <bool> bundle-include-private;
+    callback bundle-include-private-changed(include: bool);
+    callback export-support-bundle(include-private: bool);
+
+    in property <[EventRow]> events;
+    in property <string> events-summary;
+    in-out property <SeverityFilter> severity-filter: SeverityFilter.all;
+    callback severity-filter-changed(filter: SeverityFilter);
+    callback refresh();
+}
+
+// ============================================================================
+// SettingsState
+// ============================================================================
+
+export global SettingsState {
+    in-out property <bool> launch-at-sign-in;
+    callback launch-at-sign-in-changed(enabled: bool);
+    // Error from writing the startup registration, shown inline.
+    in property <string> launch-at-sign-in-error;
+
+    in property <bool> broker-running;
+    in property <string> broker-detail;
+    callback start-broker();
+    callback stop-broker();
+
+    in-out property <bool> stop-broker-on-exit-only-if-started: true;
+    callback stop-broker-on-exit-changed(only-if-started: bool);
+
+    in-out property <ThemeMode> theme-mode: ThemeMode.system;
+    callback theme-mode-changed(mode: ThemeMode);
+
+    // "Enable experimental soft stop" (preference; applies when LogiControl
+    // starts the broker).
+    in-out property <bool> enable-soft-stop;
+    callback enable-soft-stop-changed(enabled: bool);
+
+    in property <string> version-text;
+    in property <string> license-text;
+    in property <string> project-url;
+    in property <string> issues-url;
+}
+
+// ============================================================================
+// Helpers: pure callbacks implemented in Rust
+// ============================================================================
+
+// Result of parsing a numeric entry.
+export struct ParsedNumber {
+    ok: bool,
+    // Clamped and snapped value when ok.
+    value: int,
+    // Inline message when not ok, e.g. "Enter a whole number from 40 to 900."
+    error: string,
+}
+
+export global Helpers {
+    // Parses the text of a numeric entry (an optional unit suffix such as
+    // "%" or "°" is accepted). Rust: `numeric::parse_entry`.
+    pure callback parse-number(text: string, minimum: int, maximum: int, step: int, suffix: string) -> ParsedNumber;
+    // Snaps a slider position to the step grid and clamps it.
+    // Rust: `numeric::snap`.
+    pure callback snap(value: float, minimum: int, maximum: int, step: int) -> int;
+}

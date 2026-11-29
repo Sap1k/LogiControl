@@ -1,0 +1,12 @@
+; SPDX-License-Identifier: MIT
+; Adapted from DFGT Control commit 426d7007a1d40e4d2de5c5873959620f9066ec1c
+; (via native/LogiControl.Ffb/src/LogiControlFfb.def).
+;
+; COM looks these two entry points up by their plain names. On
+; i686-pc-windows-msvc an `extern "system"` function is a __stdcall symbol
+; decorated as `_DllGetClassObject@12`; listing the undecorated name here makes
+; link.exe export it under the plain name. build.rs passes this file with
+; /DEF for the cdylib only, on both targets.
+EXPORTS
+    DllCanUnloadNow PRIVATE
+    DllGetClassObject PRIVATE

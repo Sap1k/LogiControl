@@ -1,0 +1,85 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+// Steering gauge: a ring with a spoke that rotates with the wheel angle and
+// a numeric readout. The spoke is drawn as a Path from computed endpoints,
+// so it renders identically with the femtovg and software renderers.
+//
+// `degrees` is the wheel angle within the active range (negative = left).
+// The spoke shows the true wheel angle, so a 900° wheel turned 450° left
+// shows the spoke pointing down-left after more than one turn.
+
+import { Theme } from "../theme.slint";
+
+export component SteeringGauge inherits VerticalLayout {
+    in property <float> degrees;
+    in property <string> readout;
+    in property <string> caption;
+    in property <length> size: 176px;
+    in property <bool> active: true;
+
+    spacing: Theme.space-s;
+    alignment: start;
+
+    HorizontalLayout {
+        alignment: center;
+        Rectangle {
+            width: root.size;
+            height: root.size;
+            accessible-role: AccessibleRole.text;
+            accessible-label: root.readout;
+
+            // Ring.
+            Rectangle {
+                border-radius: self.width / 2;
+                border-width: 10px;
+                border-color: Theme.divider;
+                background: transparent;
+            }
+            // Spokes (left, right and bottom, rotating with the wheel).
+            for offset in [90, 270, 180] : Path {
+                property <angle> a: (root.degrees + offset) * 1deg;
+                width: 100%;
+                height: 100%;
+                viewbox-width: 100;
+                viewbox-height: 100;
+                stroke: Theme.text-tertiary;
+                stroke-width: 6px;
+                MoveTo { x: 50; y: 50; }
+                LineTo { x: 50 + 42 * sin(a); y: 50 - 42 * cos(a); }
+            }
+            // Top-dead-centre marker spoke in the accent colour.
+            Path {
+                property <angle> a: root.degrees * 1deg;
+                width: 100%;
+                height: 100%;
+                viewbox-width: 100;
+                viewbox-height: 100;
+                stroke: root.active ? Theme.accent : Theme.text-disabled;
+                stroke-width: 8px;
+                MoveTo { x: 50; y: 50; }
+                LineTo { x: 50 + 44 * sin(a); y: 50 - 44 * cos(a); }
+            }
+            // Hub.
+            Rectangle {
+                width: 36px;
+                height: 36px;
+                border-radius: 18px;
+                background: root.active ? Theme.accent : Theme.text-disabled;
+            }
+        }
+    }
+
+    Text {
+        text: root.readout;
+        font-size: Theme.title.size;
+        font-weight: Theme.title.weight;
+        color: Theme.text-primary;
+        horizontal-alignment: center;
+    }
+    if root.caption != "" : Text {
+        text: root.caption;
+        font-size: Theme.caption.size;
+        color: Theme.text-secondary;
+        horizontal-alignment: center;
+    }
+}

@@ -1,0 +1,1409 @@
+{
+  "name": "engine_pause_actuators_range_lock",
+  "description": "EffectEngine-level Pause (time frozen at pausedAt, conditions deactivated, output 0), Continue (start times shifted by pause duration), actuators off/on (output 0, conditions stopped/restarted), StopAll/Reset barriers, and the engine's own range-lock (ObserveSteeringPosition) boundary force.",
+  "target": "effect_engine",
+  "config": {},
+  "steps": [
+    {
+      "index": 0,
+      "t_us": 0,
+      "op": "upsert",
+      "args": {
+        "handle": 0,
+        "definition": {
+          "kind": "ramp",
+          "kind_id": 2,
+          "common": {
+            "duration_us": 100000,
+            "start_delay_us": 0,
+            "sample_period_us": 0,
+            "gain": 10000,
+            "direction": 10000,
+            "axis_identifier": 0,
+            "envelope": null
+          },
+          "start": 0,
+          "end": 10000
+        },
+        "validate_only": false
+      },
+      "result": {
+        "engine_result": "ok",
+        "assigned_handle": 1
+      }
+    },
+    {
+      "index": 1,
+      "t_us": 0,
+      "op": "upsert",
+      "args": {
+        "handle": 0,
+        "definition": {
+          "kind": "spring",
+          "kind_id": 8,
+          "common": {
+            "duration_us": 4294967295,
+            "start_delay_us": 0,
+            "sample_period_us": 0,
+            "gain": 10000,
+            "direction": 10000,
+            "axis_identifier": 0,
+            "envelope": null
+          },
+          "offset": 0,
+          "positive_coefficient": 5000,
+          "negative_coefficient": -5000,
+          "positive_saturation": 10000,
+          "negative_saturation": 10000,
+          "dead_band": 0
+        },
+        "validate_only": false
+      },
+      "result": {
+        "engine_result": "ok",
+        "assigned_handle": 2
+      }
+    },
+    {
+      "index": 2,
+      "t_us": 0,
+      "op": "upsert",
+      "args": {
+        "handle": 0,
+        "definition": {
+          "kind": "constant",
+          "kind_id": 1,
+          "common": {
+            "duration_us": 4294967295,
+            "start_delay_us": 30000,
+            "sample_period_us": 0,
+            "gain": 10000,
+            "direction": 10000,
+            "axis_identifier": 0,
+            "envelope": null
+          },
+          "magnitude": 500
+        },
+        "validate_only": false
+      },
+      "result": {
+        "engine_result": "ok",
+        "assigned_handle": 3
+      }
+    },
+    {
+      "index": 3,
+      "t_us": 0,
+      "op": "start",
+      "args": {
+        "handle": 1,
+        "iterations": 1,
+        "solo": false,
+        "restart": true
+      },
+      "result": {
+        "engine_result": "ok"
+      }
+    },
+    {
+      "index": 4,
+      "t_us": 0,
+      "op": "start",
+      "args": {
+        "handle": 2,
+        "iterations": 1,
+        "solo": false,
+        "restart": true
+      },
+      "result": {
+        "engine_result": "ok"
+      }
+    },
+    {
+      "index": 5,
+      "t_us": 0,
+      "op": "start",
+      "args": {
+        "handle": 3,
+        "iterations": 1,
+        "solo": false,
+        "restart": true
+      },
+      "result": {
+        "engine_result": "ok"
+      }
+    },
+    {
+      "index": 6,
+      "t_us": 20000,
+      "op": "render",
+      "args": {},
+      "output": {
+        "snapshot": {
+          "timestamp_us": 20000,
+          "software_force": 2000,
+          "active_effect_count": 3,
+          "condition_slot_mask": 2,
+          "unclamped_peak": 2000,
+          "clipped_ticks": 0,
+          "rendered_ticks": 1
+        },
+        "stop_all_barrier": false,
+        "output_inhibited": false,
+        "condition_changes": [
+          {
+            "change": "start",
+            "slot": 1,
+            "handle": 2,
+            "definition": {
+              "kind": "spring",
+              "kind_id": 8,
+              "common": {
+                "duration_us": 4294967295,
+                "start_delay_us": 0,
+                "sample_period_us": 0,
+                "gain": 10000,
+                "direction": 10000,
+                "axis_identifier": 0,
+                "envelope": null
+              },
+              "offset": 0,
+              "positive_coefficient": 5000,
+              "negative_coefficient": -5000,
+              "positive_saturation": 10000,
+              "negative_saturation": 10000,
+              "dead_band": 0
+            }
+          }
+        ],
+        "has_active_effects": true,
+        "runtime_settings": {
+          "range_degrees": 900,
+          "master_gain": 10000,
+          "periodic_gain": 10000,
+          "spring_gain": 10000,
+          "damper_gain": 10000,
+          "friction_gain": 10000,
+          "boundary_force": 3000,
+          "idle_autocenter": 0
+        }
+      }
+    },
+    {
+      "index": 7,
+      "t_us": 20000,
+      "op": "pause",
+      "args": {},
+      "result": {}
+    },
+    {
+      "index": 8,
+      "t_us": 20000,
+      "op": "pause",
+      "args": {},
+      "result": {}
+    },
+    {
+      "index": 9,
+      "t_us": 20000,
+      "op": "render",
+      "args": {},
+      "output": {
+        "snapshot": {
+          "timestamp_us": 20000,
+          "software_force": 0,
+          "active_effect_count": 3,
+          "condition_slot_mask": 2,
+          "unclamped_peak": 2000,
+          "clipped_ticks": 0,
+          "rendered_ticks": 2
+        },
+        "stop_all_barrier": false,
+        "output_inhibited": false,
+        "condition_changes": [
+          {
+            "change": "stop",
+            "slot": 1,
+            "handle": 2,
+            "definition": null
+          }
+        ],
+        "has_active_effects": true,
+        "runtime_settings": {
+          "range_degrees": 900,
+          "master_gain": 10000,
+          "periodic_gain": 10000,
+          "spring_gain": 10000,
+          "damper_gain": 10000,
+          "friction_gain": 10000,
+          "boundary_force": 3000,
+          "idle_autocenter": 0
+        }
+      }
+    },
+    {
+      "index": 10,
+      "t_us": 50000,
+      "op": "render",
+      "args": {},
+      "output": {
+        "snapshot": {
+          "timestamp_us": 20000,
+          "software_force": 0,
+          "active_effect_count": 3,
+          "condition_slot_mask": 2,
+          "unclamped_peak": 2000,
+          "clipped_ticks": 0,
+          "rendered_ticks": 3
+        },
+        "stop_all_barrier": false,
+        "output_inhibited": false,
+        "condition_changes": [],
+        "has_active_effects": true,
+        "runtime_settings": {
+          "range_degrees": 900,
+          "master_gain": 10000,
+          "periodic_gain": 10000,
+          "spring_gain": 10000,
+          "damper_gain": 10000,
+          "friction_gain": 10000,
+          "boundary_force": 3000,
+          "idle_autocenter": 0
+        }
+      }
+    },
+    {
+      "index": 11,
+      "t_us": 50000,
+      "op": "query",
+      "args": {
+        "handle": 1
+      },
+      "result": {
+        "found": true,
+        "state": "paused",
+        "definition": {
+          "kind": "ramp",
+          "kind_id": 2,
+          "common": {
+            "duration_us": 100000,
+            "start_delay_us": 0,
+            "sample_period_us": 0,
+            "gain": 10000,
+            "direction": 10000,
+            "axis_identifier": 0,
+            "envelope": null
+          },
+          "start": 0,
+          "end": 10000
+        },
+        "downloaded_effect_count": 3,
+        "is_paused": true,
+        "actuators_enabled": true
+      }
+    },
+    {
+      "index": 12,
+      "t_us": 50000,
+      "op": "query",
+      "args": {
+        "handle": 3
+      },
+      "result": {
+        "found": true,
+        "state": "paused",
+        "definition": {
+          "kind": "constant",
+          "kind_id": 1,
+          "common": {
+            "duration_us": 4294967295,
+            "start_delay_us": 30000,
+            "sample_period_us": 0,
+            "gain": 10000,
+            "direction": 10000,
+            "axis_identifier": 0,
+            "envelope": null
+          },
+          "magnitude": 500
+        },
+        "downloaded_effect_count": 3,
+        "is_paused": true,
+        "actuators_enabled": true
+      }
+    },
+    {
+      "index": 13,
+      "t_us": 50000,
+      "op": "continue",
+      "args": {},
+      "result": {}
+    },
+    {
+      "index": 14,
+      "t_us": 50000,
+      "op": "continue",
+      "args": {},
+      "result": {}
+    },
+    {
+      "index": 15,
+      "t_us": 50000,
+      "op": "render",
+      "args": {},
+      "output": {
+        "snapshot": {
+          "timestamp_us": 50000,
+          "software_force": 2000,
+          "active_effect_count": 3,
+          "condition_slot_mask": 2,
+          "unclamped_peak": 2000,
+          "clipped_ticks": 0,
+          "rendered_ticks": 4
+        },
+        "stop_all_barrier": false,
+        "output_inhibited": false,
+        "condition_changes": [
+          {
+            "change": "start",
+            "slot": 1,
+            "handle": 2,
+            "definition": {
+              "kind": "spring",
+              "kind_id": 8,
+              "common": {
+                "duration_us": 4294967295,
+                "start_delay_us": 0,
+                "sample_period_us": 0,
+                "gain": 10000,
+                "direction": 10000,
+                "axis_identifier": 0,
+                "envelope": null
+              },
+              "offset": 0,
+              "positive_coefficient": 5000,
+              "negative_coefficient": -5000,
+              "positive_saturation": 10000,
+              "negative_saturation": 10000,
+              "dead_band": 0
+            }
+          }
+        ],
+        "has_active_effects": true,
+        "runtime_settings": {
+          "range_degrees": 900,
+          "master_gain": 10000,
+          "periodic_gain": 10000,
+          "spring_gain": 10000,
+          "damper_gain": 10000,
+          "friction_gain": 10000,
+          "boundary_force": 3000,
+          "idle_autocenter": 0
+        }
+      }
+    },
+    {
+      "index": 16,
+      "t_us": 60000,
+      "op": "render",
+      "args": {},
+      "output": {
+        "snapshot": {
+          "timestamp_us": 60000,
+          "software_force": 3500,
+          "active_effect_count": 3,
+          "condition_slot_mask": 2,
+          "unclamped_peak": 3500,
+          "clipped_ticks": 0,
+          "rendered_ticks": 5
+        },
+        "stop_all_barrier": false,
+        "output_inhibited": false,
+        "condition_changes": [],
+        "has_active_effects": true,
+        "runtime_settings": {
+          "range_degrees": 900,
+          "master_gain": 10000,
+          "periodic_gain": 10000,
+          "spring_gain": 10000,
+          "damper_gain": 10000,
+          "friction_gain": 10000,
+          "boundary_force": 3000,
+          "idle_autocenter": 0
+        }
+      }
+    },
+    {
+      "index": 17,
+      "t_us": 60000,
+      "op": "set_actuators_enabled",
+      "args": {
+        "enabled": false
+      },
+      "result": {}
+    },
+    {
+      "index": 18,
+      "t_us": 60000,
+      "op": "render",
+      "args": {},
+      "output": {
+        "snapshot": {
+          "timestamp_us": 60000,
+          "software_force": 0,
+          "active_effect_count": 3,
+          "condition_slot_mask": 2,
+          "unclamped_peak": 3500,
+          "clipped_ticks": 0,
+          "rendered_ticks": 6
+        },
+        "stop_all_barrier": false,
+        "output_inhibited": false,
+        "condition_changes": [
+          {
+            "change": "stop",
+            "slot": 1,
+            "handle": 2,
+            "definition": null
+          }
+        ],
+        "has_active_effects": true,
+        "runtime_settings": {
+          "range_degrees": 900,
+          "master_gain": 10000,
+          "periodic_gain": 10000,
+          "spring_gain": 10000,
+          "damper_gain": 10000,
+          "friction_gain": 10000,
+          "boundary_force": 3000,
+          "idle_autocenter": 0
+        }
+      }
+    },
+    {
+      "index": 19,
+      "t_us": 60000,
+      "op": "set_actuators_enabled",
+      "args": {
+        "enabled": false
+      },
+      "result": {}
+    },
+    {
+      "index": 20,
+      "t_us": 60000,
+      "op": "query",
+      "args": {
+        "handle": 1
+      },
+      "result": {
+        "found": true,
+        "state": "playing",
+        "definition": {
+          "kind": "ramp",
+          "kind_id": 2,
+          "common": {
+            "duration_us": 100000,
+            "start_delay_us": 0,
+            "sample_period_us": 0,
+            "gain": 10000,
+            "direction": 10000,
+            "axis_identifier": 0,
+            "envelope": null
+          },
+          "start": 0,
+          "end": 10000
+        },
+        "downloaded_effect_count": 3,
+        "is_paused": false,
+        "actuators_enabled": false
+      }
+    },
+    {
+      "index": 21,
+      "t_us": 70000,
+      "op": "set_actuators_enabled",
+      "args": {
+        "enabled": true
+      },
+      "result": {}
+    },
+    {
+      "index": 22,
+      "t_us": 70000,
+      "op": "render",
+      "args": {},
+      "output": {
+        "snapshot": {
+          "timestamp_us": 70000,
+          "software_force": 4500,
+          "active_effect_count": 3,
+          "condition_slot_mask": 2,
+          "unclamped_peak": 4500,
+          "clipped_ticks": 0,
+          "rendered_ticks": 7
+        },
+        "stop_all_barrier": false,
+        "output_inhibited": false,
+        "condition_changes": [
+          {
+            "change": "start",
+            "slot": 1,
+            "handle": 2,
+            "definition": {
+              "kind": "spring",
+              "kind_id": 8,
+              "common": {
+                "duration_us": 4294967295,
+                "start_delay_us": 0,
+                "sample_period_us": 0,
+                "gain": 10000,
+                "direction": 10000,
+                "axis_identifier": 0,
+                "envelope": null
+              },
+              "offset": 0,
+              "positive_coefficient": 5000,
+              "negative_coefficient": -5000,
+              "positive_saturation": 10000,
+              "negative_saturation": 10000,
+              "dead_band": 0
+            }
+          }
+        ],
+        "has_active_effects": true,
+        "runtime_settings": {
+          "range_degrees": 900,
+          "master_gain": 10000,
+          "periodic_gain": 10000,
+          "spring_gain": 10000,
+          "damper_gain": 10000,
+          "friction_gain": 10000,
+          "boundary_force": 3000,
+          "idle_autocenter": 0
+        }
+      }
+    },
+    {
+      "index": 23,
+      "t_us": 70000,
+      "op": "pause",
+      "args": {},
+      "result": {}
+    },
+    {
+      "index": 24,
+      "t_us": 70000,
+      "op": "set_actuators_enabled",
+      "args": {
+        "enabled": false
+      },
+      "result": {}
+    },
+    {
+      "index": 25,
+      "t_us": 70000,
+      "op": "set_actuators_enabled",
+      "args": {
+        "enabled": true
+      },
+      "result": {}
+    },
+    {
+      "index": 26,
+      "t_us": 70000,
+      "op": "continue",
+      "args": {},
+      "result": {}
+    },
+    {
+      "index": 27,
+      "t_us": 70000,
+      "op": "render",
+      "args": {},
+      "output": {
+        "snapshot": {
+          "timestamp_us": 70000,
+          "software_force": 4500,
+          "active_effect_count": 3,
+          "condition_slot_mask": 2,
+          "unclamped_peak": 4500,
+          "clipped_ticks": 0,
+          "rendered_ticks": 8
+        },
+        "stop_all_barrier": false,
+        "output_inhibited": false,
+        "condition_changes": [
+          {
+            "change": "stop",
+            "slot": 1,
+            "handle": 2,
+            "definition": null
+          },
+          {
+            "change": "start",
+            "slot": 1,
+            "handle": 2,
+            "definition": {
+              "kind": "spring",
+              "kind_id": 8,
+              "common": {
+                "duration_us": 4294967295,
+                "start_delay_us": 0,
+                "sample_period_us": 0,
+                "gain": 10000,
+                "direction": 10000,
+                "axis_identifier": 0,
+                "envelope": null
+              },
+              "offset": 0,
+              "positive_coefficient": 5000,
+              "negative_coefficient": -5000,
+              "positive_saturation": 10000,
+              "negative_saturation": 10000,
+              "dead_band": 0
+            }
+          }
+        ],
+        "has_active_effects": true,
+        "runtime_settings": {
+          "range_degrees": 900,
+          "master_gain": 10000,
+          "periodic_gain": 10000,
+          "spring_gain": 10000,
+          "damper_gain": 10000,
+          "friction_gain": 10000,
+          "boundary_force": 3000,
+          "idle_autocenter": 0
+        }
+      }
+    },
+    {
+      "index": 28,
+      "t_us": 70000,
+      "op": "set_runtime_settings",
+      "args": {
+        "settings": {
+          "range_degrees": 540,
+          "master_gain": 10000,
+          "periodic_gain": 10000,
+          "spring_gain": 10000,
+          "damper_gain": 10000,
+          "friction_gain": 10000,
+          "boundary_force": 2500,
+          "idle_autocenter": 0
+        }
+      },
+      "result": {
+        "engine_result": "ok"
+      }
+    },
+    {
+      "index": 29,
+      "t_us": 70000,
+      "op": "observe_steering_position",
+      "args": {
+        "raw_position": 300
+      },
+      "result": {
+        "engine_result": "ok"
+      }
+    },
+    {
+      "index": 30,
+      "t_us": 70000,
+      "op": "render",
+      "args": {},
+      "output": {
+        "snapshot": {
+          "timestamp_us": 70000,
+          "software_force": 4500,
+          "active_effect_count": 3,
+          "condition_slot_mask": 2,
+          "unclamped_peak": 4500,
+          "clipped_ticks": 0,
+          "rendered_ticks": 9
+        },
+        "stop_all_barrier": false,
+        "output_inhibited": false,
+        "condition_changes": [
+          {
+            "change": "update",
+            "slot": 1,
+            "handle": 2,
+            "definition": {
+              "kind": "spring",
+              "kind_id": 8,
+              "common": {
+                "duration_us": 4294967295,
+                "start_delay_us": 0,
+                "sample_period_us": 0,
+                "gain": 10000,
+                "direction": 10000,
+                "axis_identifier": 0,
+                "envelope": null
+              },
+              "offset": 0,
+              "positive_coefficient": 5000,
+              "negative_coefficient": -5000,
+              "positive_saturation": 10000,
+              "negative_saturation": 10000,
+              "dead_band": 0
+            }
+          }
+        ],
+        "has_active_effects": true,
+        "runtime_settings": {
+          "range_degrees": 540,
+          "master_gain": 10000,
+          "periodic_gain": 10000,
+          "spring_gain": 10000,
+          "damper_gain": 10000,
+          "friction_gain": 10000,
+          "boundary_force": 2500,
+          "idle_autocenter": 0
+        }
+      }
+    },
+    {
+      "index": 31,
+      "t_us": 70000,
+      "op": "observe_steering_position",
+      "args": {
+        "raw_position": 256
+      },
+      "result": {
+        "engine_result": "ok"
+      }
+    },
+    {
+      "index": 32,
+      "t_us": 70000,
+      "op": "render",
+      "args": {},
+      "output": {
+        "snapshot": {
+          "timestamp_us": 70000,
+          "software_force": -2500,
+          "active_effect_count": 3,
+          "condition_slot_mask": 2,
+          "unclamped_peak": 4500,
+          "clipped_ticks": 0,
+          "rendered_ticks": 10
+        },
+        "stop_all_barrier": false,
+        "output_inhibited": false,
+        "condition_changes": [],
+        "has_active_effects": true,
+        "runtime_settings": {
+          "range_degrees": 540,
+          "master_gain": 10000,
+          "periodic_gain": 10000,
+          "spring_gain": 10000,
+          "damper_gain": 10000,
+          "friction_gain": 10000,
+          "boundary_force": 2500,
+          "idle_autocenter": 0
+        }
+      }
+    },
+    {
+      "index": 33,
+      "t_us": 70000,
+      "op": "observe_steering_position",
+      "args": {
+        "raw_position": 500
+      },
+      "result": {
+        "engine_result": "ok"
+      }
+    },
+    {
+      "index": 34,
+      "t_us": 70000,
+      "op": "render",
+      "args": {},
+      "output": {
+        "snapshot": {
+          "timestamp_us": 70000,
+          "software_force": -2500,
+          "active_effect_count": 3,
+          "condition_slot_mask": 2,
+          "unclamped_peak": 4500,
+          "clipped_ticks": 0,
+          "rendered_ticks": 11
+        },
+        "stop_all_barrier": false,
+        "output_inhibited": false,
+        "condition_changes": [],
+        "has_active_effects": true,
+        "runtime_settings": {
+          "range_degrees": 540,
+          "master_gain": 10000,
+          "periodic_gain": 10000,
+          "spring_gain": 10000,
+          "damper_gain": 10000,
+          "friction_gain": 10000,
+          "boundary_force": 2500,
+          "idle_autocenter": 0
+        }
+      }
+    },
+    {
+      "index": 35,
+      "t_us": 70000,
+      "op": "observe_steering_position",
+      "args": {
+        "raw_position": 1023
+      },
+      "result": {
+        "engine_result": "ok"
+      }
+    },
+    {
+      "index": 36,
+      "t_us": 70000,
+      "op": "render",
+      "args": {},
+      "output": {
+        "snapshot": {
+          "timestamp_us": 70000,
+          "software_force": -2500,
+          "active_effect_count": 3,
+          "condition_slot_mask": 2,
+          "unclamped_peak": 4500,
+          "clipped_ticks": 0,
+          "rendered_ticks": 12
+        },
+        "stop_all_barrier": false,
+        "output_inhibited": false,
+        "condition_changes": [],
+        "has_active_effects": true,
+        "runtime_settings": {
+          "range_degrees": 540,
+          "master_gain": 10000,
+          "periodic_gain": 10000,
+          "spring_gain": 10000,
+          "damper_gain": 10000,
+          "friction_gain": 10000,
+          "boundary_force": 2500,
+          "idle_autocenter": 0
+        }
+      }
+    },
+    {
+      "index": 37,
+      "t_us": 70000,
+      "op": "observe_steering_position",
+      "args": {
+        "raw_position": 1024
+      },
+      "result": {
+        "engine_result": "ok"
+      }
+    },
+    {
+      "index": 38,
+      "t_us": 70000,
+      "op": "render",
+      "args": {},
+      "output": {
+        "snapshot": {
+          "timestamp_us": 70000,
+          "software_force": 4500,
+          "active_effect_count": 3,
+          "condition_slot_mask": 2,
+          "unclamped_peak": 4500,
+          "clipped_ticks": 0,
+          "rendered_ticks": 13
+        },
+        "stop_all_barrier": false,
+        "output_inhibited": false,
+        "condition_changes": [],
+        "has_active_effects": true,
+        "runtime_settings": {
+          "range_degrees": 540,
+          "master_gain": 10000,
+          "periodic_gain": 10000,
+          "spring_gain": 10000,
+          "damper_gain": 10000,
+          "friction_gain": 10000,
+          "boundary_force": 2500,
+          "idle_autocenter": 0
+        }
+      }
+    },
+    {
+      "index": 39,
+      "t_us": 70000,
+      "op": "observe_steering_position",
+      "args": {
+        "raw_position": 16126
+      },
+      "result": {
+        "engine_result": "ok"
+      }
+    },
+    {
+      "index": 40,
+      "t_us": 70000,
+      "op": "render",
+      "args": {},
+      "output": {
+        "snapshot": {
+          "timestamp_us": 70000,
+          "software_force": 4500,
+          "active_effect_count": 3,
+          "condition_slot_mask": 2,
+          "unclamped_peak": 4500,
+          "clipped_ticks": 0,
+          "rendered_ticks": 14
+        },
+        "stop_all_barrier": false,
+        "output_inhibited": false,
+        "condition_changes": [],
+        "has_active_effects": true,
+        "runtime_settings": {
+          "range_degrees": 540,
+          "master_gain": 10000,
+          "periodic_gain": 10000,
+          "spring_gain": 10000,
+          "damper_gain": 10000,
+          "friction_gain": 10000,
+          "boundary_force": 2500,
+          "idle_autocenter": 0
+        }
+      }
+    },
+    {
+      "index": 41,
+      "t_us": 70000,
+      "op": "observe_steering_position",
+      "args": {
+        "raw_position": 16127
+      },
+      "result": {
+        "engine_result": "ok"
+      }
+    },
+    {
+      "index": 42,
+      "t_us": 70000,
+      "op": "render",
+      "args": {},
+      "output": {
+        "snapshot": {
+          "timestamp_us": 70000,
+          "software_force": 2500,
+          "active_effect_count": 3,
+          "condition_slot_mask": 2,
+          "unclamped_peak": 4500,
+          "clipped_ticks": 0,
+          "rendered_ticks": 15
+        },
+        "stop_all_barrier": false,
+        "output_inhibited": false,
+        "condition_changes": [],
+        "has_active_effects": true,
+        "runtime_settings": {
+          "range_degrees": 540,
+          "master_gain": 10000,
+          "periodic_gain": 10000,
+          "spring_gain": 10000,
+          "damper_gain": 10000,
+          "friction_gain": 10000,
+          "boundary_force": 2500,
+          "idle_autocenter": 0
+        }
+      }
+    },
+    {
+      "index": 43,
+      "t_us": 70000,
+      "op": "observe_steering_position",
+      "args": {
+        "raw_position": 15360
+      },
+      "result": {
+        "engine_result": "ok"
+      }
+    },
+    {
+      "index": 44,
+      "t_us": 70000,
+      "op": "render",
+      "args": {},
+      "output": {
+        "snapshot": {
+          "timestamp_us": 70000,
+          "software_force": 2500,
+          "active_effect_count": 3,
+          "condition_slot_mask": 2,
+          "unclamped_peak": 4500,
+          "clipped_ticks": 0,
+          "rendered_ticks": 16
+        },
+        "stop_all_barrier": false,
+        "output_inhibited": false,
+        "condition_changes": [],
+        "has_active_effects": true,
+        "runtime_settings": {
+          "range_degrees": 540,
+          "master_gain": 10000,
+          "periodic_gain": 10000,
+          "spring_gain": 10000,
+          "damper_gain": 10000,
+          "friction_gain": 10000,
+          "boundary_force": 2500,
+          "idle_autocenter": 0
+        }
+      }
+    },
+    {
+      "index": 45,
+      "t_us": 70000,
+      "op": "observe_steering_position",
+      "args": {
+        "raw_position": 15359
+      },
+      "result": {
+        "engine_result": "ok"
+      }
+    },
+    {
+      "index": 46,
+      "t_us": 70000,
+      "op": "render",
+      "args": {},
+      "output": {
+        "snapshot": {
+          "timestamp_us": 70000,
+          "software_force": 4500,
+          "active_effect_count": 3,
+          "condition_slot_mask": 2,
+          "unclamped_peak": 4500,
+          "clipped_ticks": 0,
+          "rendered_ticks": 17
+        },
+        "stop_all_barrier": false,
+        "output_inhibited": false,
+        "condition_changes": [],
+        "has_active_effects": true,
+        "runtime_settings": {
+          "range_degrees": 540,
+          "master_gain": 10000,
+          "periodic_gain": 10000,
+          "spring_gain": 10000,
+          "damper_gain": 10000,
+          "friction_gain": 10000,
+          "boundary_force": 2500,
+          "idle_autocenter": 0
+        }
+      }
+    },
+    {
+      "index": 47,
+      "t_us": 70000,
+      "op": "observe_steering_position",
+      "args": {
+        "raw_position": -1
+      },
+      "result": {
+        "engine_result": "invalid_argument"
+      }
+    },
+    {
+      "index": 48,
+      "t_us": 70000,
+      "op": "render",
+      "args": {},
+      "output": {
+        "snapshot": {
+          "timestamp_us": 70000,
+          "software_force": 4500,
+          "active_effect_count": 3,
+          "condition_slot_mask": 2,
+          "unclamped_peak": 4500,
+          "clipped_ticks": 0,
+          "rendered_ticks": 18
+        },
+        "stop_all_barrier": false,
+        "output_inhibited": false,
+        "condition_changes": [],
+        "has_active_effects": true,
+        "runtime_settings": {
+          "range_degrees": 540,
+          "master_gain": 10000,
+          "periodic_gain": 10000,
+          "spring_gain": 10000,
+          "damper_gain": 10000,
+          "friction_gain": 10000,
+          "boundary_force": 2500,
+          "idle_autocenter": 0
+        }
+      }
+    },
+    {
+      "index": 49,
+      "t_us": 70000,
+      "op": "observe_steering_position",
+      "args": {
+        "raw_position": 16384
+      },
+      "result": {
+        "engine_result": "invalid_argument"
+      }
+    },
+    {
+      "index": 50,
+      "t_us": 70000,
+      "op": "render",
+      "args": {},
+      "output": {
+        "snapshot": {
+          "timestamp_us": 70000,
+          "software_force": 4500,
+          "active_effect_count": 3,
+          "condition_slot_mask": 2,
+          "unclamped_peak": 4500,
+          "clipped_ticks": 0,
+          "rendered_ticks": 19
+        },
+        "stop_all_barrier": false,
+        "output_inhibited": false,
+        "condition_changes": [],
+        "has_active_effects": true,
+        "runtime_settings": {
+          "range_degrees": 540,
+          "master_gain": 10000,
+          "periodic_gain": 10000,
+          "spring_gain": 10000,
+          "damper_gain": 10000,
+          "friction_gain": 10000,
+          "boundary_force": 2500,
+          "idle_autocenter": 0
+        }
+      }
+    },
+    {
+      "index": 51,
+      "t_us": 70000,
+      "op": "observe_steering_position",
+      "args": {
+        "raw_position": 16383
+      },
+      "result": {
+        "engine_result": "ok"
+      }
+    },
+    {
+      "index": 52,
+      "t_us": 70000,
+      "op": "set_runtime_settings",
+      "args": {
+        "settings": {
+          "range_degrees": 900,
+          "master_gain": 10000,
+          "periodic_gain": 10000,
+          "spring_gain": 10000,
+          "damper_gain": 10000,
+          "friction_gain": 10000,
+          "boundary_force": 3000,
+          "idle_autocenter": 0
+        }
+      },
+      "result": {
+        "engine_result": "ok"
+      }
+    },
+    {
+      "index": 53,
+      "t_us": 70000,
+      "op": "render",
+      "args": {},
+      "output": {
+        "snapshot": {
+          "timestamp_us": 70000,
+          "software_force": 4500,
+          "active_effect_count": 3,
+          "condition_slot_mask": 2,
+          "unclamped_peak": 4500,
+          "clipped_ticks": 0,
+          "rendered_ticks": 20
+        },
+        "stop_all_barrier": false,
+        "output_inhibited": false,
+        "condition_changes": [
+          {
+            "change": "update",
+            "slot": 1,
+            "handle": 2,
+            "definition": {
+              "kind": "spring",
+              "kind_id": 8,
+              "common": {
+                "duration_us": 4294967295,
+                "start_delay_us": 0,
+                "sample_period_us": 0,
+                "gain": 10000,
+                "direction": 10000,
+                "axis_identifier": 0,
+                "envelope": null
+              },
+              "offset": 0,
+              "positive_coefficient": 5000,
+              "negative_coefficient": -5000,
+              "positive_saturation": 10000,
+              "negative_saturation": 10000,
+              "dead_band": 0
+            }
+          }
+        ],
+        "has_active_effects": true,
+        "runtime_settings": {
+          "range_degrees": 900,
+          "master_gain": 10000,
+          "periodic_gain": 10000,
+          "spring_gain": 10000,
+          "damper_gain": 10000,
+          "friction_gain": 10000,
+          "boundary_force": 3000,
+          "idle_autocenter": 0
+        }
+      }
+    },
+    {
+      "index": 54,
+      "t_us": 70000,
+      "op": "set_runtime_settings",
+      "args": {
+        "settings": {
+          "range_degrees": 39,
+          "master_gain": 10000,
+          "periodic_gain": 10000,
+          "spring_gain": 10000,
+          "damper_gain": 10000,
+          "friction_gain": 10000,
+          "boundary_force": 3000,
+          "idle_autocenter": 0
+        }
+      },
+      "result": {
+        "engine_result": "invalid_argument"
+      }
+    },
+    {
+      "index": 55,
+      "t_us": 70000,
+      "op": "stop_all",
+      "args": {},
+      "result": {}
+    },
+    {
+      "index": 56,
+      "t_us": 70000,
+      "op": "render",
+      "args": {},
+      "output": {
+        "snapshot": {
+          "timestamp_us": 70000,
+          "software_force": 0,
+          "active_effect_count": 0,
+          "condition_slot_mask": 0,
+          "unclamped_peak": 4500,
+          "clipped_ticks": 0,
+          "rendered_ticks": 21
+        },
+        "stop_all_barrier": true,
+        "output_inhibited": false,
+        "condition_changes": [
+          {
+            "change": "stop",
+            "slot": 1,
+            "handle": 2,
+            "definition": null
+          }
+        ],
+        "has_active_effects": false,
+        "runtime_settings": {
+          "range_degrees": 900,
+          "master_gain": 10000,
+          "periodic_gain": 10000,
+          "spring_gain": 10000,
+          "damper_gain": 10000,
+          "friction_gain": 10000,
+          "boundary_force": 3000,
+          "idle_autocenter": 0
+        }
+      }
+    },
+    {
+      "index": 57,
+      "t_us": 70000,
+      "op": "render",
+      "args": {},
+      "output": {
+        "snapshot": {
+          "timestamp_us": 70000,
+          "software_force": 0,
+          "active_effect_count": 0,
+          "condition_slot_mask": 0,
+          "unclamped_peak": 4500,
+          "clipped_ticks": 0,
+          "rendered_ticks": 22
+        },
+        "stop_all_barrier": false,
+        "output_inhibited": false,
+        "condition_changes": [],
+        "has_active_effects": false,
+        "runtime_settings": {
+          "range_degrees": 900,
+          "master_gain": 10000,
+          "periodic_gain": 10000,
+          "spring_gain": 10000,
+          "damper_gain": 10000,
+          "friction_gain": 10000,
+          "boundary_force": 3000,
+          "idle_autocenter": 0
+        }
+      }
+    },
+    {
+      "index": 58,
+      "t_us": 70000,
+      "op": "reset",
+      "args": {},
+      "result": {}
+    },
+    {
+      "index": 59,
+      "t_us": 70000,
+      "op": "render",
+      "args": {},
+      "output": {
+        "snapshot": {
+          "timestamp_us": 70000,
+          "software_force": 0,
+          "active_effect_count": 0,
+          "condition_slot_mask": 0,
+          "unclamped_peak": 4500,
+          "clipped_ticks": 0,
+          "rendered_ticks": 23
+        },
+        "stop_all_barrier": true,
+        "output_inhibited": false,
+        "condition_changes": [],
+        "has_active_effects": false,
+        "runtime_settings": {
+          "range_degrees": 900,
+          "master_gain": 10000,
+          "periodic_gain": 10000,
+          "spring_gain": 10000,
+          "damper_gain": 10000,
+          "friction_gain": 10000,
+          "boundary_force": 3000,
+          "idle_autocenter": 0
+        }
+      }
+    }
+  ]
+}

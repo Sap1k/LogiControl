@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+[package]
+name = "logicontrol-common"
+description = "Shared primitives for the LogiControl workspace: time, cancellation, identifiers, diagnostics."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[features]
+serde = ["dep:serde", "uuid/serde"]
+
+[dependencies]
+uuid = { workspace = true }
+serde = { workspace = true, optional = true }
+
+[lints]
+workspace = true

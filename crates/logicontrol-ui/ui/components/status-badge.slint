@@ -1,0 +1,43 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+// Compact status pill: icon + text on a tinted background. The icon and
+// text carry the meaning; the colour only reinforces it.
+
+import { Theme } from "../theme.slint";
+import { MessageKind } from "../state.slint";
+import { Icon, KindGlyphs } from "primitives.slint";
+
+export component StatusBadge inherits Rectangle {
+    in property <MessageKind> kind: MessageKind.info;
+    in property <string> text;
+    in property <string> glyph: KindGlyphs.glyph(kind);
+
+    horizontal-stretch: 0;
+    min-height: 24px;
+    border-radius: 12px;
+    background: KindGlyphs.background(kind);
+    border-width: Theme.high-contrast ? 1px : 0px;
+    border-color: Theme.text-primary;
+    accessible-role: AccessibleRole.text;
+    accessible-label: text;
+
+    HorizontalLayout {
+        padding-left: Theme.space-s;
+        padding-right: Theme.space-m;
+        spacing: Theme.space-xs;
+        alignment: start;
+        Icon {
+            glyph: root.glyph;
+            size: 12px;
+            color: KindGlyphs.foreground(root.kind);
+        }
+        Text {
+            text: root.text;
+            font-size: Theme.caption.size;
+            font-weight: 600;
+            color: Theme.text-primary;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+    }
+}

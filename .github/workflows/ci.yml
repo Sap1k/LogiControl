@@ -1,0 +1,206 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# Continuous integration for the Rust workspace. See docs/releasing.md.
+#
+# Jobs (all start in parallel):
+#   check (x64)    fmt, hardware guard, clippy + tests for x86_64, UI screenshots
+#   check (x86)    fmt, hardware guard, clippy + tests of the crates linked into
+#                  the 32-bit provider DLL, i686 workspace build
+#   cargo-deny     advisories / bans, licences, sources (Linux, metadata only)
+#   package        release build, tools/release/package.ps1 and smoke-test.ps1
+#
+# The release workflow calls this file (workflow_call) and publishes the zip
+# that the package job built and smoke-tested.
+#
+# No job touches hardware: every cargo command runs with
+# LOGICONTROL_FORBID_HID=1, nothing registers the provider DLL or writes the
+# registry, and tests never generate force (AGENTS.md).
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+      - "rewrite/**"
+  # Weekly: the toolchain channel is "stable" and the advisory database moves,
+  # so a quiet branch can break without a commit.
+  schedule:
+    - cron: "17 4 * * 1"
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: read
+
+concurrency:
+  # A distinct prefix so that, when called from release.yml, this group never
+  # collides with the caller's own group.
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  LOGICONTROL_FORBID_HID: "1"
+  CARGO_TERM_COLOR: always
+  RUST_BACKTRACE: "1"
+
+defaults:
+  run:
+    shell: pwsh
+
+jobs:
+  check:
+    name: check (${{ matrix.arch }})
+    runs-on: windows-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x64
+            args: -SkipX86
+          - arch: x86
+            args: -SkipX64
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      # rustup is preinstalled on the runner; with no arguments it installs the
+      # toolchain, components and targets named in rust-toolchain.toml.
+      - name: Install Rust toolchain (rust-toolchain.toml)
+        run: |
+          rustup toolchain install --no-self-update
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          rustc --version --verbose
+          cargo --version
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: check-${{ matrix.arch }}
+
+      - name: tools/build/check.ps1 ${{ matrix.args }}
+        run: |
+          New-Item -ItemType Directory -Force target/ci-logs | Out-Null
+          pwsh -NoProfile -File tools/build/check.ps1 ${{ matrix.args }} 2>&1 |
+            Tee-Object -FilePath target/ci-logs/check-${{ matrix.arch }}.log
+          exit $LASTEXITCODE
+
+      - name: Upload logs on failure
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: check-${{ matrix.arch }}-logs
+          path: target/ci-logs/
+          retention-days: 14
+          if-no-files-found: ignore
+
+      # Reviewer aid, never a gate: renders the mock UI headless with Slint's
+      # software renderer (no window, no GPU, no broker).
+      - name: UI screenshots
+        id: screenshots
+        if: matrix.arch == 'x64'
+        continue-on-error: true
+        run: |
+          $metadata = cargo metadata --no-deps --locked --format-version 1 | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $ui = $metadata.packages | Where-Object name -eq 'logicontrol-ui'
+          $example = $ui.targets | Where-Object { $_.name -eq 'screenshot' -and $_.kind -contains 'example' }
+          if (-not $example) {
+            Write-Host 'logicontrol-ui has no screenshot example; skipping.'
+            exit 0
+          }
+          cargo run -p logicontrol-ui --example screenshot --locked
+          if ($LASTEXITCODE -ne 0) {
+            Write-Host "::warning::The UI screenshot example failed with exit code $LASTEXITCODE."
+            exit $LASTEXITCODE
+          }
+
+      - name: Upload UI screenshots
+        if: matrix.arch == 'x64' && steps.screenshots.outcome == 'success'
+        uses: actions/upload-artifact@v7
+        with:
+          name: ui-screenshots
+          path: target/ui-screenshots/*.png
+          retention-days: 14
+          if-no-files-found: ignore
+
+  cargo-deny:
+    name: cargo-deny (${{ matrix.checks }})
+    # cargo-deny only reads Cargo.lock and crate metadata; deny.toml restricts
+    # the graph to the Windows targets, so a Linux runner gives the same answer
+    # and starts faster.
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        checks:
+          - advisories
+          - bans licenses sources
+    # A new RustSec advisory must not block unrelated pull requests from
+    # getting test feedback: on pull requests the advisories job reports but
+    # does not fail the run. On pushes, the weekly run and releases it fails.
+    continue-on-error: ${{ matrix.checks == 'advisories' && github.event_name == 'pull_request' }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2.1.5
+        with:
+          command: check ${{ matrix.checks }}
+          # deny.toml decides features and targets; override the action's
+          # default of --all-features.
+          arguments: ""
+
+  package:
+    name: package (smoke test)
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Install Rust toolchain (rust-toolchain.toml)
+        run: |
+          rustup toolchain install --no-self-update
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          rustc --version --verbose
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: package
+
+      # Prebuilt, checksum-verified binary; no compilation.
+      - uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
+        with:
+          tool: cargo-about@0.9.3
+
+      - name: Build and package
+        id: package
+        run: |
+          $zip = ./tools/release/package.ps1 | Select-Object -Last 1
+          "zip=$zip" >> $env:GITHUB_OUTPUT
+
+      - name: Smoke test the package
+        run: ./tools/release/smoke-test.ps1 -Package '${{ steps.package.outputs.zip }}'
+
+      # ------------------------------------------------------------------
+      # Code signing would go here (sign the five binaries before package.ps1
+      # zips them, then re-run the manifest/zip step). No certificate is
+      # available; see docs/releasing.md. Keep this step disabled until one is.
+      # - name: Sign binaries
+      #   if: false
+      #   run: echo "not configured"
+      # ------------------------------------------------------------------
+
+      - name: Upload package
+        uses: actions/upload-artifact@v7
+        with:
+          name: logicontrol-package
+          path: |
+            target/dist/*.zip
+            target/dist/*.zip.sha256
+          retention-days: ${{ github.event_name == 'pull_request' && 7 || 30 }}
+          if-no-files-found: error

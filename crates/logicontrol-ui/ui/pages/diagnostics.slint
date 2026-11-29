@@ -1,0 +1,168 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+import { Button, CheckBox } from "std-widgets.slint";
+import { Theme, Icons } from "../theme.slint";
+import { AppState, DiagnosticsState, EventRow, MessageKind, SeverityFilter } from "../state.slint";
+import { PageScaffold } from "../components/page-scaffold.slint";
+import { PageHeader } from "../components/page-header.slint";
+import { Card } from "../components/card.slint";
+import { DetailLine } from "../components/setting-row.slint";
+import { Segmented } from "../components/segmented.slint";
+import { Icon, KindGlyphs, SecondaryText, StrongText, CaptionText, Expander, Divider } from "../components/primitives.slint";
+
+component EventItem inherits HorizontalLayout {
+    in property <EventRow> event;
+    spacing: Theme.space-m;
+    padding-top: Theme.space-s;
+    padding-bottom: Theme.space-s;
+    accessible-role: list-item;
+    accessible-label: event.severity-text + ", " + event.area + ": " + event.message;
+
+    // Severity: icon AND text, colour only reinforces.
+    HorizontalLayout {
+        width: 92px;
+        spacing: Theme.space-xs;
+        alignment: start;
+        Icon {
+            glyph: KindGlyphs.glyph(root.event.severity);
+            size: 14px;
+            width: 16px;
+            color: KindGlyphs.foreground(root.event.severity);
+            vertical-alignment: top;
+        }
+        Text {
+            text: root.event.severity-text;
+            font-size: Theme.caption.size;
+            font-weight: root.event.severity == MessageKind.error ? 700 : 600;
+            color: Theme.text-primary;
+            vertical-alignment: top;
+        }
+    }
+    VerticalLayout {
+        horizontal-stretch: 1;
+        spacing: 2px;
+        HorizontalLayout {
+            spacing: Theme.space-m;
+            Text {
+                horizontal-stretch: 1;
+                text: root.event.area;
+                font-size: Theme.body-strong.size;
+                font-weight: Theme.body-strong.weight;
+                color: Theme.text-primary;
+                overflow: elide;
+            }
+            Text {
+                text: root.event.time;
+                font-size: Theme.caption.size;
+                color: Theme.text-secondary;
+            }
+        }
+        Text {
+            text: root.event.message;
+            font-size: Theme.body.size;
+            color: Theme.text-secondary;
+            wrap: word-wrap;
+        }
+    }
+}
+
+export component DiagnosticsPage inherits PageScaffold {
+    PageHeader {
+        title: @tr("Diagnostics");
+        Button {
+            text: @tr("Refresh");
+            clicked => { DiagnosticsState.refresh(); }
+        }
+    }
+
+    Card {
+        title: @tr("Health");
+        HorizontalLayout {
+            spacing: Theme.space-m;
+            Icon {
+                glyph: KindGlyphs.glyph(DiagnosticsState.health-kind);
+                size: 20px;
+                width: 24px;
+                color: KindGlyphs.foreground(DiagnosticsState.health-kind);
+            }
+            VerticalLayout {
+                horizontal-stretch: 1;
+                spacing: 2px;
+                StrongText { text: DiagnosticsState.health-title; }
+                SecondaryText { text: DiagnosticsState.health-detail; }
+            }
+        }
+        Divider { }
+        for row in DiagnosticsState.health-details : DetailLine {
+            label: row.label;
+            value: row.value;
+        }
+        Divider { }
+        Expander {
+            title: @tr("Runtime counters");
+            subtitle: @tr("Totals since the broker started.");
+            expanded <=> DiagnosticsState.counters-expanded;
+            toggled(e) => { DiagnosticsState.counters-expanded-changed(e); }
+            VerticalLayout {
+                spacing: Theme.space-xs;
+                for row in DiagnosticsState.counters : DetailLine {
+                    label: row.label;
+                    value: row.value;
+                    label-width: 220px;
+                }
+            }
+        }
+    }
+
+    Card {
+        title: @tr("Support bundle");
+        description: @tr("A ZIP with broker and Windows versions, wheel state, settings, runtime counters and recent events.");
+        CheckBox {
+            text: @tr("Include private executable and device paths");
+            checked <=> DiagnosticsState.bundle-include-private;
+            toggled => { DiagnosticsState.bundle-include-private-changed(self.checked); }
+        }
+        CaptionText {
+            text: DiagnosticsState.bundle-include-private ? @tr("Paths and device identifiers will be included. Review the bundle before sharing it.") : @tr("Paths and device identifiers are redacted.");
+        }
+        HorizontalLayout {
+            alignment: start;
+            Button {
+                text: @tr("Export support bundle…");
+                primary: true;
+                clicked => { DiagnosticsState.export-support-bundle(DiagnosticsState.bundle-include-private); }
+            }
+        }
+    }
+
+    Card {
+        title: @tr("Recent events");
+        description: DiagnosticsState.events-summary;
+        HorizontalLayout {
+            spacing: Theme.space-m;
+            VerticalLayout {
+                alignment: center;
+                horizontal-stretch: 1;
+                StrongText { text: @tr("Show"); }
+            }
+            Segmented {
+                label: @tr("Severity filter");
+                options: [@tr("All"), @tr("Warnings and errors"), @tr("Errors")];
+                selected-index: DiagnosticsState.severity-filter == SeverityFilter.all ? 0 : DiagnosticsState.severity-filter == SeverityFilter.warnings-and-errors ? 1 : 2;
+                selected(index) => {
+                    DiagnosticsState.severity-filter-changed(index == 0 ? SeverityFilter.all : index == 1 ? SeverityFilter.warnings-and-errors : SeverityFilter.errors-only);
+                }
+            }
+        }
+        if DiagnosticsState.events.length == 0 : SecondaryText {
+            text: @tr("No events match this filter.");
+        }
+        VerticalLayout {
+            for event[index] in DiagnosticsState.events : VerticalLayout {
+                if index > 0 : Divider { }
+                EventItem { event: event; }
+            }
+        }
+        CaptionText { text: @tr("Logs use at most 3 MiB on disk: three files of up to 1 MiB each."); }
+    }
+}

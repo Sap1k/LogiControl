@@ -1,0 +1,83 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+// Windows 11 InfoBar: severity icon, bold title, message, optional action
+// and a close button. Used in the header message area and inside cards.
+
+import { Button } from "std-widgets.slint";
+import { Theme, Icons } from "../theme.slint";
+import { MessageKind } from "../state.slint";
+import { Icon, IconButton, KindGlyphs } from "primitives.slint";
+
+export component InfoBar inherits Rectangle {
+    in property <MessageKind> kind: MessageKind.info;
+    in property <string> title;
+    in property <string> text;
+    in property <string> action-label;
+    in property <bool> dismissible: true;
+    callback dismissed;
+    callback action;
+
+    background: KindGlyphs.background(kind);
+    border-radius: Theme.radius-s;
+    border-width: 1px;
+    border-color: Theme.high-contrast ? Theme.text-primary : Theme.card-border;
+    accessible-role: AccessibleRole.text;
+    accessible-label: title + " " + text;
+
+    HorizontalLayout {
+        padding-left: Theme.space-l;
+        padding-right: Theme.space-xs;
+        padding-top: Theme.space-xs;
+        padding-bottom: Theme.space-xs;
+        spacing: Theme.space-m;
+
+        Icon {
+            glyph: KindGlyphs.glyph(root.kind);
+            size: 16px;
+            width: 20px;
+            color: KindGlyphs.foreground(root.kind);
+        }
+
+        HorizontalLayout {
+            horizontal-stretch: 1;
+            spacing: Theme.space-m;
+            padding-top: Theme.space-s;
+            padding-bottom: Theme.space-s;
+            if root.title != "" : Text {
+                text: root.title;
+                font-size: Theme.body-strong.size;
+                font-weight: Theme.body-strong.weight;
+                color: Theme.text-primary;
+                vertical-alignment: top;
+                horizontal-stretch: 0;
+            }
+            Text {
+                text: root.text;
+                font-size: Theme.body.size;
+                color: Theme.text-primary;
+                wrap: word-wrap;
+                vertical-alignment: top;
+                horizontal-stretch: 1;
+            }
+        }
+
+        if root.action-label != "" : VerticalLayout {
+            alignment: center;
+            Button {
+                text: root.action-label;
+                clicked => { root.action(); }
+            }
+        }
+
+        if root.dismissible : VerticalLayout {
+            alignment: start;
+            padding-top: 2px;
+            IconButton {
+                glyph: Icons.close;
+                label: @tr("Dismiss");
+                glyph-size: 12px;
+                clicked => { root.dismissed(); }
+            }
+        }
+    }
+}

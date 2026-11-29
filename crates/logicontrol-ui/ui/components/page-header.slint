@@ -1,0 +1,43 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+// Page title with an optional description; children are trailing actions
+// (aligned right, wrapping below the title when the window is narrow is not
+// supported by Slint layouts, so keep trailing actions short).
+
+import { Theme } from "../theme.slint";
+import { SecondaryText } from "primitives.slint";
+
+export component PageHeader inherits HorizontalLayout {
+    in property <string> title;
+    in property <string> description;
+    spacing: Theme.space-l;
+    padding-bottom: Theme.space-s;
+
+    VerticalLayout {
+        horizontal-stretch: 1;
+        spacing: Theme.space-xs;
+        alignment: start;
+        Text {
+            text: root.title;
+            font-size: Theme.title.size;
+            font-weight: Theme.title.weight;
+            color: Theme.text-primary;
+            wrap: word-wrap;
+            accessible-role: AccessibleRole.text;
+        }
+        if root.description != "" : SecondaryText { text: root.description; }
+    }
+
+    HorizontalLayout {
+        horizontal-stretch: 0;
+        spacing: Theme.space-s;
+        alignment: end;
+        VerticalLayout {
+            alignment: center;
+            HorizontalLayout {
+                spacing: Theme.space-s;
+                @children
+            }
+        }
+    }
+}

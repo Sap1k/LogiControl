@@ -1,0 +1,6 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Fixtures are byte-exact; never let git rewrite them.
+* text eol=lf
+*.bin binary
+# Written by the real BrokerProfileStore with CRLF line endings.
+profiles.v1.sample.json -text

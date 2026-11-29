@@ -1,0 +1,51 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+// Grid of numbered button tiles that wraps to the available width.
+// A pressed tile is filled with the accent colour AND shows a bold number
+// with a solid underline bar, so the state does not rely on colour alone.
+
+import { Theme } from "../theme.slint";
+import { ButtonTile } from "../state.slint";
+
+export component ButtonGrid inherits Rectangle {
+    in property <[ButtonTile]> buttons;
+    in property <length> tile-size: 44px;
+    in property <length> gap: Theme.space-s;
+
+    property <int> columns: max(1, floor((root.width + root.gap) / (root.tile-size + root.gap)));
+    property <int> rows: ceil(root.buttons.length / root.columns);
+
+    min-width: root.tile-size;
+    min-height: root.rows <= 0 ? 0px : root.rows * (root.tile-size + root.gap) - root.gap;
+    horizontal-stretch: 1;
+
+    for tile[index] in root.buttons : Rectangle {
+        x: mod(index, root.columns) * (root.tile-size + root.gap);
+        y: floor(index / root.columns) * (root.tile-size + root.gap);
+        width: root.tile-size;
+        height: root.tile-size;
+        border-radius: Theme.radius-s;
+        background: tile.pressed ? Theme.accent : Theme.card-background;
+        border-width: tile.pressed ? 2px : 1px;
+        border-color: tile.pressed ? Theme.text-primary : Theme.control-stroke;
+        accessible-role: AccessibleRole.text;
+        accessible-label: tile.pressed ? @tr("Button {} pressed", tile.number) : @tr("Button {}", tile.number);
+
+        Text {
+            text: tile.number;
+            font-size: Theme.body.size;
+            font-weight: tile.pressed ? 700 : 400;
+            color: tile.pressed ? Theme.text-on-accent : Theme.text-primary;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+        if tile.pressed : Rectangle {
+            x: 10px;
+            y: parent.height - 8px;
+            width: parent.width - 20px;
+            height: 3px;
+            border-radius: 1.5px;
+            background: Theme.text-on-accent;
+        }
+    }
+}

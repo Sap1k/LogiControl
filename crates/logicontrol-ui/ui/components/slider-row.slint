@@ -1,0 +1,140 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+// Labelled slider with a numeric entry and unit suffix.
+//
+// Value flow: Rust owns `value`. Dragging the slider or committing the entry
+// emits `edited(new-value)`; Rust validates, stores and writes `value` back,
+// and both the slider and the entry resynchronise from `value`.
+//
+// Scroll safety: the Fluent `Slider` in Slint 1.19 has no `scroll-event`
+// handler (its SliderBase TouchArea rejects wheel events), so a mouse wheel
+// over the row scrolls the page instead of changing the value. This is
+// covered by `tests/ui_behaviour.rs::mouse_wheel_over_slider_scrolls_page`.
+// Do not replace it with SpinBox, which changes its value on every wheel
+// event (spinbox-base.slint), and keep ComboBox out of tuning rows.
+//
+// Entry: Enter or focus loss commits; Escape restores the current value.
+// Parsing, clamping and snapping are done in Rust (Helpers.parse-number);
+// invalid input shows an inline error and does not emit `edited`.
+
+import { Slider, LineEdit } from "std-widgets.slint";
+import { Theme, Icons } from "../theme.slint";
+import { Helpers } from "../state.slint";
+import { Icon, StrongText, SecondaryText } from "primitives.slint";
+
+export component SliderRow inherits VerticalLayout {
+    in property <string> label;
+    in property <string> description;
+    in property <int> value;
+    in property <int> minimum: 0;
+    in property <int> maximum: 100;
+    in property <int> step: 1;
+    in property <string> suffix: "%";
+    in property <bool> enabled: true;
+    // Inline error from the entry (Rust-side parse failure).
+    out property <string> error;
+    callback edited(value: int);
+
+    spacing: Theme.space-xs;
+
+    function commit-entry() {
+        let parsed = Helpers.parse-number(entry.text, root.minimum, root.maximum, root.step, root.suffix);
+        if parsed.ok {
+            root.error = "";
+            entry.text = parsed.value;
+            if parsed.value != root.value {
+                root.edited(parsed.value);
+            }
+        } else {
+            root.error = parsed.error;
+        }
+    }
+
+    init => {
+        entry.text = root.value;
+        slider.value = root.value;
+    }
+
+    changed value => {
+        slider.value = root.value;
+        if !entry.has-focus {
+            entry.text = root.value;
+        }
+        root.error = "";
+    }
+
+    if root.label != "" || root.description != "" : VerticalLayout {
+        spacing: 2px;
+        if root.label != "" : StrongText {
+            text: root.label;
+            color: root.enabled ? Theme.text-primary : Theme.text-disabled;
+        }
+        if root.description != "" : SecondaryText { text: root.description; }
+    }
+
+    HorizontalLayout {
+        spacing: Theme.space-l;
+        slider := Slider {
+            horizontal-stretch: 1;
+            enabled: root.enabled;
+            minimum: root.minimum;
+            maximum: root.maximum;
+            step: root.step;
+            accessible-label: root.label;
+            changed(position) => {
+                let snapped = Helpers.snap(position, root.minimum, root.maximum, root.step);
+                if snapped != root.value {
+                    root.edited(snapped);
+                }
+            }
+            released(position) => {
+                // Settle the thumb on the step grid (and on the value Rust kept).
+                self.value = root.value;
+            }
+        }
+        HorizontalLayout {
+            horizontal-stretch: 0;
+            spacing: Theme.space-xs;
+            entry := LineEdit {
+                width: 72px;
+                enabled: root.enabled;
+                horizontal-alignment: right;
+                input-type: InputType.decimal;
+                accessible-label: root.label;
+                accepted(text) => { root.commit-entry(); }
+                changed has-focus => {
+                    if !self.has-focus {
+                        root.commit-entry();
+                    }
+                }
+                key-pressed(event) => {
+                    if event.text == Key.Escape {
+                        self.text = root.value;
+                        root.error = "";
+                        return accept;
+                    }
+                    reject
+                }
+            }
+            Text {
+                text: root.suffix;
+                min-width: 16px;
+                font-size: Theme.body.size;
+                color: root.enabled ? Theme.text-secondary : Theme.text-disabled;
+                vertical-alignment: center;
+            }
+        }
+    }
+
+    if root.error != "" : HorizontalLayout {
+        spacing: Theme.space-xs;
+        Icon { glyph: Icons.error; size: 12px; color: Theme.critical; width: 14px; }
+        Text {
+            text: root.error;
+            font-size: Theme.caption.size;
+            color: Theme.critical;
+            wrap: word-wrap;
+            horizontal-stretch: 1;
+        }
+    }
+}

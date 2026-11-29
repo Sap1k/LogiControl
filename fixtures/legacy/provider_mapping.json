@@ -1,0 +1,183 @@
+{
+  "source": "manual-extraction",
+  "description": "Hand-extracted DirectInput provider (native/LogiControl.Ffb) translation tables. Every entry cites file:line in the legacy tree at commit 1a4b6ec. Numeric DI constant/HRESULT values are those printed by di_layout.*.json (identical on x86/x64). Note DIERR_INVALIDPARAM == E_INVALIDARG == 0x80070057.",
+  "files": {
+    "marshaller": "native/LogiControl.Ffb/src/EffectMarshaller.cpp",
+    "marshaller_header": "native/LogiControl.Ffb/src/EffectMarshaller.h",
+    "provider": "native/LogiControl.Ffb/src/LogiControlFfb.cpp",
+    "semantic_protocol": "native/LogiControl.SemanticIpc/SemanticProtocol.h",
+    "broker_dispatcher": "src/LogiControl.Broker/BrokerRequestDispatcher.cs"
+  },
+  "effect_id_to_kind": {
+    "note": "DIEFFECTATTRIBUTES.dwEffectId (registered per effect GUID in Register-Development.ps1) -> semantic EffectKind (wire byte). Periodic kinds preset period_us=1; Custom presets sample_period_us=1 and samples=[0] so a partial-mask download still encodes validly. Any other id -> DIERR_UNSUPPORTED.",
+    "entries": [
+      { "effect_id": 0, "constant": "ConstantEffectId", "guid": "GUID_ConstantForce", "kind": "constant", "kind_id": 1, "preset": {}, "source": ["EffectMarshaller.h:11", "EffectMarshaller.cpp:28"] },
+      { "effect_id": 1, "constant": "RampEffectId", "guid": "GUID_RampForce", "kind": "ramp", "kind_id": 2, "preset": {}, "source": ["EffectMarshaller.h:12", "EffectMarshaller.cpp:29"] },
+      { "effect_id": 2, "constant": "SquareEffectId", "guid": "GUID_Square", "kind": "square", "kind_id": 3, "preset": { "period_us": 1 }, "source": ["EffectMarshaller.h:13", "EffectMarshaller.cpp:30"] },
+      { "effect_id": 3, "constant": "SineEffectId", "guid": "GUID_Sine", "kind": "sine", "kind_id": 4, "preset": { "period_us": 1 }, "source": ["EffectMarshaller.h:14", "EffectMarshaller.cpp:31"] },
+      { "effect_id": 4, "constant": "TriangleEffectId", "guid": "GUID_Triangle", "kind": "triangle", "kind_id": 5, "preset": { "period_us": 1 }, "source": ["EffectMarshaller.h:15", "EffectMarshaller.cpp:32"] },
+      { "effect_id": 5, "constant": "SawtoothUpEffectId", "guid": "GUID_SawtoothUp", "kind": "sawtooth_up", "kind_id": 6, "preset": { "period_us": 1 }, "source": ["EffectMarshaller.h:16", "EffectMarshaller.cpp:33"] },
+      { "effect_id": 6, "constant": "SawtoothDownEffectId", "guid": "GUID_SawtoothDown", "kind": "sawtooth_down", "kind_id": 7, "preset": { "period_us": 1 }, "source": ["EffectMarshaller.h:17", "EffectMarshaller.cpp:34"] },
+      { "effect_id": 7, "constant": "SpringEffectId", "guid": "GUID_Spring", "kind": "spring", "kind_id": 8, "preset": {}, "source": ["EffectMarshaller.h:18", "EffectMarshaller.cpp:35"] },
+      { "effect_id": 8, "constant": "DamperEffectId", "guid": "GUID_Damper", "kind": "damper", "kind_id": 9, "preset": {}, "source": ["EffectMarshaller.h:19", "EffectMarshaller.cpp:36"] },
+      { "effect_id": 9, "constant": "InertiaEffectId", "guid": "GUID_Inertia", "kind": "inertia", "kind_id": 11, "preset": {}, "source": ["EffectMarshaller.h:20", "EffectMarshaller.cpp:37"] },
+      { "effect_id": 10, "constant": "FrictionEffectId", "guid": "GUID_Friction", "kind": "friction", "kind_id": 10, "preset": {}, "source": ["EffectMarshaller.h:21", "EffectMarshaller.cpp:38"] },
+      { "effect_id": 256, "constant": "CustomForceEffectId", "guid": "GUID_CustomForce", "kind": "custom", "kind_id": 12, "preset": { "sample_period_us": 1, "samples": [0] }, "source": ["EffectMarshaller.h:22", "EffectMarshaller.cpp:39-43"] }
+    ],
+    "otherwise": { "hresult": "DIERR_UNSUPPORTED", "source": "EffectMarshaller.cpp:44" }
+  },
+  "defaults_before_marshalling": {
+    "note": "MarshalEffect resets the target to EffectDefinition{} (EffectMarshaller.cpp:127) before applying SetKind presets and masked fields; unmasked fields are sent with these defaults. The broker decodes partial-mask updates (handle != 0 and mask != All) with validate=false and merges only masked fields (BrokerRequestDispatcher.cs:291-292,305-308; BrokerSessionCoordinator.cs:628-667). A NEW effect (handle 0) with a mask other than All (0x00FF) is rejected with InvalidArgument (BrokerSessionCoordinator.cs:141-146), which the provider maps to DIERR_INVALIDPARAM.",
+    "fields": {
+      "kind": "constant",
+      "duration_us": 4294967295,
+      "start_delay_us": 0,
+      "sample_period_us": 0,
+      "gain": 10000,
+      "direction": 10000,
+      "axis_identifier": 0,
+      "envelope": null,
+      "magnitude": 0,
+      "offset": 0,
+      "second_magnitude": 0,
+      "phase_hundredths_deg": 0,
+      "period_us": 0,
+      "positive_coefficient": 0,
+      "negative_coefficient": 0,
+      "positive_saturation": 0,
+      "negative_saturation": 0,
+      "dead_band": 0,
+      "custom_samples": []
+    },
+    "source": "SemanticProtocol.h:107-126"
+  },
+  "diep_flag_to_update_mask": {
+    "note": "DownloadEffect accepts only DIEP_ALLPARAMS | DIEP_START | DIEP_NORESTART | DIEP_NODOWNLOAD, else DIERR_INVALIDPARAM (LogiControlFfb.cpp:270-271). DIEP_TRIGGERBUTTON and DIEP_TRIGGERREPEATINTERVAL are accepted (part of DIEP_ALLPARAMS) but silently ignored: no mask bit, no validation. DIEFFECT.dwSize < sizeof(DIEFFECT) -> DIERR_INVALIDPARAM (EffectMarshaller.cpp:126).",
+    "entries": [
+      { "diep": "DIEP_DURATION", "diep_value": 1, "mask_bit": "duration", "mask_value": 1, "copies": "durationMicroseconds = dwDuration (no validation; INFINITE 0xFFFFFFFF passes through)", "source": "EffectMarshaller.cpp:132-135" },
+      { "diep": "DIEP_SAMPLEPERIOD", "diep_value": 2, "mask_bit": "sample_period", "mask_value": 4, "copies": "samplePeriodMicroseconds = dwSamplePeriod (no validation)", "source": "EffectMarshaller.cpp:140-143" },
+      { "diep": "DIEP_GAIN", "diep_value": 4, "mask_bit": "gain", "mask_value": 8, "copies": "gain = dwGain; dwGain > 10000 -> DIERR_INVALIDPARAM", "source": "EffectMarshaller.cpp:144-148" },
+      { "diep": "DIEP_TRIGGERBUTTON", "diep_value": 8, "mask_bit": null, "mask_value": 0, "copies": "ignored", "source": "EffectMarshaller.cpp:120-197 (absent)" },
+      { "diep": "DIEP_TRIGGERREPEATINTERVAL", "diep_value": 16, "mask_bit": null, "mask_value": 0, "copies": "ignored", "source": "EffectMarshaller.cpp:120-197 (absent)" },
+      { "diep": "DIEP_AXES", "diep_value": 32, "mask_bit": "axis", "mask_value": 128, "copies": "axisIdentifier = rgdwAxes[0]; requires cAxes == 1 and rgdwAxes != null else DIERR_INVALIDPARAM", "source": "EffectMarshaller.cpp:149-153" },
+      { "diep": "DIEP_DIRECTION", "diep_value": 64, "mask_bit": "direction", "mask_value": 16, "copies": "direction = rglDirection[0] < 0 ? -10000 : +10000 (sign only; 0 -> +10000). Requires cAxes == 1, rglDirection != null, dwFlags & DIEFF_CARTESIAN, |rglDirection[0]| <= 10000 else DIERR_INVALIDPARAM", "source": "EffectMarshaller.cpp:154-164" },
+      { "diep": "DIEP_ENVELOPE", "diep_value": 128, "mask_bit": "envelope", "mask_value": 32, "copies": "lpEnvelope == null -> envelope removed (mask still set); else requires lpEnvelope->dwSize >= sizeof(DIENVELOPE), attack/fade level <= 10000; copies attackLevel, attackTime, fadeLevel, fadeTime", "source": "EffectMarshaller.cpp:165-177" },
+      { "diep": "DIEP_TYPESPECIFICPARAMS", "diep_value": 256, "mask_bit": "type_specific", "mask_value": 64, "copies": "see type_specific; for Custom also forces sample_period = DICUSTOMFORCE.dwSamplePeriod and adds mask sample_period (4); if DIEP_SAMPLEPERIOD is also set with a non-zero dwSamplePeriod that differs -> DIERR_INVALIDPARAM. Exceptions while copying samples -> E_OUTOFMEMORY", "source": "EffectMarshaller.cpp:178-195" },
+      { "diep": "DIEP_STARTDELAY", "diep_value": 512, "mask_bit": "start_delay", "mask_value": 2, "copies": "startDelayMicroseconds = dwStartDelay (no validation)", "source": "EffectMarshaller.cpp:136-139" }
+    ],
+    "type_specific": [
+      { "kinds": ["constant"], "struct": "DICONSTANTFORCE", "requires": "cbTypeSpecificParams == sizeof(DICONSTANTFORCE); |lMagnitude| <= 10000", "maps": { "magnitude": "lMagnitude" }, "source": "EffectMarshaller.cpp:51-57" },
+      { "kinds": ["ramp"], "struct": "DIRAMPFORCE", "requires": "cb == sizeof(DIRAMPFORCE); |lStart|,|lEnd| <= 10000", "maps": { "start": "lStart", "end": "lEnd" }, "source": "EffectMarshaller.cpp:58-65" },
+      { "kinds": ["square", "sine", "triangle", "sawtooth_up", "sawtooth_down"], "struct": "DIPERIODIC", "requires": "cb == sizeof(DIPERIODIC); dwMagnitude <= 10000; |lOffset| <= 10000; dwPhase < 36000; dwPeriod != 0", "maps": { "magnitude": "dwMagnitude", "offset": "lOffset", "phase_hundredths_deg": "dwPhase", "period_us": "dwPeriod" }, "source": "EffectMarshaller.cpp:66-80" },
+      { "kinds": ["spring", "damper", "friction", "inertia"], "struct": "DICONDITION", "requires": "cb == sizeof(DICONDITION) (exactly one axis block); |lOffset|,|lPositiveCoefficient|,|lNegativeCoefficient| <= 10000; dwPositiveSaturation,dwNegativeSaturation <= 10000; 0 <= lDeadBand <= 10000", "maps": { "offset": "lOffset", "positive_coefficient": "lPositiveCoefficient", "negative_coefficient": "lNegativeCoefficient", "positive_saturation": "dwPositiveSaturation", "negative_saturation": "dwNegativeSaturation", "dead_band": "lDeadBand" }, "source": "EffectMarshaller.cpp:81-99" },
+      { "kinds": ["custom"], "struct": "DICUSTOMFORCE", "requires": "cb == sizeof(DICUSTOMFORCE); cChannels == 1; dwSamplePeriod != 0; 1 <= cSamples <= 4096; rglForceData != null; every |sample| <= 10000", "maps": { "samples": "rglForceData[0..cSamples)", "sample_period_us": "dwSamplePeriod" }, "source": "EffectMarshaller.cpp:100-113" }
+    ],
+    "null_type_specific": { "condition": "lpvTypeSpecificParams == null", "hresult": "DIERR_INVALIDPARAM", "source": "EffectMarshaller.cpp:49" },
+    "download_control_flags": [
+      { "flag": "DIEP_NODOWNLOAD", "value": 2147483648, "behaviour": "send ValidateEffect (10) instead of UpsertEffect (11); on success return S_OK without touching *handle or starting", "source": "LogiControlFfb.cpp:287-293" },
+      { "flag": "DIEP_START", "value": 536870912, "behaviour": "after a successful upsert, StartEffect(handle, iterations 1, solo false, restart = !(flags & DIEP_NORESTART)); its HRESULT is returned", "source": "LogiControlFfb.cpp:298-304" },
+      { "flag": "DIEP_NORESTART", "value": 1073741824, "behaviour": "only meaningful with DIEP_START: restart flag cleared (broker returns Ok without restarting a Delayed/Playing/Paused effect)", "source": "LogiControlFfb.cpp:303; EffectEngine.cs:163-166" }
+    ],
+    "upsert_payload": "u32 handle | u16 update_mask | u16 0 | EffectDefinitionCodec bytes (LogiControlFfb.cpp:280-286); response payload u32 assigned handle, 0 -> E_FAIL, size != 4 -> E_FAIL (LogiControlFfb.cpp:294-296)"
+  },
+  "disffc_to_device_command": {
+    "note": "SendForceFeedbackCommand payload is 4 bytes [command, 0, 0, 0] (LogiControlFfb.cpp:235-237). Only single-flag values are accepted; any other value (including combinations) -> E_INVALIDARG. Broker DeviceForceCommand value 6 (EmergencyStop) is never produced by the provider but is accepted from any provider IPC client (BrokerRequestDispatcher.cs:419-432, BrokerSessionCoordinator.cs:301-302).",
+    "entries": [
+      { "disffc": "DISFFC_PAUSE", "disffc_value": 4, "device_command": "pause", "device_command_value": 0, "source": "LogiControlFfb.cpp:225" },
+      { "disffc": "DISFFC_CONTINUE", "disffc_value": 8, "device_command": "continue", "device_command_value": 1, "source": "LogiControlFfb.cpp:226" },
+      { "disffc": "DISFFC_SETACTUATORSON", "disffc_value": 16, "device_command": "actuators_on", "device_command_value": 2, "source": "LogiControlFfb.cpp:227" },
+      { "disffc": "DISFFC_SETACTUATORSOFF", "disffc_value": 32, "device_command": "actuators_off", "device_command_value": 3, "source": "LogiControlFfb.cpp:228" },
+      { "disffc": "DISFFC_STOPALL", "disffc_value": 2, "device_command": "stop_all", "device_command_value": 4, "source": "LogiControlFfb.cpp:229" },
+      { "disffc": "DISFFC_RESET", "disffc_value": 1, "device_command": "reset", "device_command_value": 5, "source": "LogiControlFfb.cpp:230" }
+    ],
+    "otherwise": { "hresult": "E_INVALIDARG", "source": "LogiControlFfb.cpp:231" }
+  },
+  "broker_result_to_hresult": {
+    "function": "MapResult",
+    "source": "LogiControlFfb.cpp:110-124",
+    "entries": [
+      { "broker_result": "ok", "value": 0, "hresult": "S_OK", "hex": "0x00000000", "source": "LogiControlFfb.cpp:112" },
+      { "broker_result": "invalid_argument", "value": 1, "hresult": "DIERR_INVALIDPARAM", "hex": "0x80070057", "source": "LogiControlFfb.cpp:113" },
+      { "broker_result": "unsupported", "value": 2, "hresult": "DIERR_UNSUPPORTED", "hex": "0x80004001", "source": "LogiControlFfb.cpp:114" },
+      { "broker_result": "device_full", "value": 3, "hresult": "DIERR_DEVICEFULL", "hex": "0x80040201", "source": "LogiControlFfb.cpp:115" },
+      { "broker_result": "other_application_has_priority", "value": 4, "hresult": "DIERR_OTHERAPPHASPRIO", "hex": "0x80070005", "source": "LogiControlFfb.cpp:116" },
+      { "broker_result": "input_lost", "value": 5, "hresult": "DIERR_INPUTLOST", "hex": "0x8007001E", "source": "LogiControlFfb.cpp:117" },
+      { "broker_result": "not_found", "value": 6, "hresult": "DIERR_NOTDOWNLOADED", "hex": "0x80040203", "source": "LogiControlFfb.cpp:118" },
+      { "broker_result": "device_not_ready", "value": 7, "hresult": "DIERR_INPUTLOST", "hex": "0x8007001E", "source": "LogiControlFfb.cpp:119" },
+      { "broker_result": "protocol_error", "value": 8, "hresult": "E_FAIL", "hex": "0x80004005", "source": "LogiControlFfb.cpp:120-121" },
+      { "broker_result": "internal_error", "value": 9, "hresult": "E_FAIL", "hex": "0x80004005", "source": "LogiControlFfb.cpp:121" }
+    ],
+    "otherwise": { "hresult": "E_FAIL", "source": "LogiControlFfb.cpp:123" }
+  },
+  "get_versions": {
+    "source": "LogiControlFfb.cpp:46-47,196-203",
+    "requires": "versions != null and versions->dwSize >= sizeof(DIDRIVERVERSIONS), else E_INVALIDARG",
+    "dwFirmwareRevision": 4898,
+    "dwFirmwareRevision_hex": "0x1322",
+    "dwHardwareRevision": 4898,
+    "dwHardwareRevision_hex": "0x1322",
+    "dwFFDriverVersion": 131072,
+    "dwFFDriverVersion_hex": "0x00020000"
+  },
+  "get_force_feedback_state": {
+    "source": "LogiControlFfb.cpp:240-260; broker side BrokerRequestDispatcher.cs:435-462",
+    "requires": "externalId matches, state != null, state->dwSize >= sizeof(DIDEVICESTATE), else E_INVALIDARG; QueryDeviceState response payload must be exactly 24 bytes else E_FAIL",
+    "broker_payload": "u64 owner_session_id @0 | u64 session_id @8 | u32 flags @16 (bit0 paused, bit1 actuators_enabled, bit2 has_active_effects) | i32 downloaded_effect_count @20",
+    "dwState": {
+      "always": ["DIGFFS_POWERON", "DIGFFS_SAFETYSWITCHOFF", "DIGFFS_USERFFSWITCHON"],
+      "always_value": 1600,
+      "if_flags_bit0_paused": "DIGFFS_PAUSED (4)",
+      "if_flags_bit1_actuators_enabled": "DIGFFS_ACTUATORSON (16)",
+      "else": "DIGFFS_ACTUATORSOFF (32)",
+      "never_reported": ["DIGFFS_EMPTY", "DIGFFS_STOPPED", "DIGFFS_DEVICELOST", "DIGFFS_POWEROFF"],
+      "flags_bit2_has_active_effects": "ignored by the provider",
+      "examples": [
+        { "paused": false, "actuators_enabled": true, "dwState": 1616 },
+        { "paused": true, "actuators_enabled": true, "dwState": 1620 },
+        { "paused": false, "actuators_enabled": false, "dwState": 1632 },
+        { "paused": true, "actuators_enabled": false, "dwState": 1636 }
+      ]
+    },
+    "dwLoad": {
+      "formula": "min(100, (u32)downloaded_effect_count * 100 / 16) with unsigned 32-bit integer division (16 = EffectDefinitionValidator.MaximumEffectsPerSession)",
+      "examples": [
+        { "downloaded": 0, "dwLoad": 0 },
+        { "downloaded": 1, "dwLoad": 6 },
+        { "downloaded": 3, "dwLoad": 18 },
+        { "downloaded": 8, "dwLoad": 50 },
+        { "downloaded": 15, "dwLoad": 93 },
+        { "downloaded": 16, "dwLoad": 100 }
+      ]
+    }
+  },
+  "get_effect_status": {
+    "source": "LogiControlFfb.cpp:331-348; broker side BrokerRequestDispatcher.cs:375-401",
+    "requires": "externalId matches, handle != 0, status != null else E_INVALIDARG; response payload >= 4 bytes else E_FAIL",
+    "playback_byte": "QueryEffect response payload[0] = (byte)EffectPlaybackState",
+    "entries": [
+      { "state": "downloaded", "value": 0, "status": 0 },
+      { "state": "delayed", "value": 1, "status": "DIEGES_PLAYING (1)" },
+      { "state": "playing", "value": 2, "status": "DIEGES_PLAYING (1)" },
+      { "state": "paused", "value": 3, "status": "DIEGES_PLAYING (1)" },
+      { "state": "stopped", "value": 4, "status": 0 },
+      { "state": "completed", "value": 5, "status": 0 }
+    ]
+  },
+  "start_effect": {
+    "source": "LogiControlFfb.cpp:314-323,374-382",
+    "requires": "externalId matches, handle != 0, iterations != 0, (mode & ~(DIES_SOLO | DIES_NODOWNLOAD)) == 0, else E_INVALIDARG",
+    "payload": "u32 handle | u32 iterations | u32 flags (bit0 solo = mode & DIES_SOLO, bit1 restart = always 1)",
+    "dies_nodownload": "accepted and ignored",
+    "iterations_infinite": "INFINITE (0xFFFFFFFF) is passed through as a count; the engine multiplies duration * iterations in u64 (EffectEngine.cs:451)"
+  },
+  "other_callbacks": [
+    { "callback": "Escape", "result": "DIERR_UNSUPPORTED", "source": "LogiControlFfb.cpp:205-208" },
+    { "callback": "SetGain", "result": "gain > 10000 or externalId mismatch -> E_INVALIDARG; payload u32 gain; MapResult", "source": "LogiControlFfb.cpp:210-218" },
+    { "callback": "DestroyEffect / StopEffect", "result": "handle 0 or externalId mismatch -> E_INVALIDARG; payload u32 handle; MapResult", "source": "LogiControlFfb.cpp:308-312,325-329,366-372" },
+    { "callback": "DeviceID", "result": "begin == 0 -> close IPC, forget path, S_OK; init info null / dwSize < sizeof(DIHIDFFINITINFO) / empty pwszDeviceInterface -> E_INVALIDARG; else remember interface path and externalId, S_OK", "source": "LogiControlFfb.cpp:171-194" },
+    { "callback": "EnsureConnected (all IPC callbacks)", "result": "no device path -> DIERR_NOTINITIALIZED; connect/bind result through MapResult", "source": "LogiControlFfb.cpp:353-364" },
+    { "callback": "QueryInterface", "result": "IID_IUnknown / IID_IDirectInputEffectDriver -> S_OK, else E_NOINTERFACE; null out pointer -> E_POINTER", "source": "LogiControlFfb.cpp:152-161" },
+    { "callback": "DllGetClassObject", "result": "CLSID {32FC17A4-0050-419A-BB41-59B228B5CFF4} only, else CLASS_E_CLASSNOTAVAILABLE; aggregation -> CLASS_E_NOAGGREGATION", "source": "LogiControlFfb.cpp:28-30,413-420,434-441" },
+    { "callback": "DllCanUnloadNow", "result": "S_OK when no live objects and no locks, else S_FALSE", "source": "LogiControlFfb.cpp:443-445" }
+  ]
+}

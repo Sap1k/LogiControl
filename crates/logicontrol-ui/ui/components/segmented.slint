@@ -1,0 +1,88 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+// Segmented control: a small set of mutually exclusive options shown side by
+// side (Driving Force Pro steering range 200° / 900°, theme mode, filters).
+//
+// Rust owns `selected-index`; clicking or pressing Left/Right emits
+// `selected(index)` and Rust writes the new index back. The selected segment
+// is shown filled, in bold and with a check glyph, so the state does not
+// rely on colour alone. No wheel handling: scrolling never changes it.
+
+import { Theme, Icons } from "../theme.slint";
+import { Icon } from "primitives.slint";
+
+export component Segmented inherits Rectangle {
+    in property <[string]> options;
+    in property <int> selected-index;
+    in property <bool> enabled: true;
+    in property <string> label;
+    callback selected(index: int);
+
+    min-height: Theme.control-height;
+    horizontal-stretch: 0;
+    border-radius: Theme.radius-s;
+    background: Theme.subtle-fill;
+    border-width: focus.has-focus ? 2px : 1px;
+    border-color: focus.has-focus ? Theme.text-primary : Theme.control-stroke;
+    accessible-role: tab-list;
+    accessible-label: label;
+    forward-focus: focus;
+
+    focus := FocusScope {
+        enabled: root.enabled;
+        key-pressed(event) => {
+            if event.text == Key.RightArrow && root.selected-index < root.options.length - 1 {
+                root.selected(root.selected-index + 1);
+                return accept;
+            }
+            if event.text == Key.LeftArrow && root.selected-index > 0 {
+                root.selected(root.selected-index - 1);
+                return accept;
+            }
+            reject
+        }
+
+        HorizontalLayout {
+            padding: 2px;
+            spacing: 2px;
+            for option[index] in root.options : Rectangle {
+                property <bool> is-selected: index == root.selected-index;
+                min-width: 72px;
+                horizontal-stretch: 1;
+                border-radius: Theme.radius-s - 1px;
+                background: is-selected ? (root.enabled ? Theme.accent : Theme.text-disabled) : touch.has-hover && root.enabled ? Theme.subtle-fill : transparent;
+                accessible-role: tab;
+                accessible-label: option;
+                accessible-checked: is-selected;
+                accessible-action-default => { if root.enabled { root.selected(index); } }
+
+                HorizontalLayout {
+                    padding-left: Theme.space-m;
+                    padding-right: Theme.space-m;
+                    spacing: Theme.space-xs;
+                    alignment: center;
+                    if is-selected : Icon {
+                        glyph: Icons.success;
+                        size: 12px;
+                        color: Theme.text-on-accent;
+                    }
+                    Text {
+                        text: option;
+                        font-size: Theme.body.size;
+                        font-weight: is-selected ? 600 : 400;
+                        color: is-selected ? Theme.text-on-accent : (root.enabled ? Theme.text-primary : Theme.text-disabled);
+                        vertical-alignment: center;
+                    }
+                }
+
+                touch := TouchArea {
+                    enabled: root.enabled;
+                    clicked => {
+                        focus.focus();
+                        root.selected(index);
+                    }
+                }
+            }
+        }
+    }
+}

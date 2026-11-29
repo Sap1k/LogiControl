@@ -1,0 +1,28 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+[package]
+name = "logicontrol-runtime"
+description = "LogiControl 500 Hz effect runtime, command marshalling and HID output pump."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+logicontrol-common = { workspace = true }
+logicontrol-protocol = { workspace = true }
+logicontrol-engine = { workspace = true }
+logicontrol-hid = { workspace = true }
+windows = { workspace = true, features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_System_Performance",
+    "Win32_System_Threading",
+] }
+
+[dev-dependencies]
+logicontrol-hid = { workspace = true, features = ["testing"] }
+
+[lints]
+workspace = true

@@ -1,0 +1,21 @@
+# Rust
+/target/
+
+# Local build and release output
+/artifacts/
+/out/
+/TestResults/
+
+# IDEs and operating system
+.idea/
+.vscode/
+.vs/
+*.user
+.DS_Store
+Thumbs.db
+
+# Local hardware diagnostics and captures
+*.etl
+*.pcap
+*.pcapng
+hardware-logs/

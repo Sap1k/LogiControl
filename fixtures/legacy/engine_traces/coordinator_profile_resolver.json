@@ -1,0 +1,388 @@
+{
+  "name": "coordinator_profile_resolver",
+  "description": "RuntimeSettingsResolver is invoked with the owner's executable path when a session claims ownership (settings applied before the start) and with null when ownership is released (default settings re-applied). Resolver returning null leaves settings unchanged. Uses the default applier (SetRuntimeSettings).",
+  "target": "broker_session_coordinator",
+  "config": {
+    "runtime_settings_resolver": {
+      "description": "path == mapped_path -> profile; path == null -> defaults; any other path -> null (no change)",
+      "mapped_path": "C:\\Games\\Example\\game.exe",
+      "profile": {
+        "range_degrees": 540,
+        "master_gain": 5000,
+        "periodic_gain": 10000,
+        "spring_gain": 10000,
+        "damper_gain": 10000,
+        "friction_gain": 10000,
+        "boundary_force": 2000,
+        "idle_autocenter": 0
+      },
+      "defaults": {
+        "range_degrees": 900,
+        "master_gain": 9000,
+        "periodic_gain": 10000,
+        "spring_gain": 10000,
+        "damper_gain": 10000,
+        "friction_gain": 10000,
+        "boundary_force": 3000,
+        "idle_autocenter": 1500
+      }
+    }
+  },
+  "steps": [
+    {
+      "index": 0,
+      "t_us": 0,
+      "op": "open_session",
+      "args": {
+        "executable_path": "C:\\Games\\Example\\game.exe"
+      },
+      "result": {
+        "broker_result": "ok",
+        "owner_session_id": 0,
+        "session_id": 1
+      }
+    },
+    {
+      "index": 1,
+      "t_us": 0,
+      "op": "open_session",
+      "args": {
+        "executable_path": "C:\\Games\\Other\\other.exe"
+      },
+      "result": {
+        "broker_result": "ok",
+        "owner_session_id": 0,
+        "session_id": 2
+      }
+    },
+    {
+      "index": 2,
+      "t_us": 0,
+      "op": "upsert_effect",
+      "args": {
+        "session_id": 1,
+        "handle": 0,
+        "update_mask": {
+          "value": 255,
+          "bits": [
+            "duration",
+            "start_delay",
+            "sample_period",
+            "gain",
+            "direction",
+            "envelope",
+            "type_specific",
+            "axis"
+          ],
+          "unknown_bits": 0
+        },
+        "definition": {
+          "kind": "constant",
+          "kind_id": 1,
+          "common": {
+            "duration_us": 4294967295,
+            "start_delay_us": 0,
+            "sample_period_us": 0,
+            "gain": 10000,
+            "direction": 10000,
+            "axis_identifier": 0,
+            "envelope": null
+          },
+          "magnitude": 4000
+        },
+        "validate_only": false
+      },
+      "result": {
+        "broker_result": "ok",
+        "owner_session_id": 0,
+        "assigned_handle": 1
+      }
+    },
+    {
+      "index": 3,
+      "t_us": 0,
+      "op": "render",
+      "args": {},
+      "output": {
+        "snapshot": {
+          "timestamp_us": 0,
+          "software_force": 0,
+          "active_effect_count": 0,
+          "condition_slot_mask": 0,
+          "unclamped_peak": 0,
+          "clipped_ticks": 0,
+          "rendered_ticks": 0
+        },
+        "stop_all_barrier": false,
+        "output_inhibited": false,
+        "condition_changes": [],
+        "has_active_effects": false,
+        "runtime_settings": {
+          "range_degrees": 900,
+          "master_gain": 10000,
+          "periodic_gain": 10000,
+          "spring_gain": 10000,
+          "damper_gain": 10000,
+          "friction_gain": 10000,
+          "boundary_force": 3000,
+          "idle_autocenter": 0
+        }
+      }
+    },
+    {
+      "index": 4,
+      "t_us": 0,
+      "op": "start_effect",
+      "args": {
+        "session_id": 1,
+        "handle": 1,
+        "iterations": 1,
+        "solo": false,
+        "restart": true
+      },
+      "result": {
+        "broker_result": "ok",
+        "owner_session_id": 1
+      }
+    },
+    {
+      "index": 5,
+      "t_us": 0,
+      "op": "render",
+      "args": {},
+      "output": {
+        "snapshot": {
+          "timestamp_us": 0,
+          "software_force": 2000,
+          "active_effect_count": 1,
+          "condition_slot_mask": 0,
+          "unclamped_peak": 2000,
+          "clipped_ticks": 0,
+          "rendered_ticks": 1
+        },
+        "stop_all_barrier": false,
+        "output_inhibited": false,
+        "condition_changes": [],
+        "has_active_effects": true,
+        "runtime_settings": {
+          "range_degrees": 540,
+          "master_gain": 5000,
+          "periodic_gain": 10000,
+          "spring_gain": 10000,
+          "damper_gain": 10000,
+          "friction_gain": 10000,
+          "boundary_force": 2000,
+          "idle_autocenter": 0
+        }
+      }
+    },
+    {
+      "index": 6,
+      "t_us": 0,
+      "op": "query_global_status",
+      "args": {},
+      "result": {
+        "owner_session_id": 1,
+        "session_count": 2,
+        "downloaded_effect_count": 1,
+        "has_active_effects": true,
+        "emergency_stop_latched": false,
+        "owner_executable_path": "C:\\Games\\Example\\game.exe"
+      }
+    },
+    {
+      "index": 7,
+      "t_us": 0,
+      "op": "stop_effect",
+      "args": {
+        "session_id": 1,
+        "handle": 1
+      },
+      "result": {
+        "broker_result": "ok",
+        "owner_session_id": 0
+      }
+    },
+    {
+      "index": 8,
+      "t_us": 0,
+      "op": "render",
+      "args": {},
+      "output": {
+        "snapshot": {
+          "timestamp_us": 0,
+          "software_force": 0,
+          "active_effect_count": 0,
+          "condition_slot_mask": 0,
+          "unclamped_peak": 0,
+          "clipped_ticks": 0,
+          "rendered_ticks": 0
+        },
+        "stop_all_barrier": false,
+        "output_inhibited": false,
+        "condition_changes": [],
+        "has_active_effects": false,
+        "runtime_settings": {
+          "range_degrees": 900,
+          "master_gain": 9000,
+          "periodic_gain": 10000,
+          "spring_gain": 10000,
+          "damper_gain": 10000,
+          "friction_gain": 10000,
+          "boundary_force": 3000,
+          "idle_autocenter": 1500
+        }
+      }
+    },
+    {
+      "index": 9,
+      "t_us": 0,
+      "op": "upsert_effect",
+      "args": {
+        "session_id": 2,
+        "handle": 0,
+        "update_mask": {
+          "value": 255,
+          "bits": [
+            "duration",
+            "start_delay",
+            "sample_period",
+            "gain",
+            "direction",
+            "envelope",
+            "type_specific",
+            "axis"
+          ],
+          "unknown_bits": 0
+        },
+        "definition": {
+          "kind": "constant",
+          "kind_id": 1,
+          "common": {
+            "duration_us": 4294967295,
+            "start_delay_us": 0,
+            "sample_period_us": 0,
+            "gain": 10000,
+            "direction": 10000,
+            "axis_identifier": 0,
+            "envelope": null
+          },
+          "magnitude": 4000
+        },
+        "validate_only": false
+      },
+      "result": {
+        "broker_result": "ok",
+        "owner_session_id": 0,
+        "assigned_handle": 1
+      }
+    },
+    {
+      "index": 10,
+      "t_us": 0,
+      "op": "start_effect",
+      "args": {
+        "session_id": 2,
+        "handle": 1,
+        "iterations": 1,
+        "solo": false,
+        "restart": true
+      },
+      "result": {
+        "broker_result": "ok",
+        "owner_session_id": 2
+      }
+    },
+    {
+      "index": 11,
+      "t_us": 0,
+      "op": "render",
+      "args": {},
+      "output": {
+        "snapshot": {
+          "timestamp_us": 0,
+          "software_force": 3600,
+          "active_effect_count": 1,
+          "condition_slot_mask": 0,
+          "unclamped_peak": 3600,
+          "clipped_ticks": 0,
+          "rendered_ticks": 1
+        },
+        "stop_all_barrier": false,
+        "output_inhibited": false,
+        "condition_changes": [],
+        "has_active_effects": true,
+        "runtime_settings": {
+          "range_degrees": 900,
+          "master_gain": 9000,
+          "periodic_gain": 10000,
+          "spring_gain": 10000,
+          "damper_gain": 10000,
+          "friction_gain": 10000,
+          "boundary_force": 3000,
+          "idle_autocenter": 1500
+        }
+      }
+    },
+    {
+      "index": 12,
+      "t_us": 0,
+      "op": "stop_effect",
+      "args": {
+        "session_id": 2,
+        "handle": 1
+      },
+      "result": {
+        "broker_result": "ok",
+        "owner_session_id": 0
+      }
+    },
+    {
+      "index": 13,
+      "t_us": 0,
+      "op": "start_effect",
+      "args": {
+        "session_id": 1,
+        "handle": 999,
+        "iterations": 1,
+        "solo": false,
+        "restart": true
+      },
+      "result": {
+        "broker_result": "not_found",
+        "owner_session_id": 0
+      }
+    },
+    {
+      "index": 14,
+      "t_us": 0,
+      "op": "render",
+      "args": {},
+      "output": {
+        "snapshot": {
+          "timestamp_us": 0,
+          "software_force": 0,
+          "active_effect_count": 0,
+          "condition_slot_mask": 0,
+          "unclamped_peak": 0,
+          "clipped_ticks": 0,
+          "rendered_ticks": 0
+        },
+        "stop_all_barrier": false,
+        "output_inhibited": false,
+        "condition_changes": [],
+        "has_active_effects": false,
+        "runtime_settings": {
+          "range_degrees": 540,
+          "master_gain": 5000,
+          "periodic_gain": 10000,
+          "spring_gain": 10000,
+          "damper_gain": 10000,
+          "friction_gain": 10000,
+          "boundary_force": 2000,
+          "idle_autocenter": 0
+        }
+      }
+    }
+  ]
+}

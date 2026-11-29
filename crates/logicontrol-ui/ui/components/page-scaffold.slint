@@ -1,0 +1,27 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+// Scrollable page body with consistent padding and a maximum content width
+// (centered when the window is wide).
+
+import { ScrollView } from "std-widgets.slint";
+import { Theme } from "../theme.slint";
+
+export component PageScaffold inherits ScrollView {
+    horizontal-scrollbar-policy: ScrollBarPolicy.always-off;
+
+    HorizontalLayout {
+        padding-left: Theme.page-padding;
+        padding-right: Theme.page-padding;
+        padding-top: Theme.space-xl;
+        padding-bottom: Theme.space-xxl;
+        Rectangle { horizontal-stretch: 1; }
+        VerticalLayout {
+            horizontal-stretch: 1000;
+            max-width: Theme.content-max-width;
+            spacing: Theme.space-l;
+            alignment: start;
+            @children
+        }
+        Rectangle { horizontal-stretch: 1; }
+    }
+}

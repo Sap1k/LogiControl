@@ -1,0 +1,241 @@
+{
+  "source": "tools/install/Register-Development.ps1",
+  "command": "pwsh -NoProfile -NonInteractive -File tools/install/Register-Development.ps1 -PlanOnly",
+  "placeholders": {
+    "{REPO}": "repository root",
+    "{X64_DLL}": "{REPO}\\out\\build\\windows-x64\\native\\LogiControl.Ffb\\Release\\LogiControl.Ffb.dll (default -Provider64)",
+    "{X86_DLL}": "{REPO}\\out\\build\\windows-x86\\native\\LogiControl.Ffb\\Release\\LogiControl.Ffb.dll (default -Provider32)"
+  },
+  "plan_stdout": "{\n  \"changed\": false,\n  \"clsid\": \"{32FC17A4-0050-419A-BB41-59B228B5CFF4}\",\n  \"productIds\": [\n    \"C29A\",\n    \"C29B\",\n    \"C299\",\n    \"C298\"\n  ],\n  \"oemRoots\": [\n    \"HKLM:\\\\SYSTEM\\\\CurrentControlSet\\\\Control\\\\MediaProperties\\\\PrivateProperties\\\\Joystick\\\\OEM\\\\VID_046D&PID_C29A\",\n    \"HKLM:\\\\SYSTEM\\\\CurrentControlSet\\\\Control\\\\MediaProperties\\\\PrivateProperties\\\\Joystick\\\\OEM\\\\VID_046D&PID_C29B\",\n    \"HKLM:\\\\SYSTEM\\\\CurrentControlSet\\\\Control\\\\MediaProperties\\\\PrivateProperties\\\\Joystick\\\\OEM\\\\VID_046D&PID_C299\",\n    \"HKLM:\\\\SYSTEM\\\\CurrentControlSet\\\\Control\\\\MediaProperties\\\\PrivateProperties\\\\Joystick\\\\OEM\\\\VID_046D&PID_C298\",\n    \"HKCU:\\\\SYSTEM\\\\CurrentControlSet\\\\Control\\\\MediaProperties\\\\PrivateProperties\\\\Joystick\\\\OEM\\\\VID_046D&PID_C29A\",\n    \"HKCU:\\\\SYSTEM\\\\CurrentControlSet\\\\Control\\\\MediaProperties\\\\PrivateProperties\\\\Joystick\\\\OEM\\\\VID_046D&PID_C29B\",\n    \"HKCU:\\\\SYSTEM\\\\CurrentControlSet\\\\Control\\\\MediaProperties\\\\PrivateProperties\\\\Joystick\\\\OEM\\\\VID_046D&PID_C299\",\n    \"HKCU:\\\\SYSTEM\\\\CurrentControlSet\\\\Control\\\\MediaProperties\\\\PrivateProperties\\\\Joystick\\\\OEM\\\\VID_046D&PID_C298\"\n  ],\n  \"forceFeedbackRoots\": [\n    \"HKLM:\\\\SYSTEM\\\\CurrentControlSet\\\\Control\\\\MediaProperties\\\\PrivateProperties\\\\Joystick\\\\OEM\\\\VID_046D&PID_C29A\\\\OEMForceFeedback\",\n    \"HKLM:\\\\SYSTEM\\\\CurrentControlSet\\\\Control\\\\MediaProperties\\\\PrivateProperties\\\\Joystick\\\\OEM\\\\VID_046D&PID_C29B\\\\OEMForceFeedback\",\n    \"HKLM:\\\\SYSTEM\\\\CurrentControlSet\\\\Control\\\\MediaProperties\\\\PrivateProperties\\\\Joystick\\\\OEM\\\\VID_046D&PID_C299\\\\OEMForceFeedback\",\n    \"HKLM:\\\\SYSTEM\\\\CurrentControlSet\\\\Control\\\\MediaProperties\\\\PrivateProperties\\\\Joystick\\\\OEM\\\\VID_046D&PID_C298\\\\OEMForceFeedback\",\n    \"HKCU:\\\\SYSTEM\\\\CurrentControlSet\\\\Control\\\\MediaProperties\\\\PrivateProperties\\\\Joystick\\\\OEM\\\\VID_046D&PID_C29A\\\\OEMForceFeedback\",\n    \"HKCU:\\\\SYSTEM\\\\CurrentControlSet\\\\Control\\\\MediaProperties\\\\PrivateProperties\\\\Joystick\\\\OEM\\\\VID_046D&PID_C29B\\\\OEMForceFeedback\",\n    \"HKCU:\\\\SYSTEM\\\\CurrentControlSet\\\\Control\\\\MediaProperties\\\\PrivateProperties\\\\Joystick\\\\OEM\\\\VID_046D&PID_C299\\\\OEMForceFeedback\",\n    \"HKCU:\\\\SYSTEM\\\\CurrentControlSet\\\\Control\\\\MediaProperties\\\\PrivateProperties\\\\Joystick\\\\OEM\\\\VID_046D&PID_C298\\\\OEMForceFeedback\"\n  ],\n  \"axisRoots\": [\n    \"HKLM:\\\\SYSTEM\\\\CurrentControlSet\\\\Control\\\\MediaProperties\\\\PrivateProperties\\\\Joystick\\\\OEM\\\\VID_046D&PID_C29A\\\\Axes\",\n    \"HKLM:\\\\SYSTEM\\\\CurrentControlSet\\\\Control\\\\MediaProperties\\\\PrivateProperties\\\\Joystick\\\\OEM\\\\VID_046D&PID_C29B\\\\Axes\",\n    \"HKLM:\\\\SYSTEM\\\\CurrentControlSet\\\\Control\\\\MediaProperties\\\\PrivateProperties\\\\Joystick\\\\OEM\\\\VID_046D&PID_C299\\\\Axes\",\n    \"HKLM:\\\\SYSTEM\\\\CurrentControlSet\\\\Control\\\\MediaProperties\\\\PrivateProperties\\\\Joystick\\\\OEM\\\\VID_046D&PID_C298\\\\Axes\",\n    \"HKCU:\\\\SYSTEM\\\\CurrentControlSet\\\\Control\\\\MediaProperties\\\\PrivateProperties\\\\Joystick\\\\OEM\\\\VID_046D&PID_C29A\\\\Axes\",\n    \"HKCU:\\\\SYSTEM\\\\CurrentControlSet\\\\Control\\\\MediaProperties\\\\PrivateProperties\\\\Joystick\\\\OEM\\\\VID_046D&PID_C29B\\\\Axes\",\n    \"HKCU:\\\\SYSTEM\\\\CurrentControlSet\\\\Control\\\\MediaProperties\\\\PrivateProperties\\\\Joystick\\\\OEM\\\\VID_046D&PID_C299\\\\Axes\",\n    \"HKCU:\\\\SYSTEM\\\\CurrentControlSet\\\\Control\\\\MediaProperties\\\\PrivateProperties\\\\Joystick\\\\OEM\\\\VID_046D&PID_C298\\\\Axes\"\n  ],\n  \"classRoots\": [\n    \"HKLM:\\\\SOFTWARE\\\\Classes\\\\CLSID\\\\{32FC17A4-0050-419A-BB41-59B228B5CFF4}\",\n    \"HKLM:\\\\SOFTWARE\\\\Classes\\\\WOW6432Node\\\\CLSID\\\\{32FC17A4-0050-419A-BB41-59B228B5CFF4}\"\n  ],\n  \"operationOrder\": [\n    \"conflict-check\",\n    \"backup\",\n    \"com\",\n    \"oem-force-feedback\",\n    \"axes\",\n    \"manifest\"\n  ],\n  \"conflictPolicy\": \"refuse-unless-explicit-replace\",\n  \"uninstallPolicy\": \"manifest-owned-only\"\n}",
+  "plan": {
+    "changed": false,
+    "clsid": "{32FC17A4-0050-419A-BB41-59B228B5CFF4}",
+    "productIds": [
+      "C29A",
+      "C29B",
+      "C299",
+      "C298"
+    ],
+    "oemRoots": [
+      "HKLM:\\SYSTEM\\CurrentControlSet\\Control\\MediaProperties\\PrivateProperties\\Joystick\\OEM\\VID_046D&PID_C29A",
+      "HKLM:\\SYSTEM\\CurrentControlSet\\Control\\MediaProperties\\PrivateProperties\\Joystick\\OEM\\VID_046D&PID_C29B",
+      "HKLM:\\SYSTEM\\CurrentControlSet\\Control\\MediaProperties\\PrivateProperties\\Joystick\\OEM\\VID_046D&PID_C299",
+      "HKLM:\\SYSTEM\\CurrentControlSet\\Control\\MediaProperties\\PrivateProperties\\Joystick\\OEM\\VID_046D&PID_C298",
+      "HKCU:\\SYSTEM\\CurrentControlSet\\Control\\MediaProperties\\PrivateProperties\\Joystick\\OEM\\VID_046D&PID_C29A",
+      "HKCU:\\SYSTEM\\CurrentControlSet\\Control\\MediaProperties\\PrivateProperties\\Joystick\\OEM\\VID_046D&PID_C29B",
+      "HKCU:\\SYSTEM\\CurrentControlSet\\Control\\MediaProperties\\PrivateProperties\\Joystick\\OEM\\VID_046D&PID_C299",
+      "HKCU:\\SYSTEM\\CurrentControlSet\\Control\\MediaProperties\\PrivateProperties\\Joystick\\OEM\\VID_046D&PID_C298"
+    ],
+    "forceFeedbackRoots": [
+      "HKLM:\\SYSTEM\\CurrentControlSet\\Control\\MediaProperties\\PrivateProperties\\Joystick\\OEM\\VID_046D&PID_C29A\\OEMForceFeedback",
+      "HKLM:\\SYSTEM\\CurrentControlSet\\Control\\MediaProperties\\PrivateProperties\\Joystick\\OEM\\VID_046D&PID_C29B\\OEMForceFeedback",
+      "HKLM:\\SYSTEM\\CurrentControlSet\\Control\\MediaProperties\\PrivateProperties\\Joystick\\OEM\\VID_046D&PID_C299\\OEMForceFeedback",
+      "HKLM:\\SYSTEM\\CurrentControlSet\\Control\\MediaProperties\\PrivateProperties\\Joystick\\OEM\\VID_046D&PID_C298\\OEMForceFeedback",
+      "HKCU:\\SYSTEM\\CurrentControlSet\\Control\\MediaProperties\\PrivateProperties\\Joystick\\OEM\\VID_046D&PID_C29A\\OEMForceFeedback",
+      "HKCU:\\SYSTEM\\CurrentControlSet\\Control\\MediaProperties\\PrivateProperties\\Joystick\\OEM\\VID_046D&PID_C29B\\OEMForceFeedback",
+      "HKCU:\\SYSTEM\\CurrentControlSet\\Control\\MediaProperties\\PrivateProperties\\Joystick\\OEM\\VID_046D&PID_C299\\OEMForceFeedback",
+      "HKCU:\\SYSTEM\\CurrentControlSet\\Control\\MediaProperties\\PrivateProperties\\Joystick\\OEM\\VID_046D&PID_C298\\OEMForceFeedback"
+    ],
+    "axisRoots": [
+      "HKLM:\\SYSTEM\\CurrentControlSet\\Control\\MediaProperties\\PrivateProperties\\Joystick\\OEM\\VID_046D&PID_C29A\\Axes",
+      "HKLM:\\SYSTEM\\CurrentControlSet\\Control\\MediaProperties\\PrivateProperties\\Joystick\\OEM\\VID_046D&PID_C29B\\Axes",
+      "HKLM:\\SYSTEM\\CurrentControlSet\\Control\\MediaProperties\\PrivateProperties\\Joystick\\OEM\\VID_046D&PID_C299\\Axes",
+      "HKLM:\\SYSTEM\\CurrentControlSet\\Control\\MediaProperties\\PrivateProperties\\Joystick\\OEM\\VID_046D&PID_C298\\Axes",
+      "HKCU:\\SYSTEM\\CurrentControlSet\\Control\\MediaProperties\\PrivateProperties\\Joystick\\OEM\\VID_046D&PID_C29A\\Axes",
+      "HKCU:\\SYSTEM\\CurrentControlSet\\Control\\MediaProperties\\PrivateProperties\\Joystick\\OEM\\VID_046D&PID_C29B\\Axes",
+      "HKCU:\\SYSTEM\\CurrentControlSet\\Control\\MediaProperties\\PrivateProperties\\Joystick\\OEM\\VID_046D&PID_C299\\Axes",
+      "HKCU:\\SYSTEM\\CurrentControlSet\\Control\\MediaProperties\\PrivateProperties\\Joystick\\OEM\\VID_046D&PID_C298\\Axes"
+    ],
+    "classRoots": [
+      "HKLM:\\SOFTWARE\\Classes\\CLSID\\{32FC17A4-0050-419A-BB41-59B228B5CFF4}",
+      "HKLM:\\SOFTWARE\\Classes\\WOW6432Node\\CLSID\\{32FC17A4-0050-419A-BB41-59B228B5CFF4}"
+    ],
+    "operationOrder": [
+      "conflict-check",
+      "backup",
+      "com",
+      "oem-force-feedback",
+      "axes",
+      "manifest"
+    ],
+    "conflictPolicy": "refuse-unless-explicit-replace",
+    "uninstallPolicy": "manifest-owned-only"
+  },
+  "registry_values": {
+    "note": "Values the non-plan path writes; extracted from the script AST (no registry access). Binary values are REG_BINARY lowercase hex.",
+    "com_class": {
+      "roots": [
+        "HKLM:\\SOFTWARE\\Classes\\CLSID\\{32FC17A4-0050-419A-BB41-59B228B5CFF4}",
+        "HKLM:\\SOFTWARE\\Classes\\WOW6432Node\\CLSID\\{32FC17A4-0050-419A-BB41-59B228B5CFF4}"
+      ],
+      "default_value": "LogiControl DirectInput FFB Provider",
+      "default_value_source": "tools/install/Register-Development.ps1:155",
+      "in_proc_server32": {
+        "default_value_by_root": {
+          "HKLM:\\SOFTWARE\\Classes\\CLSID\\{32FC17A4-0050-419A-BB41-59B228B5CFF4}": "{X64_DLL}",
+          "HKLM:\\SOFTWARE\\Classes\\WOW6432Node\\CLSID\\{32FC17A4-0050-419A-BB41-59B228B5CFF4}": "{X86_DLL}"
+        },
+        "threading_model": {
+          "type": "REG_SZ",
+          "value": "Both"
+        },
+        "threading_model_source": "tools/install/Register-Development.ps1:157"
+      }
+    },
+    "oem_force_feedback": {
+      "key": "<oemRoot>\\OEMForceFeedback",
+      "attributes": {
+        "type": "REG_BINARY",
+        "hex": "00000000401f0000401f0000",
+        "source": "tools/install/Register-Development.ps1:163"
+      },
+      "clsid": {
+        "type": "REG_SZ",
+        "value": "{32FC17A4-0050-419A-BB41-59B228B5CFF4}",
+        "source": "tools/install/Register-Development.ps1:164"
+      },
+      "effects_key": "<oemRoot>\\OEMForceFeedback\\Effects\\<guid>  (default value = name, Attributes = REG_BINARY DIEFFECTATTRIBUTES)",
+      "effects": [
+        {
+          "guid": "{13541C20-8E33-11D0-9AD0-00A0C9A06E35}",
+          "name": "Constant",
+          "effect_id": 0,
+          "effect_type": 34305,
+          "static_params": 997,
+          "dynamic_params": 997,
+          "coords": 16,
+          "attributes_hex": "0000000001860000e5030000e503000010000000"
+        },
+        {
+          "guid": "{13541C21-8E33-11D0-9AD0-00A0C9A06E35}",
+          "name": "Ramp Force",
+          "effect_id": 1,
+          "effect_type": 34306,
+          "static_params": 997,
+          "dynamic_params": 997,
+          "coords": 16,
+          "attributes_hex": "0100000002860000e5030000e503000010000000"
+        },
+        {
+          "guid": "{13541C22-8E33-11D0-9AD0-00A0C9A06E35}",
+          "name": "Square Wave",
+          "effect_id": 2,
+          "effect_type": 34307,
+          "static_params": 997,
+          "dynamic_params": 997,
+          "coords": 16,
+          "attributes_hex": "0200000003860000e5030000e503000010000000"
+        },
+        {
+          "guid": "{13541C23-8E33-11D0-9AD0-00A0C9A06E35}",
+          "name": "Sine Wave",
+          "effect_id": 3,
+          "effect_type": 34307,
+          "static_params": 997,
+          "dynamic_params": 997,
+          "coords": 16,
+          "attributes_hex": "0300000003860000e5030000e503000010000000"
+        },
+        {
+          "guid": "{13541C24-8E33-11D0-9AD0-00A0C9A06E35}",
+          "name": "Triangle Wave",
+          "effect_id": 4,
+          "effect_type": 34307,
+          "static_params": 997,
+          "dynamic_params": 997,
+          "coords": 16,
+          "attributes_hex": "0400000003860000e5030000e503000010000000"
+        },
+        {
+          "guid": "{13541C25-8E33-11D0-9AD0-00A0C9A06E35}",
+          "name": "Sawtooth Up",
+          "effect_id": 5,
+          "effect_type": 34307,
+          "static_params": 997,
+          "dynamic_params": 997,
+          "coords": 16,
+          "attributes_hex": "0500000003860000e5030000e503000010000000"
+        },
+        {
+          "guid": "{13541C26-8E33-11D0-9AD0-00A0C9A06E35}",
+          "name": "Sawtooth Down",
+          "effect_id": 6,
+          "effect_type": 34307,
+          "static_params": 997,
+          "dynamic_params": 997,
+          "coords": 16,
+          "attributes_hex": "0600000003860000e5030000e503000010000000"
+        },
+        {
+          "guid": "{13541C27-8E33-11D0-9AD0-00A0C9A06E35}",
+          "name": "Spring",
+          "effect_id": 7,
+          "effect_type": 55300,
+          "static_params": 869,
+          "dynamic_params": 869,
+          "coords": 16,
+          "attributes_hex": "0700000004d80000650300006503000010000000"
+        },
+        {
+          "guid": "{13541C28-8E33-11D0-9AD0-00A0C9A06E35}",
+          "name": "Damper",
+          "effect_id": 8,
+          "effect_type": 55300,
+          "static_params": 869,
+          "dynamic_params": 869,
+          "coords": 16,
+          "attributes_hex": "0800000004d80000650300006503000010000000"
+        },
+        {
+          "guid": "{13541C29-8E33-11D0-9AD0-00A0C9A06E35}",
+          "name": "Inertia",
+          "effect_id": 9,
+          "effect_type": 55300,
+          "static_params": 869,
+          "dynamic_params": 869,
+          "coords": 16,
+          "attributes_hex": "0900000004d80000650300006503000010000000"
+        },
+        {
+          "guid": "{13541C2A-8E33-11D0-9AD0-00A0C9A06E35}",
+          "name": "Friction",
+          "effect_id": 10,
+          "effect_type": 55300,
+          "static_params": 869,
+          "dynamic_params": 869,
+          "coords": 16,
+          "attributes_hex": "0a00000004d80000650300006503000010000000"
+        },
+        {
+          "guid": "{13541C2B-8E33-11D0-9AD0-00A0C9A06E35}",
+          "name": "Custom Force",
+          "effect_id": 256,
+          "effect_type": 34309,
+          "static_params": 999,
+          "dynamic_params": 999,
+          "coords": 16,
+          "attributes_hex": "0001000005860000e7030000e703000010000000"
+        }
+      ],
+      "effects_source": [
+        "tools/install/Register-Development.ps1:104",
+        "tools/install/Register-Development.ps1:92"
+      ],
+      "software_params": 997,
+      "condition_params": 869
+    },
+    "axes": {
+      "key": "<oemRoot>\\Axes\\0",
+      "attributes": {
+        "type": "REG_BINARY",
+        "hex": "0101000001003000",
+        "source": "tools/install/Register-Development.ps1:80"
+      },
+      "ff_attributes": {
+        "type": "REG_BINARY",
+        "hex": "0a00000000010000",
+        "source": "tools/install/Register-Development.ps1:81"
+      }
+    }
+  }
+}

@@ -1,0 +1,787 @@
+{
+  "name": "coordinator_ownership",
+  "description": "First session to start an effect owns the wheel; a second session's start is refused (OtherApplicationHasPriority) until the owner becomes idle (stop/destroy/completion); non-owner sessions can still download; only the owner renders; closing the owning session sets the StopAll barrier and drains its condition slots; unknown sessions return InputLost.",
+  "target": "broker_session_coordinator",
+  "config": {},
+  "steps": [
+    {
+      "index": 0,
+      "t_us": 0,
+      "op": "open_session",
+      "args": {
+        "executable_path": "C:\\Games\\Example\\first.exe"
+      },
+      "result": {
+        "broker_result": "ok",
+        "owner_session_id": 0,
+        "session_id": 1
+      }
+    },
+    {
+      "index": 1,
+      "t_us": 0,
+      "op": "open_session",
+      "args": {
+        "executable_path": "C:\\Games\\Example\\second.exe"
+      },
+      "result": {
+        "broker_result": "ok",
+        "owner_session_id": 0,
+        "session_id": 2
+      }
+    },
+    {
+      "index": 2,
+      "t_us": 0,
+      "op": "upsert_effect",
+      "args": {
+        "session_id": 1,
+        "handle": 0,
+        "update_mask": {
+          "value": 255,
+          "bits": [
+            "duration",
+            "start_delay",
+            "sample_period",
+            "gain",
+            "direction",
+            "envelope",
+            "type_specific",
+            "axis"
+          ],
+          "unknown_bits": 0
+        },
+        "definition": {
+          "kind": "constant",
+          "kind_id": 1,
+          "common": {
+            "duration_us": 4294967295,
+            "start_delay_us": 0,
+            "sample_period_us": 0,
+            "gain": 10000,
+            "direction": 10000,
+            "axis_identifier": 0,
+            "envelope": null
+          },
+          "magnitude": 1000
+        },
+        "validate_only": false
+      },
+      "result": {
+        "broker_result": "ok",
+        "owner_session_id": 0,
+        "assigned_handle": 1
+      }
+    },
+    {
+      "index": 3,
+      "t_us": 0,
+      "op": "upsert_effect",
+      "args": {
+        "session_id": 2,
+        "handle": 0,
+        "update_mask": {
+          "value": 255,
+          "bits": [
+            "duration",
+            "start_delay",
+            "sample_period",
+            "gain",
+            "direction",
+            "envelope",
+            "type_specific",
+            "axis"
+          ],
+          "unknown_bits": 0
+        },
+        "definition": {
+          "kind": "constant",
+          "kind_id": 1,
+          "common": {
+            "duration_us": 4294967295,
+            "start_delay_us": 0,
+            "sample_period_us": 0,
+            "gain": 10000,
+            "direction": 10000,
+            "axis_identifier": 0,
+            "envelope": null
+          },
+          "magnitude": -2000
+        },
+        "validate_only": false
+      },
+      "result": {
+        "broker_result": "ok",
+        "owner_session_id": 0,
+        "assigned_handle": 1
+      }
+    },
+    {
+      "index": 4,
+      "t_us": 0,
+      "op": "query_global_status",
+      "args": {},
+      "result": {
+        "owner_session_id": 0,
+        "session_count": 2,
+        "downloaded_effect_count": 2,
+        "has_active_effects": false,
+        "emergency_stop_latched": false,
+        "owner_executable_path": null
+      }
+    },
+    {
+      "index": 5,
+      "t_us": 0,
+      "op": "start_effect",
+      "args": {
+        "session_id": 1,
+        "handle": 1,
+        "iterations": 1,
+        "solo": false,
+        "restart": true
+      },
+      "result": {
+        "broker_result": "ok",
+        "owner_session_id": 1
+      }
+    },
+    {
+      "index": 6,
+      "t_us": 0,
+      "op": "query_global_status",
+      "args": {},
+      "result": {
+        "owner_session_id": 1,
+        "session_count": 2,
+        "downloaded_effect_count": 2,
+        "has_active_effects": true,
+        "emergency_stop_latched": false,
+        "owner_executable_path": "C:\\Games\\Example\\first.exe"
+      }
+    },
+    {
+      "index": 7,
+      "t_us": 0,
+      "op": "start_effect",
+      "args": {
+        "session_id": 2,
+        "handle": 1,
+        "iterations": 1,
+        "solo": false,
+        "restart": true
+      },
+      "result": {
+        "broker_result": "other_application_has_priority",
+        "owner_session_id": 1
+      }
+    },
+    {
+      "index": 8,
+      "t_us": 0,
+      "op": "render",
+      "args": {},
+      "output": {
+        "snapshot": {
+          "timestamp_us": 0,
+          "software_force": 1000,
+          "active_effect_count": 1,
+          "condition_slot_mask": 0,
+          "unclamped_peak": 1000,
+          "clipped_ticks": 0,
+          "rendered_ticks": 1
+        },
+        "stop_all_barrier": false,
+        "output_inhibited": false,
+        "condition_changes": [],
+        "has_active_effects": true,
+        "runtime_settings": {
+          "range_degrees": 900,
+          "master_gain": 10000,
+          "periodic_gain": 10000,
+          "spring_gain": 10000,
+          "damper_gain": 10000,
+          "friction_gain": 10000,
+          "boundary_force": 3000,
+          "idle_autocenter": 0
+        }
+      }
+    },
+    {
+      "index": 9,
+      "t_us": 0,
+      "op": "stop_effect",
+      "args": {
+        "session_id": 1,
+        "handle": 1
+      },
+      "result": {
+        "broker_result": "ok",
+        "owner_session_id": 0
+      }
+    },
+    {
+      "index": 10,
+      "t_us": 0,
+      "op": "render",
+      "args": {},
+      "output": {
+        "snapshot": {
+          "timestamp_us": 0,
+          "software_force": 0,
+          "active_effect_count": 0,
+          "condition_slot_mask": 0,
+          "unclamped_peak": 0,
+          "clipped_ticks": 0,
+          "rendered_ticks": 0
+        },
+        "stop_all_barrier": false,
+        "output_inhibited": false,
+        "condition_changes": [],
+        "has_active_effects": false,
+        "runtime_settings": {
+          "range_degrees": 900,
+          "master_gain": 10000,
+          "periodic_gain": 10000,
+          "spring_gain": 10000,
+          "damper_gain": 10000,
+          "friction_gain": 10000,
+          "boundary_force": 3000,
+          "idle_autocenter": 0
+        }
+      }
+    },
+    {
+      "index": 11,
+      "t_us": 0,
+      "op": "start_effect",
+      "args": {
+        "session_id": 2,
+        "handle": 1,
+        "iterations": 1,
+        "solo": false,
+        "restart": true
+      },
+      "result": {
+        "broker_result": "ok",
+        "owner_session_id": 2
+      }
+    },
+    {
+      "index": 12,
+      "t_us": 0,
+      "op": "render",
+      "args": {},
+      "output": {
+        "snapshot": {
+          "timestamp_us": 0,
+          "software_force": -2000,
+          "active_effect_count": 1,
+          "condition_slot_mask": 0,
+          "unclamped_peak": 2000,
+          "clipped_ticks": 0,
+          "rendered_ticks": 1
+        },
+        "stop_all_barrier": false,
+        "output_inhibited": false,
+        "condition_changes": [],
+        "has_active_effects": true,
+        "runtime_settings": {
+          "range_degrees": 900,
+          "master_gain": 10000,
+          "periodic_gain": 10000,
+          "spring_gain": 10000,
+          "damper_gain": 10000,
+          "friction_gain": 10000,
+          "boundary_force": 3000,
+          "idle_autocenter": 0
+        }
+      }
+    },
+    {
+      "index": 13,
+      "t_us": 0,
+      "op": "destroy_effect",
+      "args": {
+        "session_id": 2,
+        "handle": 1
+      },
+      "result": {
+        "broker_result": "ok",
+        "owner_session_id": 0
+      }
+    },
+    {
+      "index": 14,
+      "t_us": 0,
+      "op": "render",
+      "args": {},
+      "output": {
+        "snapshot": {
+          "timestamp_us": 0,
+          "software_force": 0,
+          "active_effect_count": 0,
+          "condition_slot_mask": 0,
+          "unclamped_peak": 0,
+          "clipped_ticks": 0,
+          "rendered_ticks": 0
+        },
+        "stop_all_barrier": false,
+        "output_inhibited": false,
+        "condition_changes": [],
+        "has_active_effects": false,
+        "runtime_settings": {
+          "range_degrees": 900,
+          "master_gain": 10000,
+          "periodic_gain": 10000,
+          "spring_gain": 10000,
+          "damper_gain": 10000,
+          "friction_gain": 10000,
+          "boundary_force": 3000,
+          "idle_autocenter": 0
+        }
+      }
+    },
+    {
+      "index": 15,
+      "t_us": 0,
+      "op": "upsert_effect",
+      "args": {
+        "session_id": 1,
+        "handle": 0,
+        "update_mask": {
+          "value": 255,
+          "bits": [
+            "duration",
+            "start_delay",
+            "sample_period",
+            "gain",
+            "direction",
+            "envelope",
+            "type_specific",
+            "axis"
+          ],
+          "unknown_bits": 0
+        },
+        "definition": {
+          "kind": "constant",
+          "kind_id": 1,
+          "common": {
+            "duration_us": 10000,
+            "start_delay_us": 0,
+            "sample_period_us": 0,
+            "gain": 10000,
+            "direction": 10000,
+            "axis_identifier": 0,
+            "envelope": null
+          },
+          "magnitude": 3000
+        },
+        "validate_only": false
+      },
+      "result": {
+        "broker_result": "ok",
+        "owner_session_id": 0,
+        "assigned_handle": 2
+      }
+    },
+    {
+      "index": 16,
+      "t_us": 0,
+      "op": "start_effect",
+      "args": {
+        "session_id": 1,
+        "handle": 2,
+        "iterations": 1,
+        "solo": false,
+        "restart": true
+      },
+      "result": {
+        "broker_result": "ok",
+        "owner_session_id": 1
+      }
+    },
+    {
+      "index": 17,
+      "t_us": 5000,
+      "op": "render",
+      "args": {},
+      "output": {
+        "snapshot": {
+          "timestamp_us": 5000,
+          "software_force": 3000,
+          "active_effect_count": 1,
+          "condition_slot_mask": 0,
+          "unclamped_peak": 3000,
+          "clipped_ticks": 0,
+          "rendered_ticks": 2
+        },
+        "stop_all_barrier": false,
+        "output_inhibited": false,
+        "condition_changes": [],
+        "has_active_effects": true,
+        "runtime_settings": {
+          "range_degrees": 900,
+          "master_gain": 10000,
+          "periodic_gain": 10000,
+          "spring_gain": 10000,
+          "damper_gain": 10000,
+          "friction_gain": 10000,
+          "boundary_force": 3000,
+          "idle_autocenter": 0
+        }
+      }
+    },
+    {
+      "index": 18,
+      "t_us": 10000,
+      "op": "render",
+      "args": {},
+      "output": {
+        "snapshot": {
+          "timestamp_us": 10000,
+          "software_force": 0,
+          "active_effect_count": 0,
+          "condition_slot_mask": 0,
+          "unclamped_peak": 3000,
+          "clipped_ticks": 0,
+          "rendered_ticks": 3
+        },
+        "stop_all_barrier": false,
+        "output_inhibited": false,
+        "condition_changes": [],
+        "has_active_effects": false,
+        "runtime_settings": {
+          "range_degrees": 900,
+          "master_gain": 10000,
+          "periodic_gain": 10000,
+          "spring_gain": 10000,
+          "damper_gain": 10000,
+          "friction_gain": 10000,
+          "boundary_force": 3000,
+          "idle_autocenter": 0
+        }
+      }
+    },
+    {
+      "index": 19,
+      "t_us": 10000,
+      "op": "query_global_status",
+      "args": {},
+      "result": {
+        "owner_session_id": 0,
+        "session_count": 2,
+        "downloaded_effect_count": 2,
+        "has_active_effects": false,
+        "emergency_stop_latched": false,
+        "owner_executable_path": null
+      }
+    },
+    {
+      "index": 20,
+      "t_us": 10000,
+      "op": "upsert_effect",
+      "args": {
+        "session_id": 2,
+        "handle": 0,
+        "update_mask": {
+          "value": 255,
+          "bits": [
+            "duration",
+            "start_delay",
+            "sample_period",
+            "gain",
+            "direction",
+            "envelope",
+            "type_specific",
+            "axis"
+          ],
+          "unknown_bits": 0
+        },
+        "definition": {
+          "kind": "spring",
+          "kind_id": 8,
+          "common": {
+            "duration_us": 4294967295,
+            "start_delay_us": 0,
+            "sample_period_us": 0,
+            "gain": 10000,
+            "direction": 10000,
+            "axis_identifier": 0,
+            "envelope": null
+          },
+          "offset": 0,
+          "positive_coefficient": 5000,
+          "negative_coefficient": -5000,
+          "positive_saturation": 10000,
+          "negative_saturation": 10000,
+          "dead_band": 0
+        },
+        "validate_only": false
+      },
+      "result": {
+        "broker_result": "ok",
+        "owner_session_id": 0,
+        "assigned_handle": 2
+      }
+    },
+    {
+      "index": 21,
+      "t_us": 10000,
+      "op": "start_effect",
+      "args": {
+        "session_id": 2,
+        "handle": 2,
+        "iterations": 1,
+        "solo": false,
+        "restart": true
+      },
+      "result": {
+        "broker_result": "ok",
+        "owner_session_id": 2
+      }
+    },
+    {
+      "index": 22,
+      "t_us": 10000,
+      "op": "render",
+      "args": {},
+      "output": {
+        "snapshot": {
+          "timestamp_us": 10000,
+          "software_force": 0,
+          "active_effect_count": 1,
+          "condition_slot_mask": 2,
+          "unclamped_peak": 2000,
+          "clipped_ticks": 0,
+          "rendered_ticks": 2
+        },
+        "stop_all_barrier": false,
+        "output_inhibited": false,
+        "condition_changes": [
+          {
+            "change": "start",
+            "slot": 1,
+            "handle": 2,
+            "definition": {
+              "kind": "spring",
+              "kind_id": 8,
+              "common": {
+                "duration_us": 4294967295,
+                "start_delay_us": 0,
+                "sample_period_us": 0,
+                "gain": 10000,
+                "direction": 10000,
+                "axis_identifier": 0,
+                "envelope": null
+              },
+              "offset": 0,
+              "positive_coefficient": 5000,
+              "negative_coefficient": -5000,
+              "positive_saturation": 10000,
+              "negative_saturation": 10000,
+              "dead_band": 0
+            }
+          }
+        ],
+        "has_active_effects": true,
+        "runtime_settings": {
+          "range_degrees": 900,
+          "master_gain": 10000,
+          "periodic_gain": 10000,
+          "spring_gain": 10000,
+          "damper_gain": 10000,
+          "friction_gain": 10000,
+          "boundary_force": 3000,
+          "idle_autocenter": 0
+        }
+      }
+    },
+    {
+      "index": 23,
+      "t_us": 10000,
+      "op": "close_session",
+      "args": {
+        "session_id": 2
+      },
+      "result": {
+        "broker_result": "ok",
+        "owner_session_id": 0
+      }
+    },
+    {
+      "index": 24,
+      "t_us": 10000,
+      "op": "render",
+      "args": {},
+      "output": {
+        "snapshot": {
+          "timestamp_us": 10000,
+          "software_force": 0,
+          "active_effect_count": 0,
+          "condition_slot_mask": 0,
+          "unclamped_peak": 0,
+          "clipped_ticks": 0,
+          "rendered_ticks": 0
+        },
+        "stop_all_barrier": true,
+        "output_inhibited": false,
+        "condition_changes": [
+          {
+            "change": "stop",
+            "slot": 1,
+            "handle": 2,
+            "definition": null
+          }
+        ],
+        "has_active_effects": false,
+        "runtime_settings": {
+          "range_degrees": 900,
+          "master_gain": 10000,
+          "periodic_gain": 10000,
+          "spring_gain": 10000,
+          "damper_gain": 10000,
+          "friction_gain": 10000,
+          "boundary_force": 3000,
+          "idle_autocenter": 0
+        }
+      }
+    },
+    {
+      "index": 25,
+      "t_us": 10000,
+      "op": "query_global_status",
+      "args": {},
+      "result": {
+        "owner_session_id": 0,
+        "session_count": 1,
+        "downloaded_effect_count": 2,
+        "has_active_effects": false,
+        "emergency_stop_latched": false,
+        "owner_executable_path": null
+      }
+    },
+    {
+      "index": 26,
+      "t_us": 10000,
+      "op": "close_session",
+      "args": {
+        "session_id": 2
+      },
+      "result": {
+        "broker_result": "input_lost",
+        "owner_session_id": 0
+      }
+    },
+    {
+      "index": 27,
+      "t_us": 10000,
+      "op": "heartbeat",
+      "args": {
+        "session_id": 2
+      },
+      "result": {
+        "broker_result": "input_lost",
+        "owner_session_id": 0
+      }
+    },
+    {
+      "index": 28,
+      "t_us": 10000,
+      "op": "start_effect",
+      "args": {
+        "session_id": 0,
+        "handle": 1,
+        "iterations": 1,
+        "solo": false,
+        "restart": true
+      },
+      "result": {
+        "broker_result": "input_lost",
+        "owner_session_id": 0
+      }
+    },
+    {
+      "index": 29,
+      "t_us": 10000,
+      "op": "start_effect",
+      "args": {
+        "session_id": 12345,
+        "handle": 1,
+        "iterations": 1,
+        "solo": false,
+        "restart": true
+      },
+      "result": {
+        "broker_result": "input_lost",
+        "owner_session_id": 0
+      }
+    },
+    {
+      "index": 30,
+      "t_us": 10000,
+      "op": "start_effect",
+      "args": {
+        "session_id": 1,
+        "handle": 999,
+        "iterations": 1,
+        "solo": false,
+        "restart": true
+      },
+      "result": {
+        "broker_result": "not_found",
+        "owner_session_id": 0
+      }
+    },
+    {
+      "index": 31,
+      "t_us": 10000,
+      "op": "query_global_status",
+      "args": {},
+      "result": {
+        "owner_session_id": 0,
+        "session_count": 1,
+        "downloaded_effect_count": 2,
+        "has_active_effects": false,
+        "emergency_stop_latched": false,
+        "owner_executable_path": null
+      }
+    },
+    {
+      "index": 32,
+      "t_us": 10000,
+      "op": "query_device_state",
+      "args": {
+        "session_id": 1
+      },
+      "result": {
+        "broker_result": "ok",
+        "owner_session_id": 0,
+        "state": {
+          "paused": false,
+          "actuators_enabled": true,
+          "has_active_effects": false,
+          "downloaded_effect_count": 2
+        }
+      }
+    },
+    {
+      "index": 33,
+      "t_us": 10000,
+      "op": "query_device_state",
+      "args": {
+        "session_id": 2
+      },
+      "result": {
+        "broker_result": "input_lost",
+        "owner_session_id": 0,
+        "state": {
+          "paused": false,
+          "actuators_enabled": false,
+          "has_active_effects": false,
+          "downloaded_effect_count": 0
+        }
+      }
+    }
+  ]
+}
