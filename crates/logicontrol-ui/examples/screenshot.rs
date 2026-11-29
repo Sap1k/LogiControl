@@ -17,13 +17,15 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::Duration;
 
+use i_slint_backend_testing::{AccessibleRole, ElementHandle, ElementQuery};
+use logicontrol_ui::app::App;
 use logicontrol_ui::prefs::ThemeMode as PrefTheme;
 use logicontrol_ui::reduce::UiEvent;
 use logicontrol_ui::scenario::{self, Execution, Scenario};
-use logicontrol_ui::{MainWindow, Page, Theme, ThemeMode};
+use logicontrol_ui::{MainWindow, Page, ProfilesState, Theme, ThemeMode};
 use slint::platform::software_renderer::{MinimalSoftwareWindow, RepaintBufferType};
-use slint::platform::{Platform, WindowAdapter};
-use slint::{ComponentHandle, Rgb8Pixel};
+use slint::platform::{Platform, PointerEventButton, WindowAdapter, WindowEvent};
+use slint::{ComponentHandle, LogicalPosition, Model, Rgb8Pixel};
 
 struct ShotPlatform {
     next_window: RefCell<Option<Rc<MinimalSoftwareWindow>>>,
@@ -60,6 +62,21 @@ struct Shot {
     high_contrast: bool,
     /// Opens the technical-details, runtime-counters and raw-values sections.
     expanded: bool,
+    /// Something done in the window before the shot.
+    interaction: Interaction,
+}
+
+/// Opens a popup or changes the chrome before a shot, through the same
+/// pointer events and callbacks a user would cause.
+#[derive(Clone, Copy, PartialEq)]
+enum Interaction {
+    None,
+    /// The profile editor's "More actions" menu, open.
+    MenuOpen,
+    /// The Profiles page's wheel selector, open.
+    DropdownOpen,
+    /// The navigation rail collapsed to icons.
+    NavCollapsed,
 }
 
 fn page_name(page: Page) -> &'static str {
@@ -87,8 +104,14 @@ impl Shot {
         };
         let hc = if self.high_contrast { "-hc" } else { "" };
         let open = if self.expanded { "-expanded" } else { "" };
+        let action = match self.interaction {
+            Interaction::None => "",
+            Interaction::MenuOpen => "-menu",
+            Interaction::DropdownOpen => "-dropdown",
+            Interaction::NavCollapsed => "-collapsed",
+        };
         format!(
-            "{}-{}-{theme}{size}{hc}{open}.png",
+            "{}-{}-{theme}{size}{hc}{open}{action}.png",
             self.scenario.name(),
             page_name(self.page)
         )
@@ -103,6 +126,7 @@ fn shots() -> Vec<Shot> {
         size,
         high_contrast: false,
         expanded: false,
+        interaction: Interaction::None,
     };
     let pages = [
         Page::Overview,
@@ -264,6 +288,35 @@ fn shots() -> Vec<Shot> {
             ..shot(Ready, page, theme, size)
         });
     }
+    // Popups and chrome states.
+    for theme in [ThemeMode::Light, ThemeMode::Dark] {
+        for interaction in [
+            Interaction::MenuOpen,
+            Interaction::DropdownOpen,
+            Interaction::NavCollapsed,
+        ] {
+            let (page, size) = match interaction {
+                Interaction::NavCollapsed => (Page::Wheel, Size::Normal),
+                // The editor's menu button is below the first screen.
+                Interaction::MenuOpen => (Page::Profiles, Size::Full),
+                _ => (Page::Profiles, Size::Normal),
+            };
+            list.push(Shot {
+                interaction,
+                ..shot(Ready, page, theme, size)
+            });
+        }
+    }
+    list.push(Shot {
+        interaction: Interaction::MenuOpen,
+        high_contrast: true,
+        ..shot(Ready, Page::Profiles, ThemeMode::Dark, Size::Full)
+    });
+    list.push(Shot {
+        interaction: Interaction::DropdownOpen,
+        high_contrast: true,
+        ..shot(Ready, Page::Profiles, ThemeMode::Dark, Size::Normal)
+    });
     list.push(Shot {
         scenario: Ready,
         page: Page::Wheel,
@@ -271,6 +324,7 @@ fn shots() -> Vec<Shot> {
         size: Size::Normal,
         high_contrast: true,
         expanded: false,
+        interaction: Interaction::None,
     });
     list.push(Shot {
         scenario: Ready,
@@ -279,6 +333,7 @@ fn shots() -> Vec<Shot> {
         size: Size::Normal,
         high_contrast: true,
         expanded: false,
+        interaction: Interaction::None,
     });
     list
 }
@@ -288,6 +343,158 @@ fn settle(time: &Cell<Duration>) {
         time.set(time.get() + Duration::from_secs(5));
         slint::platform::update_timers_and_animations();
     }
+}
+
+/// The wheel icon next to font glyphs at every size it is drawn at, for one
+/// colour scheme (`icons-<theme>.png`).
+// No `#[edition]`: build.rs compiles ui/ without one, and the sheet must
+// compile the same files with the same language behaviour.
+#[allow(deprecated)]
+mod icon_sheet {
+    slint::slint! {
+        import { Icon } from "ui/components/primitives.slint";
+        import { Theme, Icons } from "ui/theme.slint";
+        export { Theme }
+
+        export component IconSheet inherits Window {
+            width: 400px;
+            height: 120px;
+            background: Theme.window-background;
+            VerticalLayout {
+                padding: 16px;
+                spacing: 16px;
+                for glyph in [Icons.wheel, Icons.home] : HorizontalLayout {
+                    spacing: 24px;
+                    alignment: start;
+                    for size in [16px, 20px, 32px, 40px] : Icon {
+                        glyph: glyph;
+                        size: size;
+                        width: 40px;
+                        height: 40px;
+                        color: Theme.text-primary;
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn render_icon_sheet(
+    theme: ThemeMode,
+    high_contrast: bool,
+    platform_window: &RefCell<Option<Rc<MinimalSoftwareWindow>>>,
+    time: &Cell<Duration>,
+    out: &Path,
+) -> Result<PathBuf, Box<dyn std::error::Error>> {
+    let (width, height) = (400, 120);
+    let window = MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer);
+    *platform_window.borrow_mut() = Some(window.clone());
+    let sheet = icon_sheet::IconSheet::new()?;
+    let scheme = match theme {
+        ThemeMode::Dark => slint::language::ColorScheme::Dark,
+        _ => slint::language::ColorScheme::Light,
+    };
+    sheet.global::<icon_sheet::Theme>().set_color_scheme(scheme);
+    sheet
+        .global::<icon_sheet::Theme>()
+        .set_high_contrast(high_contrast);
+    window.set_size(slint::PhysicalSize::new(width, height));
+    sheet.show()?;
+    settle(time);
+    window.request_redraw();
+    let mut buffer = vec![Rgb8Pixel::default(); (width * height) as usize];
+    window.draw_if_needed(|renderer| {
+        renderer.render(&mut buffer, width as usize);
+    });
+    sheet.hide()?;
+    let name = match (theme, high_contrast) {
+        (ThemeMode::Dark, true) => "icons-dark-hc.png",
+        (ThemeMode::Dark, false) => "icons-dark.png",
+        (_, true) => "icons-light-hc.png",
+        _ => "icons-light.png",
+    };
+    let path = out.join(name);
+    write_png(&path, width, height, &buffer)?;
+    Ok(path)
+}
+
+fn write_png(
+    path: &Path,
+    width: u32,
+    height: u32,
+    buffer: &[Rgb8Pixel],
+) -> Result<(), Box<dyn std::error::Error>> {
+    let file = std::fs::File::create(path)?;
+    let mut encoder = png::Encoder::new(std::io::BufWriter::new(file), width, height);
+    encoder.set_color(png::ColorType::Rgb);
+    encoder.set_depth(png::BitDepth::Eight);
+    let mut writer = encoder.write_header()?;
+    let bytes: Vec<u8> = buffer.iter().flat_map(|p| [p.r, p.g, p.b]).collect();
+    writer.write_image_data(&bytes)?;
+    writer.finish()?;
+    Ok(())
+}
+
+/// Evaluates every element's geometry, which instantiates lazily created
+/// `if`/`for` elements, so the element search can find them.
+fn realize(ui: &MainWindow) {
+    let mut count = 0;
+    for _ in 0..8 {
+        let all = ElementQuery::from_root(ui).match_descendants().find_all();
+        for e in &all {
+            let _ = e.absolute_position();
+            let _ = e.size();
+        }
+        if all.len() == count {
+            break;
+        }
+        count = all.len();
+    }
+}
+
+fn click(ui: &MainWindow, e: &ElementHandle) {
+    let p = e.absolute_position();
+    let s = e.size();
+    let at = LogicalPosition::new(p.x + s.width / 2.0, p.y + s.height / 2.0);
+    ui.window().dispatch_event(WindowEvent::PointerPressed {
+        position: at,
+        button: PointerEventButton::Left,
+    });
+    ui.window().dispatch_event(WindowEvent::PointerReleased {
+        position: at,
+        button: PointerEventButton::Left,
+    });
+}
+
+fn interact(ui: &MainWindow, app: &App, interaction: Interaction, time: &Cell<Duration>) {
+    match interaction {
+        Interaction::None => return,
+        Interaction::NavCollapsed => app.dispatch(UiEvent::NavCollapsedChanged(true)),
+        Interaction::MenuOpen => {
+            let profiles = ui.global::<ProfilesState>();
+            if let Some(first) = profiles.get_profiles().row_data(0) {
+                profiles.invoke_select_profile(first.key);
+            }
+            settle(time);
+            realize(ui);
+            if let Some(button) = ElementHandle::find_by_accessible_label(ui, "More actions")
+                .find(|e| e.accessible_role() == Some(AccessibleRole::Button))
+            {
+                click(ui, &button);
+            }
+        }
+        Interaction::DropdownOpen => {
+            realize(ui);
+            if let Some(selector) = ElementQuery::from_root(ui)
+                .match_descendants()
+                .match_accessible_role(AccessibleRole::Combobox)
+                .find_first()
+            {
+                click(ui, &selector);
+            }
+        }
+    }
+    settle(time);
 }
 
 fn render(
@@ -326,6 +533,7 @@ fn render(
     window.set_size(slint::PhysicalSize::new(width, height));
     ui.show()?;
     settle(time);
+    interact(&ui, &_app.0, shot.interaction, time);
     window.request_redraw();
     let mut buffer = vec![Rgb8Pixel::default(); (width * height) as usize];
     window.draw_if_needed(|renderer| {
@@ -334,14 +542,7 @@ fn render(
     ui.hide()?;
 
     let path = out.join(shot.file_name());
-    let file = std::fs::File::create(&path)?;
-    let mut encoder = png::Encoder::new(std::io::BufWriter::new(file), width, height);
-    encoder.set_color(png::ColorType::Rgb);
-    encoder.set_depth(png::BitDepth::Eight);
-    let mut writer = encoder.write_header()?;
-    let bytes: Vec<u8> = buffer.iter().flat_map(|p| [p.r, p.g, p.b]).collect();
-    writer.write_image_data(&bytes)?;
-    writer.finish()?;
+    write_png(&path, width, height, &buffer)?;
     Ok(path)
 }
 
@@ -375,6 +576,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let path = render(shot, &shared.next_window, &time, &out)?;
         println!("{}", path.display());
         count += 1;
+    }
+    for (theme, high_contrast) in [
+        (ThemeMode::Light, false),
+        (ThemeMode::Dark, false),
+        (ThemeMode::Light, true),
+        (ThemeMode::Dark, true),
+    ] {
+        let path = render_icon_sheet(theme, high_contrast, &shared.next_window, &time, &out)?;
+        if path.to_string_lossy().contains(&filter) {
+            println!("{}", path.display());
+            count += 1;
+        }
     }
     println!("{count} screenshots written to {}", out.display());
     Ok(())
