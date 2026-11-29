@@ -1,0 +1,481 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+// Flyouts: the overflow menu behind a "…" button (`MenuButton`) and the
+// drop-down selector (`Dropdown`), both drawn on the same Windows 11 flyout
+// surface from the Theme tokens, so they follow light, dark and high contrast
+// like the rest of the window.
+//
+// Both are PopupWindows. With the winit backend Slint draws popups inside the
+// main window (not as separate native windows), so they share the window's
+// globals and the Theme reaches them; Slint keeps them inside the window.
+// They close on selection, on Escape and on a click outside, and they are
+// fully usable from the keyboard.
+//
+// Why not the std widgets:
+//  * `ContextMenuArea`/`Menu` shows a native Win32 menu with the winit
+//    backend: it ignores the app's theme (light menu in a dark window) and
+//    cannot mark an item as destructive.
+//  * The Fluent `ComboBox` takes keyboard focus when clicked and draws its
+//    focus border (white, 2 px, in dark mode) whenever it has focus: after
+//    every mouse selection the control kept a white outline. It also changed
+//    the selection on mouse-wheel scrolling while focused. `Dropdown` shows
+//    its focus ring only for keyboard focus (Tab), like WinUI.
+
+import { ScrollView } from "std-widgets.slint";
+import { Theme, Icons, Easing } from "../theme.slint";
+import { Icon } from "primitives.slint";
+
+// The flyout surface: solid background, 1 px border, rounded corners, shadow.
+export component FlyoutSurface inherits Rectangle {
+    background: Theme.flyout-background;
+    border-radius: Theme.radius-m;
+    border-width: 1px;
+    border-color: Theme.flyout-border;
+    drop-shadow-blur: 16px;
+    drop-shadow-offset-y: 4px;
+    drop-shadow-color: Theme.flyout-shadow;
+}
+
+// Keyboard focus ring drawn over a control (WinUI focus visual).
+component FocusRing inherits Rectangle {
+    border-width: 2px;
+    border-color: Theme.text-primary;
+    background: transparent;
+}
+
+// One entry of a MenuButton's menu.
+export struct MenuAction {
+    label: string,
+    glyph: string,
+    // Shown in the critical colour (Delete and the like).
+    destructive: bool,
+    enabled: bool,
+}
+
+component MenuRow inherits Rectangle {
+    in property <MenuAction> action;
+    // Highlighted by the keyboard (arrow keys) or by the pointer.
+    in property <bool> current;
+    // The keyboard moved the highlight: show the focus ring on `current`.
+    in property <bool> keyboard;
+    callback activated;
+    callback hovered;
+
+    property <color> foreground: !root.action.enabled ? Theme.text-disabled
+        : root.action.destructive ? Theme.critical : Theme.text-primary;
+
+    height: 36px;
+    border-radius: Theme.radius-s;
+    background: !root.action.enabled ? transparent
+        : touch.pressed ? Theme.subtle-fill-pressed
+        : (touch.has-hover || root.current) ? Theme.subtle-fill : transparent;
+    animate background { duration: Theme.motion-fast; easing: Easing.standard; }
+    border-width: (root.current && root.keyboard) ? 2px
+        : (Theme.high-contrast && (touch.has-hover || root.current)) ? 1px : 0px;
+    border-color: Theme.text-primary;
+    accessible-role: button;
+    accessible-label: root.action.label;
+    accessible-enabled: root.action.enabled;
+    accessible-action-default => { if root.action.enabled { root.activated(); } }
+
+    HorizontalLayout {
+        padding-left: Theme.space-m;
+        padding-right: Theme.space-m;
+        spacing: Theme.space-m;
+        if root.action.glyph != "" : Icon {
+            glyph: root.action.glyph;
+            size: 16px;
+            width: 16px;
+            color: root.foreground;
+        }
+        Text {
+            horizontal-stretch: 1;
+            text: root.action.label;
+            font-size: Theme.body.size;
+            color: root.foreground;
+            vertical-alignment: center;
+            overflow: elide;
+            accessible-role: none;
+        }
+    }
+
+    touch := TouchArea {
+        enabled: root.action.enabled;
+        clicked => { root.activated(); }
+        changed has-hover => {
+            if self.has-hover { root.hovered(); }
+        }
+    }
+}
+
+// A square glyph button that opens a menu of actions right-aligned under it.
+// `activated(index)` reports the chosen entry after the menu has closed.
+export component MenuButton inherits Rectangle {
+    in property <string> glyph: Icons.more;
+    in property <string> label;
+    in property <bool> enabled: true;
+    in property <length> size: 32px;
+    in property <[MenuAction]> actions;
+    in property <length> menu-width: 240px;
+    callback activated(index: int);
+    out property <bool> open: popup.is-open;
+
+    property <length> row-height: 36px;
+    property <length> row-gap: 2px;
+    property <length> menu-padding: Theme.space-xs;
+
+    width: root.size;
+    height: root.size;
+
+    // The glyph button (same look as IconButton, plus the open state).
+    glyph-button := Rectangle {
+        border-radius: Theme.radius-s;
+        background: !root.enabled ? transparent
+            : touch.pressed ? Theme.subtle-fill-pressed
+            : (touch.has-hover || focus.has-focus || root.open) ? Theme.subtle-fill : transparent;
+        animate background { duration: Theme.motion-fast; easing: Easing.standard; }
+        border-width: focus.has-focus ? 2px : 0px;
+        border-color: Theme.text-primary;
+        accessible-role: button;
+        accessible-label: root.label;
+        accessible-enabled: root.enabled;
+        accessible-expandable: true;
+        accessible-expanded: root.open;
+        accessible-action-default => { if root.enabled { popup.show(); } }
+        accessible-action-expand => { if root.enabled { popup.show(); } }
+
+        Icon {
+            glyph: root.glyph;
+            size: 16px;
+            color: root.enabled ? Theme.text-primary : Theme.text-disabled;
+        }
+
+        touch := TouchArea {
+            enabled: root.enabled;
+            clicked => { popup.show(); }
+        }
+
+        focus := FocusScope {
+            enabled: root.enabled;
+            focus-on-click: false;
+            key-pressed(event) => {
+                if event.text == " " || event.text == Key.Return || event.text == Key.DownArrow {
+                    popup.show();
+                    return accept;
+                }
+                reject
+            }
+        }
+    }
+
+    popup := PopupWindow {
+        // Right edge on the button's right edge, just below it.
+        x: root.width - root.menu-width;
+        y: root.height + Theme.space-xs;
+        width: root.menu-width;
+        height: root.actions.length * root.row-height
+            + max(0, root.actions.length - 1) * root.row-gap
+            + 2 * root.menu-padding;
+        close-policy: close-on-click-outside;
+        forward-focus: keys;
+
+        keys := FocusScope {
+            // Highlighted entry, -1 for none; `keyboard` once an arrow key moved it.
+            property <int> current: -1;
+            property <bool> keyboard;
+
+            function step(delta: int) {
+                let count = root.actions.length;
+                if count == 0 { return; }
+                if self.current < 0 {
+                    self.current = delta > 0 ? 0 : count - 1;
+                } else {
+                    self.current = Math.mod(self.current + delta + count, count);
+                }
+                self.keyboard = true;
+            }
+
+            function choose(index: int) {
+                if index >= 0 && index < root.actions.length && root.actions[index].enabled {
+                    popup.close();
+                    root.activated(index);
+                }
+            }
+
+            key-pressed(event) => {
+                if event.text == Key.Escape {
+                    popup.close();
+                    return accept;
+                }
+                if event.text == Key.DownArrow { self.step(1); return accept; }
+                if event.text == Key.UpArrow { self.step(-1); return accept; }
+                if event.text == Key.Home { self.current = -1; self.step(1); return accept; }
+                if event.text == Key.End { self.current = -1; self.step(-1); return accept; }
+                if event.text == Key.Return || event.text == " " {
+                    self.choose(self.current);
+                    return accept;
+                }
+                reject
+            }
+
+            FlyoutSurface {
+                accessible-role: list;
+                accessible-label: root.label;
+                VerticalLayout {
+                    padding: root.menu-padding;
+                    spacing: root.row-gap;
+                    for action[index] in root.actions : MenuRow {
+                        action: action;
+                        current: index == keys.current;
+                        keyboard: keys.keyboard;
+                        hovered => {
+                            keys.current = index;
+                            keys.keyboard = false;
+                        }
+                        activated => { keys.choose(index); }
+                    }
+                }
+            }
+        }
+    }
+}
+
+component OptionRow inherits Rectangle {
+    in property <string> text;
+    in property <bool> selected;
+    in property <bool> current;
+    in property <bool> keyboard;
+    callback activated;
+    callback hovered;
+
+    height: 36px;
+    border-radius: Theme.radius-s;
+    background: touch.pressed ? Theme.subtle-fill-pressed
+        : (touch.has-hover || root.selected) ? Theme.subtle-fill : transparent;
+    animate background { duration: Theme.motion-fast; easing: Easing.standard; }
+    border-width: (root.current && root.keyboard) ? 2px
+        : (Theme.high-contrast && (touch.has-hover || root.selected)) ? 1px : 0px;
+    border-color: Theme.text-primary;
+    accessible-role: list-item;
+    accessible-label: root.text;
+    accessible-item-selectable: true;
+    accessible-item-selected: root.selected;
+    accessible-action-default => { root.activated(); }
+
+    // Selection pill, as on the other selectable rows.
+    Rectangle {
+        x: 0;
+        y: (parent.height - self.height) / 2;
+        width: 3px;
+        height: root.selected ? 16px : 0px;
+        border-radius: 1.5px;
+        background: Theme.accent;
+    }
+    Text {
+        x: Theme.space-m;
+        width: parent.width - 2 * Theme.space-m;
+        text: root.text;
+        font-size: Theme.body.size;
+        color: Theme.text-primary;
+        vertical-alignment: center;
+        overflow: elide;
+        accessible-role: none;
+    }
+
+    touch := TouchArea {
+        clicked => { root.activated(); }
+        changed has-hover => {
+            if self.has-hover { root.hovered(); }
+        }
+    }
+}
+
+// Drop-down selector (WinUI ComboBox, closed look and list), driven by Rust:
+// it shows `model[current-index]` and reports the user's choice through
+// `selected(index)`; Rust then sets `current-index`. Choosing the entry that
+// is already selected reports nothing.
+export component Dropdown inherits Rectangle {
+    in property <[string]> model;
+    in property <int> current-index: -1;
+    // Accessible name (the visible caption next to it).
+    in property <string> label;
+    in property <bool> enabled: true;
+    callback selected(index: int);
+    out property <bool> open: popup.is-open;
+
+    property <length> item-height: 36px;
+    property <length> list-padding: Theme.space-xs;
+    property <int> visible-items: min(8, max(1, root.model.length));
+    property <string> current-text: root.current-index >= 0 && root.current-index < root.model.length
+        ? root.model[root.current-index] : "";
+    // Focus came from the keyboard: only then is the focus ring drawn.
+    property <bool> focus-visible;
+
+    min-width: 160px;
+    min-height: Theme.control-height;
+    max-height: Theme.control-height;
+    horizontal-stretch: 1;
+    vertical-stretch: 0;
+    border-radius: Theme.radius-s;
+    background: !root.enabled ? Theme.subtle-fill-pressed
+        : touch.pressed ? Theme.control-fill-pressed
+        : touch.has-hover ? Theme.control-fill-hover : Theme.control-fill;
+    animate background { duration: Theme.motion-fast; easing: Easing.standard; }
+    border-width: 1px;
+    border-color: Theme.control-border;
+    accessible-role: combobox;
+    accessible-label: root.label;
+    accessible-value: root.current-text;
+    accessible-enabled: root.enabled;
+    accessible-expandable: true;
+    accessible-expanded: root.open;
+    accessible-action-default => { root.show-list(); }
+    accessible-action-expand => { root.show-list(); }
+    forward-focus: focus;
+
+    function show-list() {
+        if root.enabled && root.model.length > 0 {
+            popup.show();
+        }
+    }
+
+    HorizontalLayout {
+        padding-left: 11px;
+        padding-right: 11px;
+        spacing: Theme.space-s;
+        Text {
+            horizontal-stretch: 1;
+            text: root.current-text;
+            font-size: Theme.body.size;
+            color: root.enabled ? Theme.text-primary : Theme.text-disabled;
+            vertical-alignment: center;
+            overflow: elide;
+            accessible-role: none;
+        }
+        Icon {
+            glyph: Icons.chevron-down;
+            size: 12px;
+            width: 16px;
+            color: root.enabled ? Theme.text-secondary : Theme.text-disabled;
+        }
+    }
+
+    touch := TouchArea {
+        enabled: root.enabled;
+        clicked => {
+            // Keyboard focus follows the pointer (Tab continues from here),
+            // but a pointer focus draws no ring.
+            focus.focus();
+            root.show-list();
+        }
+    }
+
+    focus := FocusScope {
+        enabled: root.enabled;
+        focus-on-click: false;
+        focus-gained(reason) => {
+            if reason == FocusReason.tab-navigation {
+                root.focus-visible = true;
+            } else if reason != FocusReason.popup-activation && reason != FocusReason.window-activation {
+                root.focus-visible = false;
+            }
+        }
+        focus-lost(reason) => {
+            if reason != FocusReason.popup-activation && reason != FocusReason.window-activation {
+                root.focus-visible = false;
+            }
+        }
+        key-pressed(event) => {
+            if event.text == " " || event.text == Key.Return || event.text == Key.DownArrow || event.text == Key.UpArrow {
+                root.show-list();
+                return accept;
+            }
+            reject
+        }
+    }
+
+    if focus.has-focus && root.focus-visible : focus-ring := FocusRing {
+        border-radius: root.border-radius;
+    }
+
+    popup := PopupWindow {
+        x: 0;
+        y: root.height + Theme.space-xs;
+        width: root.width;
+        height: root.visible-items * root.item-height + 2 * root.list-padding;
+        close-policy: close-on-click-outside;
+        forward-focus: keys;
+
+        keys := FocusScope {
+            property <int> current: root.current-index;
+            property <bool> keyboard;
+
+            function move-to(index: int) {
+                self.current = Math.clamp(index, 0, root.model.length - 1);
+                self.keyboard = true;
+                // Keep the highlighted entry in view.
+                let top = self.current * root.item-height;
+                if top + scroller.content-y < 0 {
+                    scroller.content-y = -top;
+                } else if top + root.item-height + scroller.content-y > scroller.visible-height {
+                    scroller.content-y = scroller.visible-height - top - root.item-height;
+                }
+            }
+
+            function choose(index: int) {
+                if index < 0 || index >= root.model.length { return; }
+                popup.close();
+                if index != root.current-index {
+                    root.selected(index);
+                }
+            }
+
+            init => {
+                // Open with the selected entry in view.
+                scroller.content-y = -max(0, root.current-index - root.visible-items + 1) * root.item-height;
+            }
+
+            key-pressed(event) => {
+                if event.text == Key.Escape {
+                    popup.close();
+                    return accept;
+                }
+                if event.text == Key.DownArrow { self.move-to(self.current + 1); return accept; }
+                if event.text == Key.UpArrow { self.move-to(self.current - 1); return accept; }
+                if event.text == Key.Home { self.move-to(0); return accept; }
+                if event.text == Key.End { self.move-to(root.model.length - 1); return accept; }
+                if event.text == Key.Return || event.text == " " {
+                    self.choose(self.current);
+                    return accept;
+                }
+                reject
+            }
+
+            FlyoutSurface {
+                accessible-role: list;
+                accessible-label: root.label;
+                scroller := ScrollView {
+                    x: root.list-padding;
+                    y: root.list-padding;
+                    width: parent.width - 2 * root.list-padding;
+                    height: parent.height - 2 * root.list-padding;
+                    horizontal-scrollbar-policy: ScrollBarPolicy.always-off;
+                    VerticalLayout {
+                        alignment: start;
+                        for value[index] in root.model : OptionRow {
+                            text: value;
+                            selected: index == root.current-index;
+                            current: index == keys.current;
+                            keyboard: keys.keyboard;
+                            hovered => {
+                                keys.current = index;
+                                keys.keyboard = false;
+                            }
+                            activated => { keys.choose(index); }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

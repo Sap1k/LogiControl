@@ -114,6 +114,16 @@ export global Theme {
     out property <color> control-stroke: high-contrast ? text-primary : (dark ? #ffffff24 : #0000002a);
     out property <color> overlay-scrim: dark ? #0000009a : #0000004d;
     out property <color> dialog-background: high-contrast ? window-background : (dark ? #2b2b2b : #ffffff);
+    // Menus and drop-down lists (WinUI flyout surface, solid instead of acrylic).
+    out property <color> flyout-background: high-contrast ? window-background : (dark ? #2c2c2c : #f9f9f9);
+    out property <color> flyout-border: high-contrast ? text-primary : (dark ? #00000066 : #0000001a);
+    out property <color> flyout-shadow: dark ? #00000070 : #00000030;
+    // Text-field-like controls (the drop-down selector): rest, hover, pressed
+    // fill and the 1 px border.
+    out property <color> control-fill: high-contrast ? window-background : (dark ? #ffffff0f : #ffffffb3);
+    out property <color> control-fill-hover: high-contrast ? window-background : (dark ? #ffffff15 : #f9f9f980);
+    out property <color> control-fill-pressed: high-contrast ? window-background : (dark ? #ffffff08 : #f9f9f94d);
+    out property <color> control-border: high-contrast ? text-primary : (dark ? #ffffff17 : #0000001f);
 
     // ---- Text -----------------------------------------------------------------
     out property <color> text-primary: high-contrast ? (dark ? #ffffff : #000000) : (dark ? #ffffff : #1a1a1a);
