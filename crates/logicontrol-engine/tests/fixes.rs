@@ -295,12 +295,13 @@ fn fix_05_boundary_force_stays_during_pause_and_never_with_actuators_off() {
     let (mut coordinator, session) = locked_owner();
     assert_eq!(coordinator.render(us(0)).software_force, 1_000);
     coordinator.observe_steering_position(us(0), 100).unwrap();
-    assert_eq!(coordinator.render(us(0)).software_force, -3_000);
+    // The low (left) end pushes right, back towards centre: positive.
+    assert_eq!(coordinator.render(us(0)).software_force, 3_000);
 
     coordinator
         .device_command(us(0), session, ProviderDeviceCommand::Pause)
         .unwrap();
-    assert_eq!(coordinator.render(us(0)).software_force, -3_000);
+    assert_eq!(coordinator.render(us(0)).software_force, 3_000);
     coordinator.observe_steering_position(us(0), 8_000).unwrap();
     assert_eq!(coordinator.render(us(0)).software_force, 0, "paused mix");
     coordinator.observe_steering_position(us(0), 100).unwrap();
@@ -321,7 +322,7 @@ fn fix_05_boundary_force_stays_during_pause_and_never_with_actuators_off() {
     coordinator
         .device_command(us(0), session, ProviderDeviceCommand::ActuatorsOn)
         .unwrap();
-    assert_eq!(coordinator.render(us(0)).software_force, -3_000);
+    assert_eq!(coordinator.render(us(0)).software_force, 3_000);
 }
 
 #[test]
@@ -338,7 +339,8 @@ fn fix_05_engine_uses_the_same_rule() {
     engine.start(us(0), handle, 1, false, true).unwrap();
     engine.observe_steering_position(16_383).unwrap();
     engine.pause(us(0));
-    assert_eq!(engine.render(us(0)).software_force, 2_500);
+    // The high (right) end pushes left, back towards centre: negative.
+    assert_eq!(engine.render(us(0)).software_force, -2_500);
     engine.set_actuators_enabled(false).unwrap();
     assert_eq!(engine.render(us(0)).software_force, 0);
 }
@@ -533,7 +535,8 @@ fn fix_10_engaged_range_lock_keeps_the_mixer_active_without_an_owner() {
     coordinator.observe_steering_position(us(0), 0).unwrap();
     assert!(coordinator.has_active_effects());
     assert!(coordinator.global_status().has_active_effects);
-    assert_eq!(coordinator.render(us(0)).software_force, -3_000);
+    // Low (left) end: pushes right, back towards centre.
+    assert_eq!(coordinator.render(us(0)).software_force, 3_000);
 
     // A zero boundary force produces nothing, so nothing needs rendering.
     coordinator

@@ -4,8 +4,12 @@
 //! reports (the wheel's Generic Desktop X, logical 0..=1023) go through the
 //! broker's steering feed into the coordinator's range lock; the boundary
 //! force is asserted on the wire. Its sign and feel are unverified on
-//! hardware; these tests pin the documented convention (low raw end ->
-//! negative force, high raw end -> positive, replacing the game's force).
+//! hardware; these tests pin the documented convention: the stop pushes
+//! back towards centre, replacing the game's force. The steering axis
+//! increases to the right and a positive force turns the wheel right
+//! (hardware observation, 2026-11-29), so the low raw end (wheel fully left)
+//! produces a positive force, a wire byte below 0x80, and the high raw end a
+//! negative force, a byte above 0x80. The legacy code had the opposite sign.
 
 mod common;
 
@@ -21,6 +25,10 @@ use std::sync::Arc;
 use std::time::Duration;
 
 const BOUNDARY: i32 = 3_000;
+/// Force at the low raw end (wheel fully left): pushes right, towards centre.
+const LOW_END_PUSH: i32 = BOUNDARY;
+/// Force at the high raw end (wheel fully right): pushes left, towards centre.
+const HIGH_END_PUSH: i32 = -BOUNDARY;
 
 fn steering(raw: i32) -> HidInputReport {
     input_report(1, &[(0x01, 0x30, raw, 0, 1_023)], &[])
@@ -98,11 +106,13 @@ fn soft_stop_without_a_game_pushes_back_at_both_ends_and_releases() {
 
     let mark = broker.writes().len();
     steer(&broker, &observer, 0, 0);
-    expect_force(&broker, -BOUNDARY, "low end");
+    expect_force(&broker, LOW_END_PUSH, "low end");
     assert_eq!(
         slot0_forces(&broker.writes()[mark..])[0],
-        wheel.constant(FirmwareSlotOperation::Start, -BOUNDARY)
+        wheel.constant(FirmwareSlotOperation::Start, LOW_END_PUSH)
     );
+    // Pushing right is a wire byte below 0x80: 0x80 - round(3000 * 127 / 10000).
+    assert_eq!(slot0_forces(&broker.writes()[mark..])[0][3], 0x5A);
     steer(&broker, &observer, 512, 8_200);
     expect_force(&broker, 0, "released at the centre");
     steer(&broker, &observer, 1_023, 16_383);
@@ -110,7 +120,7 @@ fn soft_stop_without_a_game_pushes_back_at_both_ends_and_releases() {
     // 100 ms of runtime time (STEERING_WAKE_INTERVAL); the feed re-publishes
     // the held position, so the lock engages once that interval has passed.
     broker.advance(Micros::from_millis(100));
-    expect_force(&broker, BOUNDARY, "high end");
+    expect_force(&broker, HIGH_END_PUSH, "high end");
 
     // A reader error clears the position: the boundary force releases.
     broker.hid.input.push_error(HidError::NotConnected);
@@ -146,13 +156,13 @@ fn soft_stop_replaces_a_playing_game_force_and_detach_clears_it() {
     // At the high end the boundary force replaces the game's mix.
     steer(&broker, &observer, 1_023, 16_383);
     assert!(game.state().is_ok());
-    expect_force(&broker, BOUNDARY, "boundary over the game");
+    expect_force(&broker, HIGH_END_PUSH, "boundary over the game");
     steer(&broker, &observer, 512, 8_200);
     assert!(game.state().is_ok());
     expect_force(&broker, 5_000, "game force back");
     steer(&broker, &observer, 0, 0);
     assert!(game.state().is_ok());
-    expect_force(&broker, -BOUNDARY, "low end over the game");
+    expect_force(&broker, LOW_END_PUSH, "low end over the game");
 
     // Unplug: the feed clears, the wheel stops, nothing stays latched.
     let mark = broker.writes().len();

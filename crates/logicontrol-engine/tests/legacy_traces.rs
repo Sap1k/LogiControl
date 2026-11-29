@@ -16,7 +16,12 @@
 //! 8 (an update cannot change an effect's kind) and 10 (an engaged range lock
 //! keeps the mixer active). No software-force arithmetic differs: the only
 //! force values that change are the 2 500 constant that no longer exists after
-//! the rejected kind change in `condition_slots.json`.
+//! the rejected kind change in `condition_slots.json`, and the sign of every
+//! range-lock boundary force. The legacy end-stop pushed the wheel further
+//! into the stop once the constant-force wire sign was corrected (hardware
+//! observation, 2026-11-29: a positive force turns the wheel right), so the
+//! low (left) raw end now produces `+boundary_force` and the high end
+//! `-boundary_force`, pushing back towards centre.
 //!
 //! The range lock is off by default in the Rust coordinator (the legacy
 //! coordinator had no switch); the player turns it on for
@@ -753,6 +758,7 @@ const fn dev(
 
 const K8: &str = "fix 8: an update may not change an effect's kind (a DirectInput effect's type is fixed); handle 4 stays a damper playing in slot 2";
 const K10: &str = "fix 10: the unowned wheel needs rendering while the boundary force applies";
+const SS: &str = "soft-stop sign: the boundary force pushes back towards centre under the corrected force convention (positive turns right; hardware observation 2026-11-29)";
 
 /// Every deliberate difference from the legacy traces. See the module
 /// documentation for the fix each reason names.
@@ -796,4 +802,21 @@ const DEVIATIONS: &[Deviation] = &[
     dev("coordinator_range_lock.json", 20, "has_active_effects", "false", "true", K10),
     dev("coordinator_range_lock.json", 22, "has_active_effects", "false", "true", K10),
     dev("coordinator_range_lock.json", 48, "has_active_effects", "false", "true", K10),
+    // Soft-stop sign: every engaged boundary force is negated (low raw end
+    // positive, high raw end negative). The game's own force is unchanged.
+    dev("coordinator_range_lock.json", 8, "software_force", "-3000", "3000", SS),
+    dev("coordinator_range_lock.json", 10, "software_force", "-3000", "3000", SS),
+    dev("coordinator_range_lock.json", 12, "software_force", "-3000", "3000", SS),
+    dev("coordinator_range_lock.json", 18, "software_force", "3000", "-3000", SS),
+    dev("coordinator_range_lock.json", 20, "software_force", "3000", "-3000", SS),
+    dev("coordinator_range_lock.json", 22, "software_force", "3000", "-3000", SS),
+    dev("coordinator_range_lock.json", 32, "software_force", "-3000", "3000", SS),
+    dev("coordinator_range_lock.json", 36, "software_force", "-10000", "10000", SS),
+    dev("coordinator_range_lock.json", 43, "software_force", "1500", "-1500", SS),
+    dev("coordinator_range_lock.json", 48, "software_force", "1500", "-1500", SS),
+    dev("engine_pause_actuators_range_lock.json", 32, "software_force", "-2500", "2500", SS),
+    dev("engine_pause_actuators_range_lock.json", 34, "software_force", "-2500", "2500", SS),
+    dev("engine_pause_actuators_range_lock.json", 36, "software_force", "-2500", "2500", SS),
+    dev("engine_pause_actuators_range_lock.json", 42, "software_force", "2500", "-2500", SS),
+    dev("engine_pause_actuators_range_lock.json", 44, "software_force", "2500", "-2500", SS),
 ];

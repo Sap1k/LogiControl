@@ -4,6 +4,8 @@
 //! the real coordinator: delivery, waking an idle runtime, staleness, clear,
 //! the disabled default and Emergency Stop. The boundary force's sign and
 //! feel are automated-test-only: only a physical wheel can confirm them.
+//! The asserted sign is the corrected one: the stop pushes back towards
+//! centre, positive at the low (left) raw end and negative at the high end.
 
 mod common;
 
@@ -22,6 +24,13 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 const BOUNDARY: i32 = 3_000;
+/// Force while the low raw end (wheel turned fully left) is engaged: pushes
+/// right, back towards centre. Positive turns right (hardware observation,
+/// 2026-11-29); the legacy code had the opposite sign.
+const LOW_END_PUSH: i32 = BOUNDARY;
+/// Force while the high raw end (wheel turned fully right) is engaged: pushes
+/// left, back towards centre.
+const HIGH_END_PUSH: i32 = -BOUNDARY;
 const MIDDLE: i32 = 8_192;
 
 fn coordinator(range_lock: bool) -> Coordinator {
@@ -136,10 +145,10 @@ fn engages_the_high_end_from_idle_and_goes_idle_after_release() {
     assert_eq!(report.kind, StepKind::Tick);
     assert_eq!(
         Rig::force(&report),
-        BOUNDARY,
+        HIGH_END_PUSH,
         "high raw end: +boundary_force"
     );
-    assert_eq!(rig.last_force(), Some(BOUNDARY));
+    assert_eq!(rig.last_force(), Some(HIGH_END_PUSH));
     assert!(
         report.next_deadline.is_some(),
         "an engaged lock keeps ticking"
@@ -152,7 +161,7 @@ fn engages_the_high_end_from_idle_and_goes_idle_after_release() {
         MAXIMUM_RAW_STEERING_POSITION,
     ] {
         rig.input.publish(raw);
-        assert_eq!(Rig::force(&rig.tick()), BOUNDARY);
+        assert_eq!(Rig::force(&rig.tick()), HIGH_END_PUSH);
     }
     assert_eq!(rig.wakes(), 1);
 
@@ -173,13 +182,13 @@ fn engages_the_low_end_from_idle_and_goes_idle_after_release() {
     assert_eq!(report.kind, StepKind::Tick);
     assert_eq!(
         Rig::force(&report),
-        -BOUNDARY,
+        LOW_END_PUSH,
         "low raw end: -boundary_force"
     );
-    assert_eq!(rig.last_force(), Some(-BOUNDARY));
+    assert_eq!(rig.last_force(), Some(LOW_END_PUSH));
 
     rig.input.publish(RANGE_LOCK_RELEASE_LOW - 1);
-    assert_eq!(Rig::force(&rig.tick()), -BOUNDARY, "hysteresis holds");
+    assert_eq!(Rig::force(&rig.tick()), LOW_END_PUSH, "hysteresis holds");
     rig.input.publish(RANGE_LOCK_RELEASE_LOW);
     let report = rig.tick();
     assert_eq!(Rig::force(&report), 0);
@@ -215,7 +224,7 @@ fn a_wheel_held_at_the_stop_wakes_at_most_once_per_interval() {
             .is_some_and(|due| due <= rig.clock.now())
         {
             let due = rig.core.next_deadline().unwrap_or(Micros::ZERO);
-            assert_eq!(Rig::force(&rig.core.step(due)), BOUNDARY);
+            assert_eq!(Rig::force(&rig.core.step(due)), HIGH_END_PUSH);
             ticks += 1;
         }
     }
@@ -229,7 +238,7 @@ fn when_samples_stop_the_runtime_ticks_until_the_lock_releases_then_writes_zero(
     let mut rig = Rig::new(true);
     rig.input.publish(MAXIMUM_RAW_STEERING_POSITION);
     let engaged_at = rig.clock.now();
-    assert_eq!(Rig::force(&rig.step_now()), BOUNDARY);
+    assert_eq!(Rig::force(&rig.step_now()), HIGH_END_PUSH);
 
     let mut ticks = 0;
     loop {
@@ -237,7 +246,7 @@ fn when_samples_stop_the_runtime_ticks_until_the_lock_releases_then_writes_zero(
         ticks += 1;
         let elapsed = rig.clock.now().0 - engaged_at.0;
         if elapsed <= Coordinator::RANGE_LOCK_STALE_AFTER.0 {
-            assert_eq!(Rig::force(&report), BOUNDARY, "fresh at {elapsed} us");
+            assert_eq!(Rig::force(&report), HIGH_END_PUSH, "fresh at {elapsed} us");
             assert!(report.next_deadline.is_some());
         } else {
             assert_eq!(Rig::force(&report), 0, "stale at {elapsed} us");
@@ -261,7 +270,7 @@ fn clear_releases_an_engaged_lock_by_the_next_tick() {
     rig.input.publish(RANGE_LOCK_ENGAGE_HIGH);
     rig.step_now();
     rig.input.publish(MAXIMUM_RAW_STEERING_POSITION);
-    assert_eq!(Rig::force(&rig.tick()), BOUNDARY);
+    assert_eq!(Rig::force(&rig.tick()), HIGH_END_PUSH);
     let wakes = rig.wakes();
 
     rig.input.clear();
@@ -278,7 +287,7 @@ fn clear_releases_an_engaged_lock_by_the_next_tick() {
     assert_eq!(rig.step_now().kind, StepKind::Idle);
     rig.clock.advance(STEERING_WAKE_INTERVAL);
     rig.input.publish(RANGE_LOCK_ENGAGE_HIGH);
-    assert_eq!(Rig::force(&rig.step_now()), BOUNDARY);
+    assert_eq!(Rig::force(&rig.step_now()), HIGH_END_PUSH);
 }
 
 #[test]
@@ -294,7 +303,7 @@ fn clear_while_idle_produces_nothing_and_a_later_publish_supersedes_it() {
     rig.input.publish(0);
     assert_eq!(
         Rig::force(&rig.step_now()),
-        -BOUNDARY,
+        LOW_END_PUSH,
         "the newest information wins"
     );
     assert_eq!(rig.samples(), 1);
@@ -334,7 +343,7 @@ fn with_the_range_lock_disabled_samples_change_nothing() {
 fn emergency_stop_releases_the_lock_and_it_reengages_only_on_fresh_samples() {
     let mut rig = Rig::new(true);
     rig.input.publish(MAXIMUM_RAW_STEERING_POSITION);
-    assert_eq!(Rig::force(&rig.step_now()), BOUNDARY);
+    assert_eq!(Rig::force(&rig.step_now()), HIGH_END_PUSH);
 
     command(&mut rig.core, &rig.clock, |core, now| {
         core.mixer_mut().emergency_stop(now);
@@ -364,14 +373,14 @@ fn emergency_stop_releases_the_lock_and_it_reengages_only_on_fresh_samples() {
 
     // A sample after the reset engages it again.
     rig.input.publish(MAXIMUM_RAW_STEERING_POSITION);
-    assert_eq!(Rig::force(&rig.step_now()), BOUNDARY);
+    assert_eq!(Rig::force(&rig.step_now()), HIGH_END_PUSH);
 }
 
 #[test]
 fn stop_all_now_is_not_undone_by_a_pending_sample() {
     let mut rig = Rig::new(true);
     rig.input.publish(MAXIMUM_RAW_STEERING_POSITION);
-    assert_eq!(Rig::force(&rig.step_now()), BOUNDARY);
+    assert_eq!(Rig::force(&rig.step_now()), HIGH_END_PUSH);
     rig.input.publish(MAXIMUM_RAW_STEERING_POSITION);
     let now = rig.clock.now();
     rig.core.stop_all_now(now);
@@ -379,7 +388,7 @@ fn stop_all_now_is_not_undone_by_a_pending_sample() {
     assert_eq!(rig.core.mixer().range_lock_state(), 0);
     // The pending sample is delivered by the next step, like any other.
     let report = rig.tick();
-    assert_eq!(Rig::force(&report), BOUNDARY);
+    assert_eq!(Rig::force(&report), HIGH_END_PUSH);
 }
 
 // ---------------------------------------------------------------- runtime thread
@@ -407,10 +416,13 @@ fn a_published_sample_wakes_the_runtime_thread_and_reaches_the_wheel() {
         .constant(
             FirmwareSlot::CONSTANT,
             FirmwareSlotOperation::Start,
-            BOUNDARY,
+            HIGH_END_PUSH,
         )
         .0;
     assert_eq!(wheel.writes().last(), Some(&start));
+    // At the right end the stop pushes left: a wire byte above 0x80
+    // (0x80 + round(3000 / 10000 * 127) = 0x80 + 38).
+    assert_eq!(start[2], 0xA6);
 
     input.publish(MIDDLE);
     assert!(timer.fire(Micros::ZERO, LONG).is_some());
@@ -447,7 +459,7 @@ fn the_runtime_thread_keeps_ticking_until_a_stale_lock_releases() {
     );
     let forces = sink.forces();
     assert_eq!(forces.last(), Some(&0));
-    assert!(forces.contains(&-BOUNDARY));
+    assert!(forces.contains(&LOW_END_PUSH));
     runtime.shutdown();
 }
 

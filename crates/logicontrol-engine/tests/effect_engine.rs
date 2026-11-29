@@ -275,17 +275,21 @@ fn soft_range_overrides_slot_zero_at_boundary_and_restores_current_mix_on_releas
     engine.start(us(0), handle, 1, false, true).unwrap();
     assert_eq!(force(&mut engine, 0), 1_250);
 
+    // Deviation from the legacy test: the end-stop pushes back towards centre
+    // under the corrected sign convention (positive turns right; hardware
+    // observation 2026-11-29), so the high (right) end is negative and the
+    // low (left) end positive. Legacy asserted the opposite signs.
     assert_eq!(engine.observe_steering_position(16_127), Ok(()));
-    assert_eq!(force(&mut engine, 0), 3_000);
+    assert_eq!(force(&mut engine, 0), -3_000);
     engine
         .upsert(handle, constant(common(INFINITE), 2_500), false)
         .unwrap();
-    assert_eq!(force(&mut engine, 0), 3_000);
+    assert_eq!(force(&mut engine, 0), -3_000);
     engine.observe_steering_position(15_359).unwrap();
     assert_eq!(force(&mut engine, 0), 2_500);
 
     engine.observe_steering_position(256).unwrap();
-    assert_eq!(force(&mut engine, 0), -3_000);
+    assert_eq!(force(&mut engine, 0), 3_000);
     engine.observe_steering_position(1_024).unwrap();
     assert_eq!(force(&mut engine, 0), 2_500);
 }

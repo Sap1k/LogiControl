@@ -106,6 +106,27 @@ pub(crate) fn next_range_lock_state(state: i32, range_degrees: i32, raw_position
     }
 }
 
+/// The range-lock end-stop force for `state` (`-1`, `0` or `1`, see
+/// [`next_range_lock_state`]), shared by the engine and the coordinator.
+/// `None` while released.
+///
+/// The force always pushes the wheel back towards centre. The steering axis
+/// increases to the right and a positive force turns the wheel to the right,
+/// so the low raw end (state `-1`, wheel turned fully left) produces
+/// `+boundary_force` and the high raw end (state `1`) produces
+/// `-boundary_force`, clamped to ±10 000. The legacy code had the opposite
+/// sign, which only opposed rotation under its reversed constant-force
+/// encoding (hardware observation, 2026-11-29).
+pub(crate) fn range_lock_boundary_force(state: i32, boundary_force: i32) -> Option<i32> {
+    (state != 0).then(|| {
+        state
+            .signum()
+            .saturating_neg()
+            .saturating_mul(boundary_force)
+            .clamp(-10_000, 10_000)
+    })
+}
+
 /// The one rule for what a session's mix sends to the wheel, shared by the
 /// engine and the coordinator.
 ///
@@ -649,13 +670,10 @@ impl EffectEngine {
         self.condition_queue.move_into(target);
     }
 
-    /// The engine's own range-lock boundary force, while engaged.
+    /// The engine's own range-lock boundary force, while engaged (see
+    /// [`range_lock_boundary_force`]).
     fn boundary_force(&self) -> Option<i32> {
-        (self.range_lock_state != 0).then(|| {
-            self.range_lock_state
-                .saturating_mul(self.settings.boundary_force)
-                .clamp(-10_000, 10_000)
-        })
+        range_lock_boundary_force(self.range_lock_state, self.settings.boundary_force)
     }
 
     /// True while rendering can produce output: an active effect, or an

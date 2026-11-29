@@ -185,7 +185,9 @@ fn steady_state_ticks_with_steering_samples_do_not_allocate() {
         let report = core.step(clock.now());
         core.drain_events().for_each(drop);
         assert_eq!(report.kind, StepKind::Tick);
-        assert_eq!(report.snapshot.map(|s| s.software_force), Some(3_000));
+        // The right end stop pushes left, back towards centre (negative;
+        // corrected sign, hardware observation 2026-11-29).
+        assert_eq!(report.snapshot.map(|s| s.software_force), Some(-3_000));
     }
     COUNTING.with(|counting| counting.set(false));
     assert_eq!(ALLOCATIONS.load(Ordering::SeqCst), 0);
