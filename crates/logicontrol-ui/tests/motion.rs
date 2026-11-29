@@ -127,3 +127,25 @@ fn reduced_motion_collapses_the_rail_at_once() {
     step(1);
     assert_eq!(rail_width(&ui), NAV_WIDTH_COMPACT);
 }
+
+#[test]
+fn the_busy_bar_sweeps() {
+    let (ui, _running) = window(1120.0);
+    step(300);
+    ui.global::<AppState>().set_busy(true);
+    step(1);
+    let bar = || {
+        ElementHandle::find_by_accessible_label(&ui, "Working")
+            .find(|e| e.accessible_role() == Some(AccessibleRole::ProgressIndicator))
+            .expect("busy bar")
+    };
+    let start = bar().absolute_position().x;
+    step(450);
+    let middle = bar().absolute_position().x;
+    assert!(
+        (middle - start).abs() > 50.0,
+        "the busy bar does not move: {start} -> {middle}"
+    );
+    ui.global::<AppState>().set_busy(false);
+    step(1);
+}

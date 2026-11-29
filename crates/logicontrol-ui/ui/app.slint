@@ -101,15 +101,25 @@ component HeaderBar inherits Rectangle {
         height: 1px;
         background: Theme.divider;
     }
+    // Sweeping indicator while a request runs. The animated property is the
+    // one assigned in `init`: animating `x`, bound to a phase set in `init`,
+    // never played (see tests/entrance_animation.rs). With reduced motion
+    // the bar stays still.
     if AppState.busy : Rectangle {
-        property <float> phase;
+        property <float> phase: 0;
+        animate phase { duration: 900ms; iteration-count: -1; easing: ease-in-out; }
+        init => {
+            if !Theme.reduce-motion {
+                self.phase = 1.0;
+            }
+        }
         y: parent.height - 2px;
         height: 2px;
         width: parent.width * 0.25;
-        x: parent.width * 0.75 * phase;
+        x: parent.width * 0.75 * self.phase;
         background: Theme.accent;
-        animate x { duration: 900ms; iteration-count: -1; easing: ease-in-out; }
-        init => { self.phase = 1.0; }
+        accessible-role: progress-indicator;
+        accessible-label: @tr("Working");
     }
 }
 
