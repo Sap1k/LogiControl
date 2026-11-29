@@ -4,6 +4,14 @@
 // component: Rust sets its properties from the same state as the window
 // (`present::TrayView`) and wires its callbacks to UiEvents. Left click opens
 // the window.
+//
+// Only Slint's public SystemTrayIcon API is used. When Slint creates the icon
+// without an error it is trusted to be there: closing the window hides it
+// and `--tray` starts hidden. If creating it fails (Slint returns an error),
+// the window stays reachable (close minimises) and a message says why. There
+// is no balloon notification: while the window is hidden the tooltip and the
+// menu's status line show the broker state (e.g. "Broker connection lost"),
+// and the in-window message is there when the window is opened.
 
 export component AppTray inherits SystemTrayIcon {
     // Status line, e.g. "Driving Force GT is ready" (also in the tooltip).

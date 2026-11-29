@@ -24,7 +24,7 @@ use logicontrol_ui::host::prefs_store::{self, PrefsStore};
 use logicontrol_ui::host::shell::{self, Acquire, SingleInstance};
 use logicontrol_ui::host::{HostConfig, RealHost, window};
 use logicontrol_ui::prefs::ThemeMode;
-use logicontrol_ui::reduce::{Startup, UiEvent};
+use logicontrol_ui::reduce::{HostEvent, Startup, UiEvent};
 use logicontrol_ui::scenario::{self, Execution};
 use logicontrol_ui::{AppState, AppTray, MainWindow, Theme, connection};
 use slint::ComponentHandle;
@@ -83,7 +83,16 @@ fn run(options: &Options) -> Result<(), Box<dyn std::error::Error>> {
             .set_size(slint::PhysicalSize::new(rect.width, rect.height));
     }
 
-    let host = RealHost::new(
+    // Notification-area icon (Slint's SystemTrayIcon). Its presence is
+    // trusted as Slint reports it; only an error Slint returns is handled.
+    let tray = AppTray::new().and_then(|tray| {
+        tray.set_icon_image(image(shell::app_icon(shell::small_icon_size())));
+        tray.show()?;
+        Ok(tray)
+    });
+    let start_hidden = options.tray && tray.is_ok();
+
+    let mut host = RealHost::new(
         HostConfig {
             exe_dir,
             temp_dir: std::env::temp_dir(),
@@ -97,6 +106,7 @@ fn run(options: &Options) -> Result<(), Box<dyn std::error::Error>> {
         preferences.clone(),
         &exe_path,
     )?;
+    host.set_tray_available(tray.is_ok());
     host.read_sign_in();
     let (main, safety) = connection::pipe_factories(instance);
     let app = App::new(
@@ -132,15 +142,13 @@ fn run(options: &Options) -> Result<(), Box<dyn std::error::Error>> {
         );
     }
 
-    // Notification-area icon.
     let open: Rc<dyn Fn()> = {
         let dispatch = app.dispatcher();
         Rc::new(move || dispatch(UiEvent::ShowRequested))
     };
-    let tray = AppTray::new()?;
-    tray.set_icon_image(image(shell::app_icon(shell::small_icon_size())));
-    app.attach_tray(tray.clone_strong(), open);
-    tray.show()?;
+    if let Ok(tray) = &tray {
+        app.attach_tray(tray.clone_strong(), open);
+    }
 
     // A second launch asks this one to show its window.
     let sink = logicontrol_ui::app::ui_sink();
@@ -151,37 +159,20 @@ fn run(options: &Options) -> Result<(), Box<dyn std::error::Error>> {
         utc_offset: UtcOffset::current_local_offset().unwrap_or(UtcOffset::UTC),
         user_name: std::env::var("USERNAME").unwrap_or_default(),
         preferences: preferences.clone(),
-        window_visible: !options.tray,
+        window_visible: !start_hidden,
         launch_at_sign_in: false,
         auto_launch: true,
         note: None,
     });
     app.dispatch(UiEvent::Navigate(options.page));
-    if !options.tray {
+    if let Err(error) = &tray {
+        app.dispatch(UiEvent::Host(HostEvent::TrayUnavailable(error.to_string())));
+    }
+    if !start_hidden {
         ui.show()?;
         if preferences.window.maximized {
             ui.window().set_maximized(true);
         }
-    }
-
-    // Started hidden but no tray icon appeared: show the window minimised
-    // so LogiControl is never unreachable.
-    let tray_check = slint::Timer::default();
-    if options.tray {
-        let weak = ui.as_weak();
-        let dispatch = app.dispatcher();
-        tray_check.start(
-            slint::TimerMode::SingleShot,
-            Duration::from_secs(3),
-            move || {
-                if let Some(ui) = weak.upgrade()
-                    && !shell::tray_registered()
-                {
-                    dispatch(UiEvent::ShowRequested);
-                    window::minimize(&ui);
-                }
-            },
-        );
     }
 
     slint::run_event_loop_until_quit()?;

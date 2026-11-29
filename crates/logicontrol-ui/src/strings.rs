@@ -628,6 +628,15 @@ pub fn broker_no_pipe(seconds: u64, stderr: &str) -> String {
     }
 }
 
+pub const MSG_TRAY_UNAVAILABLE_TITLE: &str = "No notification-area icon";
+
+/// Slint could not create the tray icon.
+pub fn tray_unavailable(detail: &str) -> String {
+    format!(
+        "Windows did not let LogiControl add its icon to the notification area, so closing this window minimises it instead. ({detail})"
+    )
+}
+
 /// Tooltip of the notification-area icon (Windows shows at most 127 characters).
 pub fn tray_tooltip(status: &str) -> String {
     let text = format!("{APP_NAME}: {status}");

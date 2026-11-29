@@ -66,6 +66,8 @@ pub struct RealHost {
     status: Arc<dyn StatusReader>,
     prefs_tx: mpsc::Sender<Preferences>,
     last_prefs: Preferences,
+    /// Slint created the notification-area icon (trusted as reported).
+    tray: bool,
 }
 
 impl<S: RunValueStore + ?Sized> RunValueStore for Box<S> {
@@ -128,7 +130,14 @@ impl RealHost {
             status,
             prefs_tx,
             last_prefs: prefs,
+            tray: true,
         })
+    }
+
+    /// Records whether the tray icon exists. Without one, closing the window
+    /// minimises it instead of hiding it.
+    pub fn set_tray_available(&mut self, available: bool) {
+        self.tray = available;
     }
 
     /// Reads the launch-at-sign-in state off the UI thread and reports it.
@@ -237,10 +246,11 @@ impl RealHost {
 
     fn hide_window(&self) {
         let Some(ui) = self.ui.upgrade() else { return };
-        if shell::tray_registered() {
+        if self.tray {
             let _ = ui.hide();
         } else {
-            // No tray icon: never leave the window unreachable.
+            // Slint reported that it could not create the tray icon: keep
+            // the window reachable from the taskbar.
             window::minimize(&ui);
         }
     }
@@ -351,9 +361,6 @@ impl HostHandler for RealHost {
                         setup::run_setup(&*runner, &config.exe_dir, &config.temp_dir, action);
                     sink(UiEvent::SetupFinished(outcome));
                 });
-            }
-            Effect::Notify { title, text } => {
-                let _ = shell::notify(&title, &text);
             }
             // Requests and timers are executed by the app, never here.
             Effect::Request { .. }

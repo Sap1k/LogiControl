@@ -2,22 +2,20 @@
 
 //! Windows shell pieces: single instance, clipboard, links, high contrast,
 //! icons (application icon at the right DPI, executable icons off the UI
-//! thread) and the parts of the notification-area icon that Slint's
-//! `SystemTrayIcon` does not cover (registration check, balloon message).
+//! thread). The notification-area icon itself is Slint's `SystemTrayIcon`;
+//! nothing here reaches into it.
 
 use std::ffi::c_void;
 use std::path::Path;
 use std::sync::mpsc;
 
-use windows::Win32::Foundation::{
-    CloseHandle, ERROR_ALREADY_EXISTS, GetLastError, HANDLE, HWND, LPARAM,
-};
+use windows::Win32::Foundation::{CloseHandle, ERROR_ALREADY_EXISTS, GetLastError, HANDLE};
 use windows::Win32::Graphics::Gdi::{
     BI_RGB, BITMAP, BITMAPINFO, BITMAPINFOHEADER, DIB_RGB_COLORS, DeleteObject, GetDC, GetDIBits,
     GetObjectW, HBITMAP, ReleaseDC,
 };
 use windows::Win32::UI::WindowsAndMessaging::{DestroyIcon, GetIconInfo, HICON, ICONINFO};
-use windows::core::{BOOL, HSTRING, PCWSTR};
+use windows::core::{HSTRING, PCWSTR};
 
 use crate::icons::{ICON_SIZE, IconPixels};
 
@@ -408,97 +406,6 @@ impl crate::app::IconSource for IconWorker {
     }
 }
 
-// ============================================================================
-// Notification-area icon: what Slint's SystemTrayIcon does not offer
-// ============================================================================
-
-/// Window class of the hidden window Slint 1.19 creates for its tray icon,
-/// and the icon ID it registers (`i-slint-core` `system_tray/windows.rs`).
-/// Slint offers no API for a balloon message or for checking that the icon
-/// was really added, so those two use this window directly. If a later
-/// Slint renames the class, the lookup fails safely: no balloon, and the
-/// window minimises instead of hiding.
-const SLINT_TRAY_CLASS: &str = "SlintSystemTrayWindow";
-const SLINT_TRAY_UID: u32 = 1;
-
-/// The hidden tray window of this (UI) thread, if Slint created one.
-pub fn tray_window() -> Option<HWND> {
-    use windows::Win32::System::Threading::GetCurrentThreadId;
-    use windows::Win32::UI::WindowsAndMessaging::{EnumThreadWindows, GetClassNameW};
-
-    unsafe extern "system" fn visit(hwnd: HWND, data: LPARAM) -> BOOL {
-        let mut name = [0u16; 64];
-        // SAFETY: `name` is a writable buffer; `data` points at the
-        // Option<HWND> below for the duration of the enumeration.
-        unsafe {
-            let len = GetClassNameW(hwnd, &mut name);
-            let class = String::from_utf16_lossy(&name[..len.max(0) as usize]);
-            if class == SLINT_TRAY_CLASS {
-                *(data.0 as *mut Option<HWND>) = Some(hwnd);
-                return BOOL(0);
-            }
-        }
-        BOOL(1)
-    }
-
-    let mut found: Option<HWND> = None;
-    // SAFETY: the callback only runs during this call.
-    unsafe {
-        let _ = EnumThreadWindows(
-            GetCurrentThreadId(),
-            Some(visit),
-            LPARAM(&mut found as *mut Option<HWND> as isize),
-        );
-    }
-    found
-}
-
-/// Whether the notification-area icon is registered with the shell (also
-/// when it sits in the overflow area).
-pub fn tray_registered() -> bool {
-    use windows::Win32::UI::Shell::{NOTIFYICONIDENTIFIER, Shell_NotifyIconGetRect};
-    let Some(hwnd) = tray_window() else {
-        return false;
-    };
-    let id = NOTIFYICONIDENTIFIER {
-        cbSize: std::mem::size_of::<NOTIFYICONIDENTIFIER>() as u32,
-        hWnd: hwnd,
-        uID: SLINT_TRAY_UID,
-        ..Default::default()
-    };
-    // SAFETY: valid identifier; the rectangle is only written.
-    unsafe { Shell_NotifyIconGetRect(&id).is_ok() }
-}
-
-/// Shows a balloon message from the notification-area icon.
-pub fn notify(title: &str, text: &str) -> bool {
-    use windows::Win32::UI::Shell::{
-        NIF_INFO, NIIF_WARNING, NIM_MODIFY, NOTIFYICONDATAW, Shell_NotifyIconW,
-    };
-    let Some(hwnd) = tray_window() else {
-        return false;
-    };
-    let mut data = NOTIFYICONDATAW {
-        cbSize: std::mem::size_of::<NOTIFYICONDATAW>() as u32,
-        hWnd: hwnd,
-        uID: SLINT_TRAY_UID,
-        uFlags: NIF_INFO,
-        dwInfoFlags: NIIF_WARNING,
-        ..Default::default()
-    };
-    copy_wide(&mut data.szInfoTitle, title);
-    copy_wide(&mut data.szInfo, text);
-    // SAFETY: fully initialised structure for our own icon.
-    unsafe { Shell_NotifyIconW(NIM_MODIFY, &data).as_bool() }
-}
-
-fn copy_wide(target: &mut [u16], text: &str) {
-    let max = target.len().saturating_sub(1);
-    for (slot, unit) in target.iter_mut().zip(text.encode_utf16().take(max)) {
-        *slot = unit;
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -544,16 +451,5 @@ mod tests {
             SingleInstance::acquire(&m, &e).unwrap(),
             Acquire::First(_)
         ));
-    }
-
-    #[test]
-    fn wide_copy_truncates_and_terminates() {
-        let mut buffer = [1u16; 4];
-        copy_wide(&mut buffer, "abcdef");
-        assert_eq!(
-            buffer[3], 1,
-            "last slot untouched (zeroed by Default in real use)"
-        );
-        assert_eq!(&buffer[..3], &[97, 98, 99]);
     }
 }

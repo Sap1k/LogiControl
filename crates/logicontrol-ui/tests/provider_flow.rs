@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! Reducer and presentation tests for the provider setup flow, soft stop,
-//! the broker restart and the tray notification. Pure: no Slint backend.
+//! the broker restart and the tray status. Pure: no Slint backend.
 
 mod common;
 
@@ -370,33 +370,51 @@ fn external_broker_is_not_offered_a_restart() {
     );
 }
 
-// ---- tray notification and broker stop ----------------------------------------------
+// ---- tray status and broker stop ------------------------------------------------------
 
 #[test]
-fn lost_connection_while_hidden_notifies_from_the_tray() {
+fn lost_connection_while_hidden_shows_in_the_tray_and_waits_in_the_window() {
     let mut h = demo_harness();
     h.send(UiEvent::WindowCloseRequested);
-    h.host.clear();
+    assert!(!h.state.window.visible);
+    let before = present::tray(&h.state);
+    assert!(before.broker_running);
     h.fake.set_running(false);
     h.send(UiEvent::Host(HostEvent::BrokerExited {
         exit_code: Some(1),
     }));
     assert!(matches!(h.state.connection, Connection::Lost(_)));
-    assert!(
-        h.host.iter().any(|e| matches!(e, Effect::Notify { .. })),
-        "{:?}",
-        h.host
-    );
-    // While visible the info bar is enough.
-    let mut h = demo_harness();
-    h.host.clear();
-    h.fake.set_running(false);
-    h.send(UiEvent::Host(HostEvent::BrokerExited {
-        exit_code: Some(1),
-    }));
-    assert!(!h.host.iter().any(|e| matches!(e, Effect::Notify { .. })));
+
+    // Tray tooltip and menu status line say so while the window is hidden.
+    let tray = present::tray(&h.state);
+    assert_eq!(tray.status_text, strings::STATUS_CONNECTION_LOST);
+    assert!(tray.tooltip.contains(strings::STATUS_CONNECTION_LOST));
+    assert!(tray.tooltip.starts_with(strings::APP_NAME));
+    assert!(!tray.broker_running);
+    assert!(tray.can_start, "Start broker is offered in the menu");
+    assert_eq!(tray.profile_text, "", "no stale active profile");
+
+    // The in-window message is there when the window is opened.
+    h.send(UiEvent::ShowRequested);
+    h.send(UiEvent::WindowVisibilityChanged(true));
+    let message = h
+        .state
+        .messages
+        .iter()
+        .find(|m| m.key == "connection")
+        .unwrap();
+    assert_eq!(message.kind, MessageKind::Error);
+    assert_eq!(message.title, strings::STATUS_CONNECTION_LOST);
 }
 
+#[test]
+fn tray_failure_reported_by_slint_is_explained_in_the_window() {
+    let mut h = demo_harness();
+    h.send(UiEvent::Host(HostEvent::TrayUnavailable("no shell".into())));
+    let message = h.state.messages.iter().find(|m| m.key == "tray").unwrap();
+    assert_eq!(message.kind, MessageKind::Warning);
+    assert!(message.text.contains("minimises"));
+}
 #[test]
 fn forced_and_failed_stops_are_reported() {
     let mut h = demo_harness();

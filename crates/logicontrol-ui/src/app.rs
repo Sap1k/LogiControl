@@ -41,8 +41,9 @@ pub enum Backend {
     Silent,
 }
 
-/// Performs effects that are not broker requests or timers. The next package
-/// implements dialogs, clipboard, tray, persistence and broker launching.
+/// Performs effects that are not broker requests or timers (dialogs,
+/// clipboard, window, persistence, broker process, provider setup). The real
+/// implementation is [`crate::host::RealHost`].
 pub trait HostHandler {
     /// Performs `effect`; any resulting events go to `out`.
     fn handle(&mut self, effect: Effect, out: &mut Vec<UiEvent>);
@@ -73,7 +74,7 @@ impl HostHandler for StubHost {
     fn handle(&mut self, effect: Effect, out: &mut Vec<UiEvent>) {
         match effect {
             // Preferences are not persisted yet; nothing to report each time.
-            Effect::PersistPreferences(_) | Effect::ShowWindow | Effect::Notify { .. } => {}
+            Effect::PersistPreferences(_) | Effect::ShowWindow => {}
             Effect::Exit { .. } => {
                 let _ = slint::quit_event_loop();
             }

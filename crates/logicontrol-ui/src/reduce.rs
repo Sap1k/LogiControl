@@ -97,6 +97,9 @@ pub enum HostEvent {
     /// A broker this UI started ignored Shutdown past the timeout and was
     /// ended forcibly (`BrokerExited` follows).
     BrokerStopForced,
+    /// Slint could not create the notification-area icon (its own error,
+    /// technical text): the window stays reachable and says so.
+    TrayUnavailable(String),
     /// Stopping failed (the broker refused Shutdown, or a broker started by
     /// something else did not exit in time; it is never killed). The text is
     /// a technical detail.
@@ -410,11 +413,6 @@ pub enum Effect {
     /// Run the setup tool elevated and wait for it off the UI thread; answer
     /// with [`UiEvent::SetupFinished`].
     RunSetup(SetupAction),
-    /// A notification-area message (shown while the window is hidden).
-    Notify {
-        title: String,
-        text: String,
-    },
 }
 
 type Fx = Vec<Effect>;
@@ -1169,13 +1167,9 @@ fn connection_failed(s: &mut AppState, error: ClientError, fx: &mut Fx) {
     if changed {
         match &s.connection {
             Connection::Lost(e) => {
+                // Shown when the window is opened; while it is hidden the tray
+                // tooltip and menu status line show the lost connection.
                 let detail = strings::connection_lost_detail(e);
-                if !s.window.visible {
-                    fx.push(Effect::Notify {
-                        title: strings::STATUS_CONNECTION_LOST.to_owned(),
-                        text: detail.clone(),
-                    });
-                }
                 post(
                     s,
                     "connection",
@@ -1302,6 +1296,14 @@ fn host_event(s: &mut AppState, event: HostEvent, fx: &mut Fx) {
                 Some(MessageAction::RetryLaunch),
             );
         }
+        HostEvent::TrayUnavailable(detail) => post(
+            s,
+            "tray",
+            MessageKind::Warning,
+            strings::MSG_TRAY_UNAVAILABLE_TITLE,
+            &strings::tray_unavailable(&detail),
+            None,
+        ),
         HostEvent::BrokerStopForced => post(
             s,
             "broker-stop",
