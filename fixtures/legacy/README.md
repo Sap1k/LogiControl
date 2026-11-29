@@ -224,6 +224,18 @@ on every slot; command byte = `(0x10 << slot) | op`, op start 1, stop 3, update 
 `WriteCondition` maps negative → left and positive → right parameters. All wheels currently share
 one protocol profile; per-model rows are included to pin that.
 
+**Constant-force sign.** The `constant` vectors (and the constant-force rows of `existing_test`)
+pin the legacy sign, which was reversed: a positive magnitude produced a byte above `0x80`, and
+on a physical wheel that turned it left (hardware observation, 2026-11-29). The Rust encoder
+mirrors the byte about `0x80`, so a positive force (turning right) is below `0x80`. The fixture
+is unchanged; the tests that consume it (`logicontrol-protocol` `tests/golden_reports.rs`,
+`logicontrol-e2e` `golden_constant_report`) apply the rule "the fixture byte for magnitude m is
+expected for −m", and `constant_force_sign_deviation_still_applies` fails if that rule ever
+becomes unnecessary. The same correction flips the range-lock boundary force recorded in
+`engine_traces/coordinator_range_lock.json` and `engine_traces/engine_pause_actuators_range_lock.json`;
+those differences are listed in the deviation table of `logicontrol-engine`
+`tests/legacy_traces.rs`.
+
 ### `effect_codec.json`
 `EffectDefinitionCodec` (layout in the file's `description`). `encoded[]`: `{name, definition,
 encoded_length, bytes, round_trips}`; `encode_rejected[]`: definitions for which `TryWrite` returns

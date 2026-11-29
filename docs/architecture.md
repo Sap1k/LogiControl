@@ -86,6 +86,16 @@ the thread it runs on.
    encodes each command; `logicontrol-hid` frames it to the exact output
    report length and writes it with `HidTransport::write_output_report`
    (overlapped `WriteFile` in the Win32 backend) with a 100 ms timeout.
+
+   Force sign convention: a positive force turns the wheel to the right
+   (clockwise, towards higher steering-axis values) and a negative force
+   turns it to the left. This holds for the game's software mix, the force
+   test (`Left` is negative) and the soft stop. On the wire the slot-0 byte
+   is `0x80 - round(force / 10000 * 127)`: below `0x80` for a positive force,
+   above it for a negative one, `0x80` for zero. It was established from a
+   hardware observation on 2026-11-29 (the earlier implementation had the
+   sign reversed); the corrected encoding is automated-test-only until it is
+   re-observed on a wheel.
 7. **Device.** `hidclass.sys` sends the report to the wheel.
 
 Stopping, destroying and the game's exit run the same path in reverse. When
@@ -456,6 +466,10 @@ position, so the setting had no effect there.
   that hangs publishes nothing, so the lock goes stale and releases.
 - It also releases on Emergency Stop, StopAll and device removal, and
   produces no force with actuators off.
+- Sign: the boundary force always pushes back towards centre. At the low
+  raw end (wheel turned fully left) it is `+boundary_force`, at the high end
+  `-boundary_force` (see the sign convention under "Encode and write"). The
+  .NET code had the opposite sign, which matched its reversed encoding.
 - It is off by default because its sign, thresholds and feel can only be
   confirmed on a physical wheel. It is listed in the deferred
   hardware-validation list.

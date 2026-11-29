@@ -106,6 +106,12 @@ the notification area when you sign in.
 - The provider installer keeps its record and backup in
   `C:\Program Files\LogiControl\Setup`.
 
+### Upgrading
+
+Earlier versions, including the .NET version, sent force feedback in the
+reversed direction; if you turned on a game's "reverse force feedback" (or
+"invert FFB") option to compensate, turn it off after upgrading.
+
 ### Emergency Stop
 
 Emergency Stop cuts all force immediately and keeps it off: games cannot

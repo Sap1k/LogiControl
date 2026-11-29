@@ -177,12 +177,14 @@ On the Input Test page, hold "left" for about a second, release; then
 "right". There is no command-line equivalent. Then hold "left" again and
 press Alt+Tab while holding.
 
-Expect: the rim turns gently left, then right, at 30 % after a 150 ms ramp,
-and stops at once on release. Alt+Tab (window deactivation) stops it too.
-`status` afterwards shows no active effects.
+Expect: "left" must turn the rim left (counter-clockwise) and "right" must
+turn it right, gently, at 30 % after a 150 ms ramp, stopping at once on
+release. Alt+Tab (window deactivation) stops it too. `status` afterwards
+shows no active effects. This re-checks the sign correction made after the
+2026-11-29 observation, when "left" turned the wheel right.
 
-Record: direction correct for each button, ramp felt, stop on release and
-on Alt+Tab.
+Record: direction for each button (left turned left, right turned right),
+ramp felt, stop on release and on Alt+Tab.
 
 Stop if: the direction is wrong, the force is strong, or it does not stop
 on release. Use Emergency Stop (next step) if it does not stop.
@@ -259,15 +261,22 @@ broker's master gain for the session:
 ```
 
 Start a 64-bit game with DirectInput force feedback (The Bus was used for
-the .NET evidence), drive, then quit the game normally.
+the .NET evidence; OpenOMSI was used for the 2026-11-29 observation), drive,
+then quit the game normally. Turn the game's "reverse force feedback" (or
+"invert FFB") option OFF before driving: the earlier implementation needed
+it on, and this step checks that it no longer does.
 
 Expect: `status` while driving shows one provider session, the game as the
-active application, effects active. Force feels consistent with the game.
+active application, effects active. With the game's reverse option OFF,
+force feels consistent with the game: the wheel self-aligns towards
+straight ahead and resists turning further into a corner, rather than
+pulling into it.
 After the game quits, `status` shows no provider sessions and the wheel is
 at rest.
 
-Record: game and version, effects felt, `telemetry` after the session
-(write failures, coalesced reports), any HRESULT errors the game reports.
+Record: game and version, the game's reverse-FFB setting (it must be off),
+effects felt, `telemetry` after the session (write failures, coalesced
+reports), any HRESULT errors the game reports.
 
 Stop if: force is unexpected in direction or strength, or remains after
 the game quits. Use Emergency Stop.
@@ -391,7 +400,8 @@ stop enabled:
 Turn the rim slowly towards each end of the 540° range, without a game.
 
 Expect: past the left end the wheel pushes right; past the right end it
-pushes left. The push starts near the range limit, holds while you hold the
+pushes left (back towards centre in both cases; the sign was flipped
+together with the 2026-11-29 force-direction correction). The push starts near the range limit, holds while you hold the
 rim still, and releases when you turn back. `emergency-stop` releases it.
 
 Record: sign at each end, where it engages and releases, whether it holds

@@ -16,11 +16,13 @@ hardware-validation session rather than blocking testable implementation work.
 
 ## Rust implementation: automated-test-only
 
-As of 2026-11-29 the Rust implementation (this repository) has never run on
-a physical wheel. Every part of it that touches a wheel is
+Until 2026-11-29 the Rust implementation (this repository) had never run on
+a physical wheel. On that date the maintainer reported an informal
+observation (see "Rust observation: 2026-11-29" below); it is not a
+recorded run, so every part of the Rust code that touches a wheel is still
 automated-test-only, including the parts that reproduce behavior the
 .NET/C++ implementation had verified on the Driving Force GT. Nothing in the
-evidence section below verifies the Rust code.
+.NET/C++ evidence section below verifies the Rust code.
 
 | Physical wheel | Status with the Rust implementation |
 | --- | --- |
@@ -36,6 +38,29 @@ through the deferred list below.
 For every physical run, record Windows build, HVCI state, driver binding,
 `VersionNumber`, HID report sizes, connection evidence, LogiControl commit,
 test tool/game, and whether the result was repeatable after a cold reconnect.
+
+### Rust observation: 2026-11-29
+
+Reported by the maintainer; no run log, Windows build, HVCI state or wheel
+revision was recorded, so this is an observation and not a recorded run.
+
+- Build: release build of commit `ab0d2bd`, whose force path (coordinator,
+  runtime, encoder) is the same as `dbc1140`.
+- The stack worked end to end on a physical wheel: the control panel's
+  Input Test page and games (OpenOMSI was named) produced force feedback.
+- Force direction was reversed. With no game running, the force test's
+  "Hold to move left" turned the wheel right. In games, force felt correct
+  only with the game's "reversed force feedback" option turned on. The
+  .NET/C++ implementation had the same reversal.
+- No effect type was isolated. Nothing suggested that firmware conditions
+  (centred springs, dampers, friction) were wrong; a game's reverse option
+  does not change symmetric conditions.
+
+Corrected in the change after `dbc1140`: the slot-0 constant-force byte is
+mirrored about `0x80` (a positive force, which turns the wheel right, is now
+a byte below `0x80`), and the soft stop's boundary force sign is flipped so
+that it still pushes back towards centre. The correction is
+automated-test-only until the re-checks below are observed.
 
 ## Deferred hardware-validation list (Rust implementation)
 
@@ -139,10 +164,40 @@ with a recorded run (date, commit, wheel, result) added under a new
 - A provider that does not own the wheel sending StopAll or Reset does not
   change the force the owner is producing.
 
+### Force direction (re-check of the 2026-11-29 correction; test first)
+
+- Force test: "Hold to move left" turns the wheel left (counter-clockwise)
+  and "Hold to move right" turns it right. Before the correction left
+  turned right.
+- A game with its "reverse force feedback" option OFF: the wheel pulls
+  towards the direction the car is being pushed (for example it resists
+  turning out of a corner and self-aligns towards straight), and the
+  option ON now feels wrong. Record the game and its setting.
+- If a DirectInput test tool that sends a single constant force is
+  available: a positive magnitude with a positive direction turns the wheel
+  right.
+- An off-centre spring (positive `lOffset`, for example +3000, from a test
+  tool): the wheel settles right of centre. Reading the encoder, a positive
+  offset moves the firmware dead-band window towards higher positions, which
+  matches "the steering axis increases to the right" only if the firmware's
+  position axis has the same orientation as the HID X axis. This is
+  unverified; if the wheel settles left of centre, the condition position
+  axis is mirrored too.
+- A spring with different left and right strength (for example negative
+  coefficient 8000, positive coefficient 2000): the stiffer side must be
+  the left (turning left of the centre point is resisted more). The encoder
+  sends `lNegativeCoefficient` as the "left" coefficient paired with the
+  lower dead-band edge `d1` and `lPositiveCoefficient` as the "right" one
+  paired with `d2`. If the stiff side is the right, the condition sides are
+  mirrored.
+
 ### Soft stop (off by default; test last)
 
-- Force sign at each end: turning past the left end pushes right and past
-  the right end pushes left.
+- Force sign at each end, re-checked after the 2026-11-29 correction:
+  turning past the left end pushes right (back towards centre) and past the
+  right end pushes left. Before the correction the code would have pushed
+  further into the stop at both ends; if that is what you feel, stop and
+  record it.
 - Engage and release thresholds (256/1024 and 16127/15359 on the
   `0..=16383` scale) for each model at its range; the push begins near the
   configured range limit.
@@ -198,8 +253,8 @@ with a recorded run (date, commit, wheel, result) added under a new
   `serve --verbose`.
 - A game profile's range is applied when the game claims the wheel and the
   wheel default returns when it releases it.
-- Force test: correct direction for left and right, the 150 ms ramp, stops
-  within about 350 ms when the client stalls.
+- Force test: the 150 ms ramp and the stop within about 350 ms when the
+  client stalls (its direction is under "Force direction" above).
 - Emergency Stop during a force test and during a game: force stops, the
   latch holds across reconnects, reset needs confirmation.
 - Input monitor axis names per wheel: the DFGT reports its pedals on generic
