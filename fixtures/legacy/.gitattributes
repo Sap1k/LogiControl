@@ -4,5 +4,3 @@
 *.bin binary
 # Written by the real BrokerProfileStore with CRLF line endings.
 profiles.v1.sample.json -text
-# Exact control-plane wire bytes.
-control_json/*.json -text

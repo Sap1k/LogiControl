@@ -8,18 +8,18 @@ No fixture was produced by touching HID devices or the registry.
 
 ## Regenerating
 
-```powershell
-pwsh -NoProfile -File tools\legacy-fixtures\Generate.ps1            # everything
-pwsh -NoProfile -File tools\legacy-fixtures\Generate.ps1 -SkipNative # skip the MSVC di_layout step
-# single managed fixture groups:
-dotnet run --project tools\legacy-fixtures\LogiControl.LegacyFixtures -c Release -- <all|sine|engine|percent|alias|paths|profiles|control-json|golden|codec> --out fixtures\legacy
-```
+These fixtures can no longer be regenerated: the .NET/C++ implementation and
+the generators that produced them were removed from the tree after the Rust
+rewrite reached parity. They are kept as the reference for the report
+encoders, the effect codec, the engine arithmetic and the provider's
+registration data. The generators are in the git history at commit `f162cb9`
+(`tools/legacy-fixtures/`).
 
-`Generate.ps1` builds `tools/legacy-fixtures/LogiControl.LegacyFixtures` (a console project that
-references `src/LogiControl.Broker` and therefore Protocol/Hid/Client), runs it, runs
-`Export-RegistrationPlan.ps1`, and compiles `di_layout/di_layout.cpp` with MSVC for x86 and x64
-(intermediate output under `tools/legacy-fixtures/di_layout/out/`, git-ignored).
-Output is deterministic: two runs produce byte-identical files.
+Fixtures that only pinned compatibility with the .NET profile store and JSON
+shapes (`alias_hashes.json`, `path_normalization.json`,
+`profiles.v1.sample.expected.json`, `control_json/`) were deleted with the
+clean break from legacy configuration. `profiles.v1.sample.json` remains only
+as realistic bytes for the test that proves a legacy file is ignored.
 
 ## Conventions
 

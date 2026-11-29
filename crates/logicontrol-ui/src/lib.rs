@@ -20,8 +20,8 @@
 //! - [`app`]: glue between Slint, the reducer and the workers.
 //! - [`document`], [`bundle`], [`input`], [`prefs`]: pure helpers.
 //!
-//! The UI never opens HID devices. In this package it does not connect to a
-//! real broker pipe either: `--mock` runs against [`fake::FakeBroker`].
+//! The UI never opens HID devices. It talks to the broker over the control
+//! pipe; `--mock` runs against [`fake::FakeBroker`] instead.
 
 slint::include_modules!();
 pub mod app;

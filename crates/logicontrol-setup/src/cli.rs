@@ -732,7 +732,7 @@ fn conflict_info(conflict: &Conflict) -> ConflictInfo {
     }
 }
 
-const LEGACY_REMEDY: &str = "This is most likely a registration made by the old development script tools\\install\\Register-Development.ps1, pointing at the old C++ provider. To continue, either run tools\\install\\Unregister-Development.ps1 from an elevated PowerShell and then install again, or install again with --replace-existing-provider: the existing entries are backed up first and are put back by uninstall.";
+const LEGACY_REMEDY: &str = "This is most likely a registration made by the old development script Register-Development.ps1 (from the earlier C++ provider, kept on the repository's `old` branch). To continue, either run its counterpart Unregister-Development.ps1 from an elevated PowerShell and then install again, or install again with --replace-existing-provider: the existing entries are backed up first and are put back by uninstall.";
 const OTHER_REMEDY: &str = "Another force-feedback provider is registered for these wheels. Install again with --replace-existing-provider to replace it: its entries are backed up first and are put back exactly by uninstall.";
 
 fn require_elevation(command: Option<&str>, host: &dyn Host) -> Option<CommandResult> {
@@ -1018,7 +1018,7 @@ fn run_uninstall(args: &Args, host: &mut dyn Host) -> CommandResult {
                     "{key} belongs to a LogiControl registration this installer has no record of."
                 ));
             }
-            result.messages.push("If it was made by tools\\install\\Register-Development.ps1, remove it with tools\\install\\Unregister-Development.ps1 from an elevated PowerShell.".to_owned());
+            result.messages.push("If it was made by the old development script Register-Development.ps1 (on the repository's `old` branch), remove it with its counterpart Unregister-Development.ps1 from an elevated PowerShell.".to_owned());
             return result;
         }
         Err(UnregisterError::Read(error)) => {

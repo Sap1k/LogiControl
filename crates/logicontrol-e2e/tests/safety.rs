@@ -741,11 +741,10 @@ fn invalid_input_is_refused_and_never_changes_output() {
 /// different order after a broker restart hands the DLL a stale handle that
 /// the new session has already given to the other effect.
 ///
-/// Expected: the stale handle is refused (`DIERR_NOTDOWNLOADED`) and the
-/// other effect is untouched. Actual: the new session numbers its effects
-/// from 1 again, the DLL tracks handles as plain per-session numbers
-/// (`crates/logicontrol-ffb/src/pipe.rs`, `Session::owns` / `PipeBackend::owned`),
-/// so the stale handle is accepted and overwrites the other effect.
+/// The stale handle is refused (`DIERR_NOTDOWNLOADED`) and the other effect
+/// is untouched: the DLL issues its own handles, which are never reused for
+/// the lifetime of the driver object, and maps them to the current session's
+/// broker handles (`crates/logicontrol-ffb/src/pipe.rs`).
 #[test]
 fn stale_handle_after_reconnect_never_addresses_a_new_effect() {
     let _serial = serial();
