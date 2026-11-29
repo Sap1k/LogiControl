@@ -133,8 +133,10 @@ export component MainWindow inherits Window {
         y: 0;
         height: parent.height;
         current: AppState.current-page;
-        // Compact automatically when the window is narrow.
-        collapsed: AppState.nav-collapsed || root.width < 1000px;
+        // Compact automatically when the window is narrow. The window is
+        // 0 px wide until it is first sized; that must not count as narrow,
+        // or the rail would start compact and animate open on start-up.
+        collapsed: AppState.nav-collapsed || (root.width > 0 && root.width < 1000px);
         footer-text: SettingsState.version-text;
         navigate(page) => { AppState.navigate(page); }
         toggle-collapsed => {

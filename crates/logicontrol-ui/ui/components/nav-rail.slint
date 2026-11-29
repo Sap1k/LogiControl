@@ -6,6 +6,14 @@
 //
 // The rail never changes the page itself; it emits `navigate(page)` and
 // Rust sets AppState.current-page.
+//
+// Collapsing and expanding animate: `expansion` (0 = icons only, 1 = full)
+// is an animated property bound to `collapsed`, and everything that differs
+// between the two states is derived from it: the rail's width (the page next
+// to it reflows with it) and the opacity of the labels. The icons stay at
+// fixed positions and the labels have a fixed width and are clipped by the
+// rail, so nothing reflows inside the rail while it moves. The toggle creates
+// and destroys nothing (a conditional element cannot animate).
 
 import { Theme, Icons, Easing } from "../theme.slint";
 import { Page } from "../state.slint";
@@ -17,14 +25,30 @@ export struct NavItem {
     label: string,
 }
 
+// Horizontal geometry shared by the items and the header. The icon column is
+// centred on the compact rail (Theme.nav-width-compact / 2 from its left
+// edge) in both states.
+global NavMetrics {
+    // Inset of the item column from the rail's edges.
+    out property <length> inset: Theme.space-xs;
+    // Icon box, relative to an item.
+    out property <length> icon-x: 8px;
+    out property <length> icon-box: 40px;
+    // Label, relative to an item; its width is the expanded one.
+    out property <length> label-x: 52px;
+    out property <length> label-width: Theme.nav-width - 2 * inset - label-x - Theme.space-m;
+}
+
 component NavButton inherits Rectangle {
     in property <NavItem> item;
     in property <bool> selected;
-    in property <bool> compact;
+    // 0 = compact (icon only), 1 = full; animated by the rail.
+    in property <float> expansion: 1;
     callback activated;
 
     height: 40px;
     border-radius: Theme.radius-s;
+    clip: true;
     background: touch.pressed ? Theme.subtle-fill-pressed : (selected || touch.has-hover) ? Theme.subtle-fill : transparent;
     animate background { duration: Theme.motion-fast; easing: Easing.standard; }
     border-width: focus.has-focus ? 2px : (Theme.high-contrast && selected ? 1px : 0px);
@@ -38,26 +62,29 @@ component NavButton inherits Rectangle {
     // The selection indicator is drawn once by NavRail, so it can move
     // between items.
 
-    HorizontalLayout {
-        padding-left: root.compact ? 0px : Theme.space-m;
-        padding-right: Theme.space-m;
-        spacing: Theme.space-m;
-        alignment: root.compact ? center : start;
-        Icon {
-            glyph: root.item.glyph;
-            size: 16px;
-            width: root.compact ? 40px : 20px;
-            color: Theme.text-primary;
-        }
-        if !root.compact : Text {
-            text: root.item.label;
-            font-size: Theme.body.size;
-            font-weight: root.selected ? 600 : 400;
-            color: Theme.text-primary;
-            vertical-alignment: center;
-            overflow: elide;
-            horizontal-stretch: 1;
-        }
+    Icon {
+        x: NavMetrics.icon-x;
+        y: 0;
+        width: NavMetrics.icon-box;
+        height: root.height;
+        glyph: root.item.glyph;
+        size: 16px;
+        color: Theme.text-primary;
+    }
+    Text {
+        x: NavMetrics.label-x;
+        y: 0;
+        width: NavMetrics.label-width;
+        height: root.height;
+        text: root.item.label;
+        font-size: Theme.body.size;
+        font-weight: root.selected ? 600 : 400;
+        color: Theme.text-primary;
+        vertical-alignment: center;
+        overflow: elide;
+        opacity: root.expansion;
+        visible: root.expansion > 0;
+        accessible-role: none;
     }
 
     touch := TouchArea {
@@ -93,8 +120,26 @@ export component NavRail inherits Rectangle {
     ];
     property <NavItem> settings-item: { page: Page.settings, glyph: Icons.settings, label: @tr("Settings") };
 
-    width: collapsed ? Theme.nav-width-compact : Theme.nav-width;
+    // 0 = compact, 1 = expanded. Bound to `collapsed`, which changes at run
+    // time, so the animation plays (zero duration with reduced motion).
+    out property <float> expansion: root.collapsed ? 0 : 1;
+    animate expansion {
+        duration: root.started ? Theme.motion-normal : 0ms;
+        easing: Easing.standard;
+    }
+    // Changes during start-up (the window receiving its first size, which
+    // can cross the auto-compact width, and the saved preference arriving)
+    // apply at once: the rail must not animate on its own when the app opens.
+    property <bool> started;
+    Timer {
+        interval: Theme.motion-slow;
+        running: !root.started;
+        triggered => { root.started = true; }
+    }
+
+    width: Theme.nav-width-compact + (Theme.nav-width - Theme.nav-width-compact) * root.expansion;
     background: Theme.rail-background;
+    clip: true;
     accessible-role: tab-list;
     accessible-label: @tr("Navigation");
 
@@ -105,6 +150,7 @@ export component NavRail inherits Rectangle {
     property <length> item-height: 40px;
     property <length> item-gap: Theme.space-xxs;
     property <length> pill-height: 16px;
+    property <length> menu-button-size: 36px;
 
     pure function page-index(page: Page) -> int {
         if page == Page.overview { return 0; }
@@ -123,64 +169,76 @@ export component NavRail inherits Rectangle {
             + root.page-index(root.current) * (root.item-height + root.item-gap);
 
     VerticalLayout {
-        padding: Theme.space-xs;
+        padding: NavMetrics.inset;
         padding-top: root.pad-top;
         padding-bottom: root.pad-bottom;
         spacing: root.item-gap;
 
-        HorizontalLayout {
+        // Header: the toggle stays centred over the icon column; the title
+        // fades with the labels.
+        Rectangle {
             height: root.header-height;
-            spacing: Theme.space-s;
-            padding-left: root.collapsed ? 12px : Theme.space-xs;
-            padding-bottom: Theme.space-m;
-            alignment: start;
             IconButton {
+                x: NavMetrics.icon-x + (NavMetrics.icon-box - self.width) / 2;
+                y: 0;
                 glyph: Icons.menu;
                 label: root.collapsed ? @tr("Expand navigation") : @tr("Collapse navigation");
-                size: 36px;
+                size: root.menu-button-size;
                 clicked => { root.toggle-collapsed(); }
             }
-            if !root.collapsed : Text {
+            Text {
+                x: NavMetrics.label-x;
+                y: 0;
+                width: NavMetrics.label-width;
+                height: root.menu-button-size;
                 text: root.app-title;
                 font-size: Theme.body.size;
                 font-weight: 600;
                 color: Theme.text-primary;
                 vertical-alignment: center;
                 overflow: elide;
+                opacity: root.expansion;
+                visible: root.expansion > 0;
             }
         }
 
         for item in root.items : NavButton {
             item: item;
             selected: item.page == root.current;
-            compact: root.collapsed;
+            expansion: root.expansion;
             activated => { root.navigate(item.page); }
         }
 
         Rectangle { vertical-stretch: 1; }
 
-        if !root.collapsed && root.footer-text != "" : HorizontalLayout {
-            padding-left: Theme.space-m;
-            padding-bottom: Theme.space-xs;
-            Text {
+        // Fixed (expanded) width, so its wrapped height does not change while
+        // the rail animates; the rail clips it.
+        if root.footer-text != "" : Rectangle {
+            height: footer.preferred-height + Theme.space-xs;
+            footer := Text {
+                x: Theme.space-m;
+                y: 0;
+                width: Theme.nav-width - 2 * NavMetrics.inset - 2 * Theme.space-m;
                 text: root.footer-text;
                 font-size: Theme.caption.size;
                 color: Theme.text-tertiary;
                 wrap: word-wrap;
+                opacity: root.expansion;
+                visible: root.expansion > 0;
             }
         }
 
         NavButton {
             item: root.settings-item;
             selected: root.settings-item.page == root.current;
-            compact: root.collapsed;
+            expansion: root.expansion;
             activated => { root.navigate(root.settings-item.page); }
         }
     }
 
     // Selection indicator: one accent pill that slides to the selected item.
     Rectangle {
-        x: Theme.space-xs;
+        x: NavMetrics.inset;
         y: root.selected-top + (root.item-height - root.pill-height) / 2;
         width: 3px;
         height: root.pill-height;
