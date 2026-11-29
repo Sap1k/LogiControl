@@ -280,6 +280,35 @@ public sealed partial class EffectRuntime : IDisposable
             appliedRange = settings.RangeDegrees;
         }
 
+        if (mixer.IsOutputInhibited)
+        {
+            output.PublishSoftwareForce(0);
+            while (mixer.TryDequeueConditionChange(out ConditionSlotChange inhibitedChange))
+            {
+                output.PublishConditionChange(inhibitedChange);
+            }
+
+            if (hadActiveEffects)
+            {
+                Span<byte> stop = stackalloc byte[protocol.ReportLength];
+                protocol.WriteSlotStop(stop, 0);
+                output.PublishBarrier(stop);
+            }
+
+            if (appliedIdleAutocenter != 0)
+            {
+                Span<byte> autocenter = stackalloc byte[protocol.ReportLength];
+                protocol.WriteAutocenterParameters(autocenter, 0);
+                output.PublishBarrier(autocenter);
+                protocol.WriteDisableAutocenter(autocenter);
+                output.PublishBarrier(autocenter);
+                appliedIdleAutocenter = 0;
+            }
+
+            hadActiveEffects = false;
+            return snapshot;
+        }
+
         bool active = snapshot.ActiveEffectCount > 0;
         if (active && !hadActiveEffects)
         {

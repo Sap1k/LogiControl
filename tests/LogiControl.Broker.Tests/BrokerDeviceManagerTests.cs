@@ -53,6 +53,46 @@ public sealed class BrokerDeviceManagerTests
     }
 
     [Fact]
+    public async Task ReattachWhileEmergencyStopIsLatchedNeverEnablesIdleAutocenter()
+    {
+        HidDeviceSnapshot native = Snapshot(0xC29A, "native", Guid.NewGuid());
+        var factory = new CapturingTransportFactory();
+        using var fixture = new DeviceFixture(new SequenceEnumerator([[native]]), factory);
+        Assert.Equal(BrokerResult.Ok, fixture.SetSettings(
+            RuntimeSettings.Default with { IdleAutocenter = 3_000 }));
+        Assert.Equal(BrokerResult.Ok, fixture.EmergencyStop());
+
+        await fixture.Manager.ScanOnceAsync(TestContext.Current.CancellationToken);
+
+        CapturingTransport transport = Assert.Single(factory.Transports);
+        Assert.True(fixture.Manager.IsDeviceReady);
+        Assert.True(SpinWait.SpinUntil(() => transport.WriteReports.Count >= 5, TimeSpan.FromSeconds(1)));
+        Assert.DoesNotContain(transport.WriteReports, static report => report[1] == 0x14);
+        Assert.Contains(transport.WriteReports, static report => report[1] == 0xF5);
+    }
+
+    [Fact]
+    public async Task RemovingDisconnectedWheelClearsIdentityBeforeReconnection()
+    {
+        HidDeviceSnapshot native = Snapshot(0xC29A, "native", Guid.NewGuid());
+        using var fixture = new DeviceFixture(new SequenceEnumerator([[native], [], [native]]), new CapturingTransportFactory());
+        await fixture.Manager.ScanOnceAsync(TestContext.Current.CancellationToken);
+        BrokerWheelCandidate original = Assert.Single(fixture.Manager.GetCandidates());
+        bool removed = false;
+        Assert.Equal(BrokerResult.InvalidArgument, fixture.Manager.RemoveDisconnectedWheelConfiguration(original.ConfigurationId,
+            _ => removed = true));
+        Assert.False(removed);
+        await fixture.Manager.ScanOnceAsync(TestContext.Current.CancellationToken);
+        Assert.False(fixture.Manager.IsDeviceReady);
+        Assert.Equal(BrokerResult.Ok, fixture.Manager.RemoveDisconnectedWheelConfiguration(original.ConfigurationId, _ => removed = true));
+        Assert.True(removed);
+        await fixture.Manager.ScanOnceAsync(TestContext.Current.CancellationToken);
+        BrokerWheelCandidate reconnected = Assert.Single(fixture.Manager.GetCandidates());
+        Assert.NotEqual(original.ConfigurationId, reconnected.ConfigurationId);
+        Assert.NotEqual(original.DeviceId, reconnected.DeviceId);
+    }
+
+    [Fact]
     public async Task CompatibilityModeCorrelationFallsBackToLocationWhenContainerChanges()
     {
         HidDeviceSnapshot compatible = Snapshot(0xC294, "compatibility", Guid.NewGuid());
@@ -154,6 +194,45 @@ public sealed class BrokerDeviceManagerTests
     }
 
     [Fact]
+    public async Task DuplicateEnumeratorRowsWithTheSamePathProduceOneCandidate()
+    {
+        HidDeviceSnapshot native = Snapshot(0xC29A, "native", Guid.NewGuid());
+        var factory = new CapturingTransportFactory();
+        using var fixture = new DeviceFixture(new SequenceEnumerator([[native, native]]), factory);
+
+        await fixture.Manager.ScanOnceAsync(TestContext.Current.CancellationToken);
+
+        Assert.Single(fixture.Manager.GetCandidates());
+        Assert.Single(factory.Transports);
+        Assert.True(fixture.Manager.IsDeviceReady);
+    }
+
+    [Fact]
+    public async Task CompatibilityAndNativeChildrenSharingAUsbParentAreOneWheel()
+    {
+        HidDeviceSnapshot compatibility = Snapshot(0xC294, "compatibility", Guid.NewGuid()) with
+        {
+            LocationPaths = ["PCIROOT(0)#USBROOT(0)#USB(7)#CHILD(1)"],
+            ParentInstanceId = "USB\\VID_046D&PID_C294\\PHYSICAL-WHEEL",
+        };
+        HidDeviceSnapshot native = Snapshot(0xC29A, "native", Guid.NewGuid()) with
+        {
+            LocationPaths = ["PCIROOT(0)#USBROOT(0)#USB(7)#CHILD(2)"],
+            ParentInstanceId = "USB\\VID_046D&PID_C294\\PHYSICAL-WHEEL",
+        };
+        var factory = new CapturingTransportFactory();
+        using var fixture = new DeviceFixture(new SequenceEnumerator([[compatibility, native]]), factory);
+
+        await fixture.Manager.ScanOnceAsync(TestContext.Current.CancellationToken);
+
+        BrokerWheelCandidate candidate = Assert.Single(fixture.Manager.GetCandidates());
+        Assert.Equal(native.DevicePath, candidate.DevicePath);
+        Assert.False(candidate.HasIdentityConflict);
+        Assert.True(candidate.IsReady);
+        Assert.Single(factory.Transports);
+    }
+
+    [Fact]
     public async Task RemovalInvalidatesReadinessAndCompletesStopAllBeforeClose()
     {
         HidDeviceSnapshot native = Snapshot(0xC29A, "native", Guid.NewGuid());
@@ -181,9 +260,45 @@ public sealed class BrokerDeviceManagerTests
 
         await fixture.Manager.ScanOnceAsync(TestContext.Current.CancellationToken);
 
-        Assert.Equal(BrokerDeviceLifecycleState.Faulted, fixture.Manager.State);
+        Assert.Equal(BrokerDeviceLifecycleState.WaitingForPower, fixture.Manager.State);
         Assert.False(fixture.Manager.IsDeviceReady);
         Assert.Empty(factory.Transports);
+    }
+
+    [Fact]
+    public async Task CalibrationTimeoutRetriesWithoutUsbRemovalAndLaterAttaches()
+    {
+        Guid container = Guid.NewGuid();
+        HidDeviceSnapshot compatibility = Snapshot(0xC294, "compatibility", container);
+        HidDeviceSnapshot native = Snapshot(0xC29A, "native", container);
+        var enumerator = new MutableEnumerator { Devices = [compatibility] };
+        var calibration = new TimeoutThenSuccessCalibrationMonitor(() => enumerator.Devices = [native]);
+        var factory = new CapturingTransportFactory();
+        var notifications = new CompletableNotifications();
+        using var fixture = new DeviceFixture(
+            enumerator,
+            factory,
+            calibration,
+            TestOptions with { PowerRetryDelay = TimeSpan.FromMilliseconds(1) },
+            notifications);
+
+        Task run = fixture.Manager.RunAsync(TestContext.Current.CancellationToken);
+        try
+        {
+            Assert.True(SpinWait.SpinUntil(
+                () => fixture.Manager.IsDeviceReady,
+                TimeSpan.FromSeconds(2)));
+            Assert.Equal(2, calibration.WaitCount);
+            Assert.Equal(BrokerDeviceLifecycleState.Attached, fixture.Manager.State);
+            Assert.Equal(2, factory.Transports.Count);
+            Assert.NotEmpty(factory.Transports[0].SetReports);
+            Assert.NotEmpty(factory.Transports[1].WriteReports);
+        }
+        finally
+        {
+            notifications.Complete();
+            await run.WaitAsync(TimeSpan.FromSeconds(1), TestContext.Current.CancellationToken);
+        }
     }
 
     [Fact]
@@ -323,6 +438,28 @@ public sealed class BrokerDeviceManagerTests
         Assert.False(fixture.Manager.IsDeviceReady);
         Assert.Equal("ambiguous-physical-correlation", fixture.Manager.LastTransitionReason);
         Assert.Empty(factory.Transports);
+    }
+
+    [Fact]
+    public async Task SavedAliasConflictRemainsReadOnlyAcrossRepeatedScans()
+    {
+        HidDeviceSnapshot native = Snapshot(0xC29A, "conflicted", Guid.NewGuid());
+        Guid savedConfiguration = Guid.NewGuid();
+        using var fixture = new DeviceFixture(
+            new SequenceEnumerator([[native], [native]]),
+            new CapturingTransportFactory(),
+            resolver: (_, _, _, _) => new WheelConfigurationResolution(savedConfiguration, true));
+
+        await fixture.Manager.ScanOnceAsync(TestContext.Current.CancellationToken);
+        BrokerWheelCandidate first = Assert.Single(fixture.Manager.GetCandidates());
+        await fixture.Manager.ScanOnceAsync(TestContext.Current.CancellationToken);
+        BrokerWheelCandidate second = Assert.Single(fixture.Manager.GetCandidates());
+
+        Assert.Equal(first.DeviceId, second.DeviceId);
+        Assert.Equal(savedConfiguration, second.ConfigurationId);
+        Assert.True(second.HasIdentityConflict);
+        Assert.False(second.IsReady);
+        Assert.Equal("ambiguous-physical-correlation", fixture.Manager.LastTransitionReason);
     }
 
     [Fact]
@@ -705,7 +842,8 @@ public sealed class BrokerDeviceManagerTests
             IHidTransportFactory factory,
             IHidCalibrationMonitor? calibration = null,
             BrokerDeviceManagerOptions? options = null,
-            IHidNotificationSource? notifications = null)
+            IHidNotificationSource? notifications = null,
+            Func<WheelModel, ushort, string, IReadOnlyList<string>, WheelConfigurationResolution>? resolver = null)
         {
             var clock = new QpcMonotonicClock();
             coordinator = new BrokerSessionCoordinator(clock);
@@ -719,7 +857,8 @@ public sealed class BrokerDeviceManagerTests
                 coordinator,
                 runtime,
                 output,
-                options ?? TestOptions);
+                options ?? TestOptions,
+                wheelConfigurationResolver: resolver);
         }
 
         public BrokerDeviceManager Manager { get; }
@@ -729,6 +868,9 @@ public sealed class BrokerDeviceManagerTests
 
         public BrokerResult SetSettings(RuntimeSettings settings) => runtime.Invoke(
             () => Manager.SetRuntimeSettings(settings), TimeSpan.FromSeconds(1));
+
+        public BrokerResult EmergencyStop() => runtime.Invoke(
+            coordinator.EmergencyStop, TimeSpan.FromSeconds(1));
 
         public void Dispose() => runtime.Dispose();
     }
@@ -844,6 +986,30 @@ public sealed class BrokerDeviceManagerTests
             return Failure is null
                 ? ValueTask.FromResult(new SteeringCalibrationObservation(4, 0, 16_383, 8_192))
                 : ValueTask.FromException<SteeringCalibrationObservation>(Failure);
+        }
+    }
+
+    private sealed class TimeoutThenSuccessCalibrationMonitor(Action? onSuccess = null) : IHidCalibrationMonitor
+    {
+        private int calls;
+
+        public int WaitCount => Volatile.Read(ref calls);
+
+        public ValueTask<SteeringCalibrationObservation> WaitForCompletionAsync(
+            HidDeviceSnapshot device,
+            TimeSpan timeout,
+            CancellationToken cancellationToken = default)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            int call = Interlocked.Increment(ref calls);
+            if (call == 1)
+            {
+                return ValueTask.FromException<SteeringCalibrationObservation>(
+                    new TimeoutException("wheel power absent"));
+            }
+
+            onSuccess?.Invoke();
+            return ValueTask.FromResult(new SteeringCalibrationObservation(4, 0, 16_383, 8_192));
         }
     }
 

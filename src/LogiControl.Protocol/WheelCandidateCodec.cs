@@ -14,7 +14,8 @@ public sealed record WheelCandidateInfo(
     string DevicePath,
     byte LifecycleState,
     bool IsSelected,
-    bool IsReady);
+    bool IsReady,
+    Guid ConfigurationId = default);
 
 public static class WheelCandidateCodec
 {

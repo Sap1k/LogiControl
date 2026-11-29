@@ -242,7 +242,7 @@ public sealed class ProtocolTests
 
         Assert.True(WheelCandidateCodec.TryDecode(payload, out IReadOnlyList<WheelCandidateInfo>? decoded));
         Assert.Equal(source, decoded);
-        Assert.Equal((ushort)1, IpcFrameCodec.MinorVersion);
+        Assert.Equal((ushort)3, IpcFrameCodec.MinorVersion);
         Assert.Equal((ushort)35, (ushort)IpcMessageType.QueryWheelCandidates);
         Assert.Equal((ushort)36, (ushort)IpcMessageType.SelectWheel);
     }

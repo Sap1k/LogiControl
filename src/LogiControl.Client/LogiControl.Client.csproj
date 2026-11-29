@@ -1,0 +1,8 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <Description>Managed LogiControl control-pipe client.</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\LogiControl.Protocol\LogiControl.Protocol.csproj" />
+  </ItemGroup>
+</Project>

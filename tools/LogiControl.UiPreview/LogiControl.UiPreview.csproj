@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <UseWPF>true</UseWPF>
+    <Description>Renders the actual WPF views with inert fixture data. No broker or HID access.</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\LogiControl.UI\LogiControl.UI.csproj" />
+    <ProjectReference Include="..\..\src\LogiControl.Broker\LogiControl.Broker.csproj" />
+  </ItemGroup>
+</Project>

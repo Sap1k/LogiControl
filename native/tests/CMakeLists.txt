@@ -20,6 +20,11 @@ logicontrol_native_test(LogiControl.SemanticClientSmoke
     ../LogiControl.SemanticIpc/SemanticClient.cpp)
 target_link_libraries(LogiControl.SemanticClientSmoke PRIVATE advapi32)
 logicontrol_native_test(LogiControl.ComAbiSmoke ComAbiSmoke.cpp)
+logicontrol_native_test(LogiControl.ProviderIdentityTests
+    ProviderIdentityTests.cpp
+    ../LogiControl.Ffb/src/LogiControlFfb.cpp
+    ../LogiControl.Ffb/src/EffectMarshaller.cpp)
+target_link_libraries(LogiControl.ProviderIdentityTests PRIVATE advapi32 dxguid)
 logicontrol_native_test(LogiControl.DirectInputHarness DirectInputHarness.cpp)
 
 target_link_libraries(LogiControl.ComAbiSmoke PRIVATE dxguid)
@@ -27,6 +32,7 @@ target_link_libraries(LogiControl.DirectInputHarness PRIVATE dinput8 dxguid user
 
 add_test(NAME semantic-protocol-vectors COMMAND LogiControl.SemanticProtocolTests)
 add_test(NAME effect-marshaller COMMAND LogiControl.EffectMarshallerTests)
+add_test(NAME provider-device-identity COMMAND LogiControl.ProviderIdentityTests)
 add_test(
     NAME provider-com-abi
     COMMAND LogiControl.ComAbiSmoke $<TARGET_FILE:LogiControl.Ffb>)

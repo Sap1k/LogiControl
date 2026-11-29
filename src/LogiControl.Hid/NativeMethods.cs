@@ -97,6 +97,25 @@ internal static partial class NativeMethods
         [FieldOffset(56)] internal ushort Usage;
     }
 
+    [StructLayout(LayoutKind.Explicit, Size = 72)]
+    internal struct HidpButtonCaps
+    {
+        [FieldOffset(0)] internal ushort UsagePage;
+        [FieldOffset(2)] internal byte ReportId;
+        [FieldOffset(3)] internal byte IsAlias;
+        [FieldOffset(4)] internal ushort BitField;
+        [FieldOffset(6)] internal ushort LinkCollection;
+        [FieldOffset(8)] internal ushort LinkUsage;
+        [FieldOffset(10)] internal ushort LinkUsagePage;
+        [FieldOffset(12)] internal byte IsRange;
+        [FieldOffset(13)] internal byte IsStringRange;
+        [FieldOffset(14)] internal byte IsDesignatorRange;
+        [FieldOffset(15)] internal byte IsAbsolute;
+        [FieldOffset(56)] internal ushort UsageMinimum;
+        [FieldOffset(58)] internal ushort UsageMaximum;
+        [FieldOffset(56)] internal ushort Usage;
+    }
+
     [StructLayout(LayoutKind.Sequential)]
     internal readonly record struct DevPropKey(Guid FormatId, uint PropertyId);
 
@@ -215,6 +234,31 @@ internal static partial class NativeMethods
         [Out] HidpValueCaps[] valueCaps,
         ref ushort valueCapsLength,
         IntPtr preparsedData);
+
+    [DllImport("hid.dll")]
+    internal static extern int HidP_GetValueCaps(
+        int reportType,
+        [Out] HidpValueCaps[] valueCaps,
+        ref ushort valueCapsLength,
+        IntPtr preparsedData);
+
+    [DllImport("hid.dll")]
+    internal static extern int HidP_GetButtonCaps(
+        int reportType,
+        [Out] HidpButtonCaps[] buttonCaps,
+        ref ushort buttonCapsLength,
+        IntPtr preparsedData);
+
+    [DllImport("hid.dll")]
+    internal static extern int HidP_GetUsages(
+        int reportType,
+        ushort usagePage,
+        ushort linkCollection,
+        [Out] ushort[] usageList,
+        ref uint usageLength,
+        IntPtr preparsedData,
+        byte[] report,
+        uint reportLength);
 
     [LibraryImport("hid.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]

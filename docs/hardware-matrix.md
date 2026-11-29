@@ -82,6 +82,14 @@ test tool/game, and whether the result was repeatable after a cold reconnect.
 
 ## Deferred Phase 2 DFGT acceptance
 
+- Replay ETS2 and The Bus after the zero-based joystick ID fix. On 2026-09-03,
+  the maintainer reported working input but no FFB in either game; read-only
+  x86/x64 DirectInput enumeration showed the DFGT actuator and all twelve
+  effects, and provider diagnostics captured `DeviceID begin=1 externalId=0`.
+  The provider previously rejected every callback for ID 0 before connecting
+  to the broker. COM callback/lifecycle regression tests now cover IDs 0, 1,
+  and `MAXDWORD` with in-memory IPC only. Changed playback behavior remains
+  automated-test-only until a new interactive low-force game run is recorded.
 - Replay the corrected slot-zero lifecycle: first nonzero software force uses
   `Start`, subsequent values use `Update`, and idle/StopAll resets require a new
   `Start`. Automated fake-transport tests cover the normal sequence and a
@@ -126,3 +134,41 @@ The next shared session must also cover:
   is offered without matching input-axis rescaling; and
 - spring, damper, and friction class-gain changes reducing saturation without
   changing the coefficient slope.
+
+## Deferred Phase 4 acceptance
+
+Phase 4 profiles and UI were implemented without physical hardware on
+2026-09-02. Deterministic tests cover exact-path matching, profile-before-force
+ordering, default restoration, model-specific range validation, role-isolated
+IPC, shutdown acknowledgement, and fake descriptor/report input monitoring.
+These results do not establish physical support.
+
+During the next shared hardware session:
+
+- verify that an exact executable profile is active before its first physical
+  force output, then confirm the wheel default returns when ownership ends;
+- confirm profiles remain associated with the same saved wheel after a broker
+  restart and that edits made while disconnected apply only on that wheel's
+  next connection (automated-test-only until this check is recorded);
+- remove a disconnected saved wheel and reconnect it, confirming that a fresh
+  configuration uses default settings and no removed game profiles; verify a
+  connected wheel cannot be removed (automated-test-only with fake transports);
+- compare Input Test steering, pedal, shifter, POV, and button values with
+  `joy.cpl`, including session minima/maxima and unknown-usage labels;
+- connect USB with external wheel power absent, verify the inferred calibration
+  wait sends no report, then apply power without unplugging USB and confirm the
+  one-second retry proceeds exactly once into the normal mode switch;
+- verify duplicate SetupAPI rows and compatibility/native child interfaces for
+  one USB parent display as one wheel while two same-model wheels on different
+  parents remain distinct;
+- validate the explicitly selected Input Test hold-left/hold-right control at
+  its 30% ceiling, including ramp, release, focus/capture loss, lease expiry,
+  provider preemption, idle-centering restoration, and every StopAll path;
+- confirm monitoring starts and stops with page visibility and never conflicts
+  with DirectInput input or broker output handles;
+- apply range, overall/class gains, idle centering, and soft stop from the UI at
+  low force, including DFP's 200°/900° restriction; and
+- validate graceful tray shutdown, latched Emergency Stop, rejection of force
+  while latched, disabled idle centering, confirmed manual reset, device removal,
+  broker restart, and the redacted support bundle against recorded driver
+  binding and lifecycle evidence.

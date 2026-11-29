@@ -1,0 +1,50 @@
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<UserControl x:Class="LogiControl.UI.TuningEditor"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:local="clr-namespace:LogiControl.UI">
+    <StackPanel IsEnabled="{Binding IsBrokerRunning}">
+        <TextBlock Text="Steering range" FontWeight="SemiBold" />
+        <local:NumericSlider Margin="0,8,0,18" Minimum="{Binding RangeMinimum}" Maximum="{Binding RangeMaximum}"
+                             Step="10" Suffix="°" Value="{Binding RangeDegrees, Mode=TwoWay}"
+                             Visibility="{Binding HasContinuousRange, Converter={StaticResource BooleanVisibility}}"
+                             AutomationProperties.Name="Steering range in degrees" />
+        <ComboBox Margin="0,8,0,18" ItemsSource="{Binding DiscreteRanges}" SelectedItem="{Binding RangeDegrees, Mode=TwoWay}"
+                  IsEditable="True" IsTextSearchEnabled="True"
+                  Visibility="{Binding HasDiscreteRanges, Converter={StaticResource BooleanVisibility}}"
+                  AutomationProperties.Name="Supported steering range" />
+        <TextBlock Text="Overall strength" FontWeight="SemiBold" />
+        <local:NumericSlider Margin="0,8,0,18" Minimum="0" Maximum="100" Step="1" Suffix="%"
+                             Value="{Binding MasterPercent, Mode=TwoWay}"
+                             AutomationProperties.Name="Overall strength percent" />
+        <TextBlock Text="Idle centering" FontWeight="SemiBold" />
+        <TextBlock Style="{StaticResource MutedText}" Text="Centering when no game effects are active." Margin="0,4,0,0" />
+        <local:NumericSlider Margin="0,8,0,18" Minimum="0" Maximum="100" Step="1" Suffix="%"
+                             Value="{Binding IdleAutocenterPercent, Mode=TwoWay}"
+                             AutomationProperties.Name="Idle centering percent" />
+        <CheckBox IsChecked="{Binding SoftStopEnabled}" FontWeight="SemiBold" HorizontalContentAlignment="Stretch">
+            <TextBlock Text="Enable soft stop below maximum range" TextWrapping="Wrap" />
+        </CheckBox>
+        <local:NumericSlider Margin="0,8,0,10" IsEnabled="{Binding SoftStopEnabled}"
+                             Minimum="0" Maximum="100" Step="1" Suffix="%"
+                             Value="{Binding SoftStopPercent, Mode=TwoWay}"
+                             AutomationProperties.Name="Soft stop strength percent" />
+        <Expander Header="Advanced force-feedback gains" IsExpanded="{Binding ShowAdvanced}">
+            <StackPanel Margin="0,14,0,0">
+                <TextBlock Text="Periodic effects" />
+                <local:NumericSlider Margin="0,6,0,14" Minimum="0" Maximum="100" Step="1" Suffix="%" Value="{Binding PeriodicPercent, Mode=TwoWay}" />
+                <TextBlock Text="Spring" />
+                <local:NumericSlider Margin="0,6,0,14" Minimum="0" Maximum="100" Step="1" Suffix="%" Value="{Binding SpringPercent, Mode=TwoWay}" />
+                <TextBlock Text="Damper" />
+                <local:NumericSlider Margin="0,6,0,14" Minimum="0" Maximum="100" Step="1" Suffix="%" Value="{Binding DamperPercent, Mode=TwoWay}" />
+                <TextBlock Text="Friction" />
+                <local:NumericSlider Margin="0,6,0,14" Minimum="0" Maximum="100" Step="1" Suffix="%" Value="{Binding FrictionPercent, Mode=TwoWay}" />
+            </StackPanel>
+        </Expander>
+        <DockPanel Margin="0,20,0,0">
+            <Button Content="{Binding SaveLabel}" Style="{StaticResource PrimaryButton}" local:ButtonVisual.Icon="&#xE74E;" Command="{Binding SaveCommand}" HorizontalAlignment="Left" />
+            <TextBlock Text="Unsaved changes" FontSize="12" TextTrimming="CharacterEllipsis" Foreground="{DynamicResource AccentBrush}" VerticalAlignment="Center"
+                       Visibility="{Binding IsDirty, Converter={StaticResource BooleanVisibility}}" />
+        </DockPanel>
+    </StackPanel>
+</UserControl>

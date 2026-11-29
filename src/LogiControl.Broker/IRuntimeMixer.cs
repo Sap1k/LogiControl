@@ -10,6 +10,8 @@ public interface IRuntimeMixer
 
     RuntimeSettings RuntimeSettings { get; }
 
+    bool IsOutputInhibited { get; }
+
     MixerSnapshot Render();
 
     bool TryDequeueConditionChange(out ConditionSlotChange change);

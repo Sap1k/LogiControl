@@ -14,13 +14,17 @@ public readonly record struct GlobalBrokerStatus(
     ulong OwnerSessionId,
     int SessionCount,
     int DownloadedEffectCount,
-    bool HasActiveEffects);
+    bool HasActiveEffects,
+    bool EmergencyStopLatched);
 
 public sealed class BrokerSessionCoordinator : IRuntimeMixer
 {
     public const int MaximumSessions = 32;
     public const long HeartbeatIntervalMicroseconds = 100_000;
     public const long OwnerLeaseMicroseconds = 350_000;
+    public const long ForceTestLeaseMicroseconds = 350_000;
+    public const long ForceTestRampMicroseconds = 150_000;
+    public const int ForceTestMagnitude = 3_000;
 
     private readonly IMonotonicClock clock;
     private readonly Session?[] sessions = new Session[MaximumSessions];
@@ -32,6 +36,8 @@ public sealed class BrokerSessionCoordinator : IRuntimeMixer
     private RuntimeSettings runtimeSettings = RuntimeSettings.Default;
     private int rangeLockState;
     private bool stopAllBarrierPending;
+    private bool emergencyStopLatched;
+    private ForceTestState forceTest;
 
     public BrokerSessionCoordinator(IMonotonicClock clock)
     {
@@ -40,13 +46,32 @@ public sealed class BrokerSessionCoordinator : IRuntimeMixer
 
     public ulong OwnerSessionId => ownerIndex < 0 ? 0 : sessions[ownerIndex]!.Id;
 
+    public string? OwnerExecutablePath => ownerIndex < 0 ? null : sessions[ownerIndex]!.ExecutablePath;
+
+    public Func<string?, RuntimeSettings?>? RuntimeSettingsResolver { get; set; }
+
+    public Func<RuntimeSettings, BrokerResult>? RuntimeSettingsApplier { get; set; }
+
     public RuntimeSettings RuntimeSettings => runtimeSettings;
 
-    public bool HasActiveEffects => ownerIndex >= 0 && sessions[ownerIndex]!.Engine.HasActiveEffects;
+    public bool HasActiveEffects => forceTest.IsActive || ownerIndex >= 0 && sessions[ownerIndex]!.Engine.HasActiveEffects;
+
+    public bool IsEmergencyStopLatched => emergencyStopLatched;
+
+    public bool IsOutputInhibited => emergencyStopLatched;
 
     public BrokerResult OpenSession(out ulong sessionId)
+        => OpenSession(null, out sessionId);
+
+    public BrokerResult OpenSession(string? executablePath, out ulong sessionId)
     {
         sessionId = 0;
+        if (emergencyStopLatched)
+        {
+            return BrokerResult.DeviceNotReady;
+        }
+
+        ClearForceTest();
         int index = FindFreeSession();
         if (index < 0)
         {
@@ -56,7 +81,7 @@ public sealed class BrokerSessionCoordinator : IRuntimeMixer
         ulong id = AllocateSessionId();
         var engine = new EffectEngine(clock);
         _ = engine.SetRuntimeSettings(runtimeSettings);
-        sessions[index] = new Session(id, engine, clock.GetMicroseconds());
+        sessions[index] = new Session(id, engine, clock.GetMicroseconds(), executablePath);
         sessionId = id;
         return BrokerResult.Ok;
     }
@@ -138,6 +163,11 @@ public sealed class BrokerSessionCoordinator : IRuntimeMixer
 
     public BrokerResult StartEffect(ulong sessionId, uint handle, uint iterations, bool solo, bool restart)
     {
+        if (emergencyStopLatched)
+        {
+            return BrokerResult.DeviceNotReady;
+        }
+
         int index = FindSession(sessionId);
         if (index < 0)
         {
@@ -152,6 +182,12 @@ public sealed class BrokerSessionCoordinator : IRuntimeMixer
         bool claimed = ownerIndex < 0;
         if (claimed)
         {
+            RuntimeSettings? resolved = RuntimeSettingsResolver?.Invoke(sessions[index]!.ExecutablePath);
+            if (resolved is RuntimeSettings settings && ApplyRuntimeSettings(settings) != BrokerResult.Ok)
+            {
+                return BrokerResult.InvalidArgument;
+            }
+
             ownerIndex = index;
         }
 
@@ -239,6 +275,10 @@ public sealed class BrokerSessionCoordinator : IRuntimeMixer
         }
 
         EffectEngine engine = sessions[index]!.Engine;
+        if (emergencyStopLatched && command is DeviceForceCommand.Continue or DeviceForceCommand.ActuatorsOn)
+        {
+            return BrokerResult.DeviceNotReady;
+        }
         switch (command)
         {
             case DeviceForceCommand.Pause:
@@ -254,11 +294,12 @@ public sealed class BrokerSessionCoordinator : IRuntimeMixer
                 engine.SetActuatorsEnabled(false);
                 break;
             case DeviceForceCommand.StopAll:
-            case DeviceForceCommand.EmergencyStop:
                 engine.StopAll();
                 stopAllBarrierPending = true;
                 ReleaseIfIdle(index);
                 break;
+            case DeviceForceCommand.EmergencyStop:
+                return EmergencyStop();
             case DeviceForceCommand.Reset:
                 engine.Reset();
                 stopAllBarrierPending = true;
@@ -322,9 +363,71 @@ public sealed class BrokerSessionCoordinator : IRuntimeMixer
         return BrokerResult.Ok;
     }
 
+    public BrokerResult SetForceTest(ulong controlSessionId, ForceTestDirection direction)
+    {
+        if (controlSessionId == 0 || direction is < ForceTestDirection.Left or > ForceTestDirection.Right)
+        {
+            return BrokerResult.InvalidArgument;
+        }
+
+        if (direction == ForceTestDirection.Stop)
+        {
+            if (forceTest.IsActive && forceTest.OwnerSessionId != controlSessionId)
+            {
+                return BrokerResult.OtherApplicationHasPriority;
+            }
+
+            ClearForceTest();
+            return BrokerResult.Ok;
+        }
+
+        if (emergencyStopLatched)
+        {
+            return BrokerResult.DeviceNotReady;
+        }
+
+        if (sessions.Any(static session => session is not null))
+        {
+            return BrokerResult.OtherApplicationHasPriority;
+        }
+
+        if (forceTest.IsActive && forceTest.OwnerSessionId != controlSessionId)
+        {
+            return BrokerResult.OtherApplicationHasPriority;
+        }
+
+        long now = clock.GetMicroseconds();
+        long started = forceTest.IsActive && forceTest.Direction == direction
+            ? forceTest.StartedAtMicroseconds
+            : now;
+        if (forceTest.IsActive && forceTest.Direction != direction)
+        {
+            stopAllBarrierPending = true;
+        }
+
+        forceTest = new ForceTestState(controlSessionId, direction, started, now);
+        return BrokerResult.Ok;
+    }
+
     public MixerSnapshot Render()
     {
         ExpireOwnerLease();
+        ExpireForceTestLease();
+        if (emergencyStopLatched)
+        {
+            return new MixerSnapshot(clock.GetMicroseconds(), 0, 0, 0, 0, 0, 0);
+        }
+        if (forceTest.IsActive)
+        {
+            long now = clock.GetMicroseconds();
+            long elapsed = Math.Max(0, now - forceTest.StartedAtMicroseconds);
+            int magnitude = (int)Math.Min(
+                ForceTestMagnitude,
+                elapsed * ForceTestMagnitude / ForceTestRampMicroseconds);
+            int force = forceTest.Direction == ForceTestDirection.Left ? -magnitude : magnitude;
+            return new MixerSnapshot(now, force, 1, 0, Math.Abs(force), 0, 0);
+        }
+
         if (ownerIndex < 0)
         {
             return new MixerSnapshot(
@@ -378,6 +481,7 @@ public sealed class BrokerSessionCoordinator : IRuntimeMixer
 
     public void StopAll()
     {
+        ClearForceTest();
         stopAllBarrierPending = true;
         if (ownerIndex < 0)
         {
@@ -391,6 +495,7 @@ public sealed class BrokerSessionCoordinator : IRuntimeMixer
 
     public void DeviceRemoved()
     {
+        ClearForceTest();
         stopAllBarrierPending = true;
         int previousOwner = ownerIndex;
         for (int i = 0; i < sessions.Length; i++)
@@ -408,6 +513,9 @@ public sealed class BrokerSessionCoordinator : IRuntimeMixer
 
     public BrokerResult EmergencyStop()
     {
+        emergencyStopLatched = true;
+        rangeLockState = 0;
+        ClearForceTest();
         stopAllBarrierPending = true;
         if (ownerIndex >= 0)
         {
@@ -416,6 +524,12 @@ public sealed class BrokerSessionCoordinator : IRuntimeMixer
             ReleaseOwner(index, clearSessionAfterDrain: false);
         }
 
+        return BrokerResult.Ok;
+    }
+
+    public BrokerResult ResetEmergencyStop()
+    {
+        emergencyStopLatched = false;
         return BrokerResult.Ok;
     }
 
@@ -434,7 +548,8 @@ public sealed class BrokerSessionCoordinator : IRuntimeMixer
             downloads += session.Engine.DownloadedEffectCount;
         }
 
-        return new GlobalBrokerStatus(OwnerSessionId, sessionCount, downloads, HasActiveEffects);
+        return new GlobalBrokerStatus(
+            OwnerSessionId, sessionCount, downloads, HasActiveEffects, emergencyStopLatched);
     }
 
     public bool TryConsumeStopAllBarrier()
@@ -463,6 +578,26 @@ public sealed class BrokerSessionCoordinator : IRuntimeMixer
         ReleaseOwner(index, clearSessionAfterDrain: true);
     }
 
+    private void ExpireForceTestLease()
+    {
+        if (forceTest.IsActive &&
+            clock.GetMicroseconds() - forceTest.RenewedAtMicroseconds > ForceTestLeaseMicroseconds)
+        {
+            ClearForceTest();
+        }
+    }
+
+    private void ClearForceTest()
+    {
+        if (!forceTest.IsActive)
+        {
+            return;
+        }
+
+        forceTest = default;
+        stopAllBarrierPending = true;
+    }
+
     private void ReleaseIfIdle(int index)
     {
         if (ownerIndex == index && !sessions[index]!.Engine.HasActiveEffects)
@@ -475,6 +610,11 @@ public sealed class BrokerSessionCoordinator : IRuntimeMixer
     {
         EffectEngine engine = sessions[index]!.Engine;
         ownerIndex = -1;
+        RuntimeSettings? defaultSettings = RuntimeSettingsResolver?.Invoke(null);
+        if (defaultSettings is RuntimeSettings settings)
+        {
+            _ = ApplyRuntimeSettings(settings);
+        }
         int next = (drainWrite + 1) % drains.Length;
         if (next == drainRead)
         {
@@ -587,13 +727,31 @@ public sealed class BrokerSessionCoordinator : IRuntimeMixer
         _ => BrokerResult.InternalError,
     };
 
-    private sealed class Session(ulong id, EffectEngine engine, long lastHeartbeatMicroseconds)
+    private BrokerResult ApplyRuntimeSettings(RuntimeSettings settings) =>
+        RuntimeSettingsApplier?.Invoke(settings) ?? SetRuntimeSettings(settings);
+
+    private sealed class Session(
+        ulong id,
+        EffectEngine engine,
+        long lastHeartbeatMicroseconds,
+        string? executablePath)
     {
         public ulong Id { get; } = id;
 
         public EffectEngine Engine { get; } = engine;
 
         public long LastHeartbeatMicroseconds { get; set; } = lastHeartbeatMicroseconds;
+
+        public string? ExecutablePath { get; } = executablePath;
+    }
+
+    private readonly record struct ForceTestState(
+        ulong OwnerSessionId,
+        ForceTestDirection Direction,
+        long StartedAtMicroseconds,
+        long RenewedAtMicroseconds)
+    {
+        public bool IsActive => OwnerSessionId != 0 && Direction != ForceTestDirection.Stop;
     }
 
     private readonly record struct Drain(EffectEngine? Engine, int SessionIndex, bool ClearSessionAfterDrain);

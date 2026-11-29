@@ -5,6 +5,8 @@
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
   </PropertyGroup>
   <ItemGroup>
+    <InternalsVisibleTo Include="LogiControl.UiPreview" />
+    <ProjectReference Include="..\LogiControl.Client\LogiControl.Client.csproj" />
     <ProjectReference Include="..\LogiControl.Hid\LogiControl.Hid.csproj" />
     <ProjectReference Include="..\LogiControl.Protocol\LogiControl.Protocol.csproj" />
   </ItemGroup>

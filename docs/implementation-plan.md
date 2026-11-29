@@ -344,17 +344,89 @@ the active universal `0x00` path is automated-test-only. Each
 model remains experimental until recorded hardware results pass the common
 checklist in the hardware matrix.
 
-## Phase 4: profiles, UI, packaging, and polish
+## Phase 4: profiles and WPF UI
 
-- Add an optional English-first .NET 10 WPF client that never writes HID.
-- Add atomic, versioned JSON profiles keyed by exact normalized executable path.
-- Configure range, master/class gains, idle autocenter, and optional soft stop.
-- Export privacy-conscious identity, driver-binding, HVCI, state, report, and
-  mixer diagnostics.
-- Replace development scripts with a backup-first MSI/WiX installer for both
-  COM architectures, native PID registration, per-user broker startup, upgrade,
-  and manifest-owned uninstall.
-- Keep Logitech driver-store cleanup separate and explicitly elevated.
+Implementation status on 2026-09-02: implemented and automated-test-only.
+Packaging and installation are explicitly deferred to a separate change.
+
+- The English-first .NET 10 WPF tray companion starts the broker on demand,
+  keeps a single per-user window and tray icon, hides on window close, and
+  exposes graceful shutdown and a latched Emergency Stop with confirmed manual
+  recovery. The UI never opens a HID handle or writes a report.
+- IPC v1.3 adds a control-client role, broker-owned diagnostic force command,
+  and an explicit Emergency Stop reset operation
+  while retaining v1.0-v1.2 compatibility and the v1.0 native provider
+  framing. Role checks separate provider effect commands from profile, input,
+  diagnostic, and shutdown commands. Shared managed framing lives in
+  `LogiControl.Client`.
+- The broker is the sole writer of the schema-versioned per-user profile store.
+  It uses same-directory temporary files, flush/replace, a last-known-good
+  backup, exact normalized executable paths, fixed settings snapshots, and
+  persistent per-wheel configuration IDs derived from connection aliases.
+- Provider identity is resolved from the named-pipe client process. The broker
+  applies an exact-path profile before the first effect can produce output and
+  restores the wheel default when ownership ends.
+- Overview, Wheel, Profiles, Input Test, Diagnostics, and Settings pages expose
+  lifecycle recovery, catalog-constrained range and gain editing, recent-game
+  selection with executable metadata/icons, import/export review, broker-only
+  input monitoring, redacted support bundles, system theme/high contrast, and
+  opt-in per-user sign-in launch.
+- Logical lifecycle state is stored per owner and changed through explicit
+  transitions. Broker connection/process, device attachment, input monitoring,
+  control resources, profiles, and Input Test each have one authoritative state
+  aggregate; readiness and editability are derived. Revision checks prevent
+  stale profile/input responses from reviving an obsolete selection.
+- Duplicate enumerator paths are discarded and compatibility/native endpoints
+  correlate through model/revision plus container, location, or USB-parent
+  evidence. Parent aliases are persisted as hashes. Ambiguous saved aliases are
+  reported and remain read-only; they are never merged automatically.
+- A calibration timeout is treated as an inferred missing power-on calibration:
+  no output is sent, the device remains present, and the broker retries after
+  one second. Mode-switch commands remain one-shot until re-enumeration.
+- Tuning uses a reusable integer numeric slider supporting drag, track click,
+  mouse wheel, arrow keys, and validated text entry. Outer smooth scrolling
+  closes open descendant ComboBoxes before moving the page.
+- Input Test polls at 60 Hz only while visible, keeps one request in flight, and
+  mutates stable control view models. Hold-left/right uses the broker runtime at
+  a fixed 30% ceiling with a 150 ms ramp, 100 ms renewals, a 350 ms lease, and
+  StopAll on every ownership/lifecycle loss path.
+- Profiles explicitly identifies the wheel being edited. Before any wheel is
+  known, an explanation replaces inactive editing controls. Broker-off mode
+  offers Start broker. Saved wheel configurations remain editable while
+  disconnected; those saves do not apply to the active output runtime.
+- Wheel offers removal of a disconnected saved wheel, with confirmation of
+  default/profile deletion. The broker persists removal and forgets cached
+  connection aliases so reconnecting starts a fresh configuration. Connected
+  wheels and wheels in a lifecycle transition cannot be removed.
+- Profile rows show name and publisher, with a visible, copyable executable
+  path in the editor. Page transitions and mouse-wheel scrolling use brief
+  motion that respects Windows animation and high-contrast settings.
+- The page entrance runs once per navigation, without replay on visibility or
+  data refresh. Fluent accent buttons distinguish primary actions from neutral
+  utilities; profile duplication/deletion live in an actions menu.
+- Diagnostics shows at most 32 events in a scrolling card. The broker retains
+  256 bounded entries and three rotating log files of at most 1 MiB each,
+  rotating before a write would exceed the limit. Startup bounds oversized
+  existing logs and tolerates damaged records without reading unbounded files.
+- Deterministic profile, role restriction, activation ordering, fake input,
+  model validation, and UI-supporting protocol tests pass without enumerating
+  or writing physical hardware.
+- The shell uses WPF's system Fluent theme, including control templates,
+  chooser popups, and app-owned dialogs. A custom steering-wheel icon is
+  registered through `Shell_NotifyIcon`, restored after Explorer restarts,
+  and shared with the executable/window. Registration failure keeps the
+  window reachable, and an explicit Exit action is also available there.
+- `LogiControl.UiPreview` renders the actual six WPF views and their dialogs
+  in light/dark themes. Its optional interaction check uses a unique named
+  pipe and in-process fake broker, so it cannot connect to a running user's
+  broker. It checks default/profile saves, input visibility, Emergency Stop,
+  graceful exit, wheel-removal confirmation/persistence, and scrolling without
+  backward jumps or stale animation after navigation. The managed Release
+  suite is required to pass together with the fake-broker UI interaction smoke.
+
+Future packaging work will provide backup-first installation, native COM
+registration, upgrade, and manifest-owned uninstall. Driver-store cleanup stays
+separate and explicitly elevated.
 
 ## Hardware assumptions still requiring proof
 

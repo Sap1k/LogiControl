@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 using System.IO.Pipes;
+using LogiControl.Client;
 using LogiControl.Protocol;
 
 namespace LogiControl.Broker;
@@ -14,9 +15,29 @@ public sealed class SemanticPipeServer
     private readonly Func<IReadOnlyList<WheelCandidateInfo>> wheelCandidates;
     private readonly Func<ulong, bool> selectWheel;
     private readonly Func<RuntimeSettings, BrokerResult> setRuntimeSettings;
+    private readonly BrokerControlService? controlService;
+    private readonly string pipeName;
 
-    public SemanticPipeServer(BrokerSessionCoordinator coordinator, EffectRuntime runtime, bool deviceReady = false)
-        : this(coordinator, runtime, _ => deviceReady, () => deviceReady, static () => [], static _ => false)
+    public SemanticPipeServer(BrokerSessionCoordinator coordinator, EffectRuntime runtime, bool deviceReady = false, string pipeName = BrokerConstants.PipeName)
+        : this(coordinator, runtime, _ => deviceReady, () => deviceReady, static () => [], static _ => false, pipeName: pipeName)
+    {
+    }
+
+    public SemanticPipeServer(
+        BrokerSessionCoordinator coordinator,
+        EffectRuntime runtime,
+        bool deviceReady,
+        BrokerControlService controlService,
+        string pipeName = BrokerConstants.PipeName)
+        : this(
+            coordinator,
+            runtime,
+            _ => deviceReady,
+            () => deviceReady,
+            static () => [],
+            static id => id is 0 or 1,
+            controlService: controlService,
+            pipeName: pipeName)
     {
     }
 
@@ -29,6 +50,15 @@ public sealed class SemanticPipeServer
         BrokerSessionCoordinator coordinator,
         EffectRuntime runtime,
         BrokerDeviceManager manager)
+        : this(coordinator, runtime, manager, null)
+    {
+    }
+
+    public SemanticPipeServer(
+        BrokerSessionCoordinator coordinator,
+        EffectRuntime runtime,
+        BrokerDeviceManager manager,
+        BrokerControlService? controlService)
         : this(
             coordinator,
             runtime,
@@ -43,9 +73,11 @@ public sealed class SemanticPipeServer
                 candidate.DevicePath,
                 (byte)candidate.LifecycleState,
                 candidate.IsSelected,
-                candidate.IsReady)).ToArray(),
+                candidate.IsReady,
+                candidate.ConfigurationId)).ToArray(),
             id => manager.SelectAsync(new WheelDeviceId(id)).GetAwaiter().GetResult(),
-            manager.SetRuntimeSettings)
+            manager.SetRuntimeSettings,
+            controlService)
     {
     }
 
@@ -56,7 +88,9 @@ public sealed class SemanticPipeServer
         Func<bool> deviceReady,
         Func<IReadOnlyList<WheelCandidateInfo>> wheelCandidates,
         Func<ulong, bool> selectWheel,
-        Func<RuntimeSettings, BrokerResult>? setRuntimeSettings = null)
+        Func<RuntimeSettings, BrokerResult>? setRuntimeSettings = null,
+        BrokerControlService? controlService = null,
+        string pipeName = BrokerConstants.PipeName)
     {
         this.coordinator = coordinator;
         this.runtime = runtime;
@@ -65,6 +99,8 @@ public sealed class SemanticPipeServer
         this.wheelCandidates = wheelCandidates ?? throw new ArgumentNullException(nameof(wheelCandidates));
         this.selectWheel = selectWheel ?? throw new ArgumentNullException(nameof(selectWheel));
         this.setRuntimeSettings = setRuntimeSettings ?? coordinator.SetRuntimeSettings;
+        this.controlService = controlService;
+        this.pipeName = pipeName;
     }
 
     public async Task RunAsync(CancellationToken cancellationToken)
@@ -73,7 +109,7 @@ public sealed class SemanticPipeServer
         while (!cancellationToken.IsCancellationRequested)
         {
             var pipe = new NamedPipeServerStream(
-                BrokerConstants.PipeName,
+                pipeName,
                 PipeDirection.InOut,
                 NamedPipeServerStream.MaxAllowedServerInstances,
                 PipeTransmissionMode.Byte,
@@ -100,8 +136,17 @@ public sealed class SemanticPipeServer
 
     private async Task HandleConnectionAsync(NamedPipeServerStream pipe, CancellationToken cancellationToken)
     {
+        string? clientExecutablePath = ClientProcessIdentity.TryGetExecutablePath(pipe);
         var dispatcher = new BrokerRequestDispatcher(
-            coordinator, runtime, bindDevice, deviceReady, wheelCandidates, selectWheel, setRuntimeSettings);
+            coordinator,
+            runtime,
+            bindDevice,
+            deviceReady,
+            wheelCandidates,
+            selectWheel,
+            setRuntimeSettings,
+            controlService,
+            clientExecutablePath);
         try
         {
             while (pipe.IsConnected && !cancellationToken.IsCancellationRequested)
@@ -114,6 +159,11 @@ public sealed class SemanticPipeServer
 
                 IpcFrame response = dispatcher.Dispatch(request.Value);
                 await IpcFrameStream.WriteAsync(pipe, response.Header, response.Payload, cancellationToken).ConfigureAwait(false);
+                if (dispatcher.ShutdownRequested)
+                {
+                    controlService?.CompleteShutdown();
+                    break;
+                }
                 if (request.Value.Header.MessageType == IpcMessageType.CloseSession)
                 {
                     break;

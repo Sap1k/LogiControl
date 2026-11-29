@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 using System.Text.Json;
+using LogiControl.Client;
 using LogiControl.Hid;
 using LogiControl.Protocol;
 
@@ -57,7 +58,11 @@ public static class BrokerCliCommand
                 return await SettingsAsync(client, arguments[1..], cancellationToken).ConfigureAwait(false);
             case "emergency-stop":
                 await client.EmergencyStopAsync(cancellationToken).ConfigureAwait(false);
-                Console.WriteLine("Emergency StopAll acknowledged by the broker runtime.");
+                Console.WriteLine("Emergency Stop is latched. Force remains disabled until manually reset in LogiControl.");
+                return 0;
+            case "shutdown":
+                await client.ShutdownBrokerAsync(cancellationToken).ConfigureAwait(false);
+                Console.WriteLine("Graceful broker shutdown acknowledged.");
                 return 0;
             default:
                 throw new ArgumentException($"Unknown broker command '{command}'.");

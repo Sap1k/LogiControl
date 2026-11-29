@@ -17,6 +17,7 @@ public enum BrokerDeviceLifecycleState
     NativeModeReady,
     Attached,
     Faulted,
+    WaitingForPower,
 }
 
 public sealed record BrokerDeviceManagerOptions(
@@ -26,6 +27,8 @@ public sealed record BrokerDeviceManagerOptions(
     TimeSpan NativeModeSettleDelay,
     TimeSpan OutputReadyTimeout)
 {
+    public TimeSpan PowerRetryDelay { get; init; } = TimeSpan.FromSeconds(1);
+
     public static BrokerDeviceManagerOptions Default { get; } = new(
         TimeSpan.FromMilliseconds(200),
         TimeSpan.FromSeconds(10),
@@ -45,9 +48,13 @@ public sealed class BrokerDeviceManager
     private readonly SwitchableForceFeedbackOutputSink output;
     private readonly BrokerDeviceManagerOptions options;
     private readonly bool profileEvents;
+    private readonly Func<Guid, WheelModel, string, RuntimeSettings>? defaultSettingsProvider;
+    private readonly Func<WheelModel, ushort, string, IReadOnlyList<string>, WheelConfigurationResolution>?
+        wheelConfigurationResolver;
+    private readonly DiagnosticBuffer? diagnostics;
     private readonly SemaphoreSlim scanGate = new(1, 1);
     private readonly object candidateGate = new();
-    private readonly HashSet<WheelDeviceId> attemptedConnections = [];
+    private readonly Dictionary<WheelDeviceId, ConnectionAttemptState> connectionAttempts = [];
     private readonly Dictionary<WheelDeviceId, PhysicalWheelRecord> physicalWheels = [];
     private readonly Dictionary<WheelDeviceId, RuntimeSettings> settingsByIdentity = [];
     private DiscoveredCandidate[] candidates = [];
@@ -56,11 +63,8 @@ public sealed class BrokerDeviceManager
     private CancellationTokenSource? activeTransition;
     private WheelDeviceId pinnedDeviceId;
     private WheelDeviceId selectedDeviceId;
-    private WheelDeviceId attachedDeviceId;
-    private CoalescingHidOutputPump? attachedPump;
-    private ClassicWheelProtocol activeProtocol = ClassicWheelProtocol.Default;
-    private string? attachedDevicePath;
-    private int deviceReady;
+    private DeviceLifecycle lifecycle = new(BrokerDeviceLifecycleState.Absent, "initial");
+    private DeviceAttachment? attachment;
 
     public BrokerDeviceManager(
         IHidDeviceEnumerator enumerator,
@@ -71,7 +75,11 @@ public sealed class BrokerDeviceManager
         EffectRuntime runtime,
         SwitchableForceFeedbackOutputSink output,
         BrokerDeviceManagerOptions? options = null,
-        bool profileEvents = false)
+        bool profileEvents = false,
+        Func<Guid, WheelModel, string, RuntimeSettings>? defaultSettingsProvider = null,
+        Func<WheelModel, ushort, string, IReadOnlyList<string>, WheelConfigurationResolution>?
+            wheelConfigurationResolver = null,
+        DiagnosticBuffer? diagnostics = null)
     {
         this.enumerator = enumerator ?? throw new ArgumentNullException(nameof(enumerator));
         this.notifications = notifications ?? throw new ArgumentNullException(nameof(notifications));
@@ -82,13 +90,16 @@ public sealed class BrokerDeviceManager
         this.output = output ?? throw new ArgumentNullException(nameof(output));
         this.options = options ?? BrokerDeviceManagerOptions.Default;
         this.profileEvents = profileEvents;
+        this.defaultSettingsProvider = defaultSettingsProvider;
+        this.wheelConfigurationResolver = wheelConfigurationResolver;
+        this.diagnostics = diagnostics;
     }
 
-    public BrokerDeviceLifecycleState State { get; private set; } = BrokerDeviceLifecycleState.Absent;
+    public BrokerDeviceLifecycleState State => Volatile.Read(ref lifecycle).Phase;
 
-    public string LastTransitionReason { get; private set; } = "initial";
+    public string LastTransitionReason => Volatile.Read(ref lifecycle).Reason;
 
-    public bool IsDeviceReady => Volatile.Read(ref deviceReady) != 0 && output.IsAttached;
+    public bool IsDeviceReady => Volatile.Read(ref attachment) is { Ready: true } && output.IsAttached;
 
     public bool IsAutomaticSelection
     {
@@ -107,6 +118,7 @@ public sealed class BrokerDeviceManager
         {
             return candidates.Select(candidate => new BrokerWheelCandidate(
                 candidate.Id,
+                physicalWheels[candidate.Id].ConfigurationId,
                 candidate.Identity.Definition.Model,
                 candidate.Identity.Definition.DisplayName,
                 candidate.Device.VersionNumber,
@@ -114,7 +126,90 @@ public sealed class BrokerDeviceManager
                 candidate.Device.DevicePath,
                 candidate.Id == selectedDeviceId ? State : BrokerDeviceLifecycleState.Observed,
                 candidate.Id == selectedDeviceId,
-                candidate.Id == selectedDeviceId && IsDeviceReady)).ToArray();
+                candidate.Id == selectedDeviceId && IsDeviceReady,
+                candidate.Device.DriverService,
+                candidate.Device.DriverProvider,
+                candidate.Device.DriverInfPath,
+                candidate.Device.InputReportByteLength,
+                candidate.Device.OutputReportByteLength,
+                candidate.Device.FeatureReportByteLength,
+                candidate.IsAmbiguous)).ToArray();
+        }
+    }
+
+    public BrokerResult RemoveDisconnectedWheelConfiguration(Guid configurationId, Func<Guid, bool> removeConfiguration)
+    {
+        ArgumentNullException.ThrowIfNull(removeConfiguration);
+        // Do not race discovery, a presentation switch, or detach. Never wait on the effect thread.
+        if (!scanGate.Wait(0)) return BrokerResult.InvalidArgument;
+        try
+        {
+            lock (candidateGate)
+            {
+                WheelDeviceId[] ids = physicalWheels.Values
+                    .Where(wheel => wheel.ConfigurationId == configurationId).Select(wheel => wheel.Id).ToArray();
+                if (candidates.Any(candidate => ids.Contains(candidate.Id)) ||
+                    Volatile.Read(ref attachment) is { } current && ids.Contains(current.DeviceId))
+                    return BrokerResult.InvalidArgument;
+                if (!removeConfiguration(configurationId)) return BrokerResult.InvalidArgument;
+                foreach (WheelDeviceId id in ids)
+                {
+                    physicalWheels.Remove(id);
+                    settingsByIdentity.Remove(id);
+                    connectionAttempts.Remove(id);
+                    if (pinnedDeviceId == id) pinnedDeviceId = WheelDeviceId.Automatic;
+                    if (selectedDeviceId == id) selectedDeviceId = WheelDeviceId.Automatic;
+                }
+                return BrokerResult.Ok;
+            }
+        }
+        finally
+        {
+            scanGate.Release();
+        }
+    }
+
+    public bool TryGetSelectedWheel(out BrokerWheelCandidate? candidate, out WheelDefinition? definition)
+    {
+        lock (candidateGate)
+        {
+            DiscoveredCandidate? selected = candidates.FirstOrDefault(value => value.Id == selectedDeviceId);
+            if (selected is null)
+            {
+                candidate = null;
+                definition = null;
+                return false;
+            }
+
+            candidate = new BrokerWheelCandidate(
+                selected.Id,
+                physicalWheels[selected.Id].ConfigurationId,
+                selected.Identity.Definition.Model,
+                selected.Identity.Definition.DisplayName,
+                selected.Device.VersionNumber,
+                selected.Device.ProductId,
+                selected.Device.DevicePath,
+                State,
+                true,
+                IsDeviceReady,
+                selected.Device.DriverService,
+                selected.Device.DriverProvider,
+                selected.Device.DriverInfPath,
+                selected.Device.InputReportByteLength,
+                selected.Device.OutputReportByteLength,
+                selected.Device.FeatureReportByteLength,
+                selected.IsAmbiguous);
+            definition = selected.Identity.Definition;
+            return true;
+        }
+    }
+
+    public bool TryGetSelectedDevice(out HidDeviceSnapshot? device)
+    {
+        lock (candidateGate)
+        {
+            device = candidates.FirstOrDefault(value => value.Id == selectedDeviceId)?.Device;
+            return device is not null;
         }
     }
 
@@ -128,7 +223,7 @@ public sealed class BrokerDeviceManager
         lock (candidateGate)
         {
             return selectedDeviceId != WheelDeviceId.Automatic &&
-                string.Equals(attachedDevicePath, devicePath, StringComparison.OrdinalIgnoreCase);
+                string.Equals(Volatile.Read(ref attachment)?.DevicePath, devicePath, StringComparison.OrdinalIgnoreCase);
         }
     }
 
@@ -151,7 +246,7 @@ public sealed class BrokerDeviceManager
             if (changesSelection)
             {
                 selectionRevision++;
-                Volatile.Write(ref deviceReady, 0);
+                MarkAttachmentNotReady();
                 superseded = activeTransition;
             }
         }
@@ -186,7 +281,8 @@ public sealed class BrokerDeviceManager
             await ScanOnceAsync(cancellationToken).ConfigureAwait(false);
             while (!cancellationToken.IsCancellationRequested)
             {
-                Task completed = await Task.WhenAny(notification, deviceFault)
+                Task retry = CreatePowerRetryTask(cancellationToken);
+                Task completed = await Task.WhenAny(notification, deviceFault, retry)
                     .WaitAsync(cancellationToken).ConfigureAwait(false);
                 if (completed == deviceFault)
                 {
@@ -194,7 +290,7 @@ public sealed class BrokerDeviceManager
                     await HandleOutputFaultAsync(failedPump).ConfigureAwait(false);
                     deviceFault = output.WaitForDeviceFaultAsync(cancellationToken).AsTask();
                 }
-                else
+                else if (completed == notification)
                 {
                     if (!await notification.ConfigureAwait(false))
                     {
@@ -204,7 +300,10 @@ public sealed class BrokerDeviceManager
                     notification = watcher.MoveNextAsync().AsTask();
                 }
 
-                await Task.Delay(options.RescanDebounce, cancellationToken).ConfigureAwait(false);
+                if (completed != retry)
+                {
+                    await Task.Delay(options.RescanDebounce, cancellationToken).ConfigureAwait(false);
+                }
                 await ScanOnceAsync(cancellationToken).ConfigureAwait(false);
             }
         }
@@ -212,6 +311,23 @@ public sealed class BrokerDeviceManager
         {
             await DetachCurrentAsync("broker-shutdown").ConfigureAwait(false);
         }
+    }
+
+    private Task CreatePowerRetryTask(CancellationToken cancellationToken)
+    {
+        long now = Environment.TickCount64;
+        long delay;
+        lock (candidateGate)
+        {
+            long next = connectionAttempts.Values
+                .Where(static attempt => attempt.Phase == ConnectionAttemptPhase.WaitingForPower)
+                .Select(static attempt => attempt.RetryAfterTick)
+                .DefaultIfEmpty(long.MaxValue)
+                .Min();
+            delay = next == long.MaxValue ? Timeout.Infinite : Math.Max(0, next - now);
+        }
+
+        return Task.Delay(delay > int.MaxValue ? Timeout.Infinite : (int)delay, cancellationToken);
     }
 
     public async Task ScanOnceAsync(CancellationToken cancellationToken = default)
@@ -251,9 +367,10 @@ public sealed class BrokerDeviceManager
             if (selected is not null)
             {
                 settingsByIdentity[selected.Id] = settings;
-                if (selected.Id == attachedDeviceId && IsDeviceReady)
+                DeviceAttachment? current = Volatile.Read(ref attachment);
+                if (selected.Id == current?.DeviceId && IsDeviceReady)
                 {
-                    foreach (byte[] report in activeProtocol.CreateRangeReports(settings.RangeDegrees))
+                    foreach (byte[] report in current.Protocol.CreateRangeReports(settings.RangeDegrees))
                     {
                         output.PublishBarrier(report);
                     }
@@ -310,7 +427,11 @@ public sealed class BrokerDeviceManager
         lock (candidateGate)
         {
             candidates = discovered;
-            attemptedConnections.IntersectWith(discovered.Select(static candidate => candidate.Id));
+            HashSet<WheelDeviceId> present = discovered.Select(static candidate => candidate.Id).ToHashSet();
+            foreach (WheelDeviceId missing in connectionAttempts.Keys.Where(id => !present.Contains(id)).ToArray())
+            {
+                connectionAttempts.Remove(missing);
+            }
             pin = pinnedDeviceId;
         }
 
@@ -331,7 +452,7 @@ public sealed class BrokerDeviceManager
             {
                 if (discovered.Length == 0)
                 {
-                    attemptedConnections.Clear();
+                    connectionAttempts.Clear();
                 }
 
                 SetState(BrokerDeviceLifecycleState.Absent,
@@ -357,7 +478,7 @@ public sealed class BrokerDeviceManager
             selectedDeviceId = selected.Id;
         }
 
-        if (attachedDeviceId != WheelDeviceId.Automatic && attachedDeviceId != selected.Id)
+        if (Volatile.Read(ref attachment) is { } attached && attached.DeviceId != selected.Id)
         {
             await DetachCurrentAsync("selection-changed").ConfigureAwait(false);
         }
@@ -367,7 +488,8 @@ public sealed class BrokerDeviceManager
         if (selectedIdentity.IsPreferredMode)
         {
             HidDeviceSnapshot native = selectedDevice;
-            if (IsDeviceReady && string.Equals(attachedDevicePath, native.DevicePath, StringComparison.OrdinalIgnoreCase))
+            if (IsDeviceReady && string.Equals(
+                    Volatile.Read(ref attachment)?.DevicePath, native.DevicePath, StringComparison.OrdinalIgnoreCase))
             {
                 return;
             }
@@ -381,9 +503,16 @@ public sealed class BrokerDeviceManager
         HidDeviceSnapshot source = selectedDevice;
         SetState(BrokerDeviceLifecycleState.Observed, "compatibility-device-observed");
         SetState(BrokerDeviceLifecycleState.Identified, "revision-identified-classic-wheel");
-        if (!attemptedConnections.Add(selected.Id))
+        lock (candidateGate)
         {
-            return;
+            if (connectionAttempts.TryGetValue(selected.Id, out ConnectionAttemptState attempt) &&
+                (attempt.Phase is ConnectionAttemptPhase.ModeSwitchCommitted or ConnectionAttemptPhase.Calibrating or ConnectionAttemptPhase.Attached ||
+                 attempt.Phase == ConnectionAttemptPhase.WaitingForPower && Environment.TickCount64 < attempt.RetryAfterTick))
+            {
+                return;
+            }
+
+            connectionAttempts[selected.Id] = new(ConnectionAttemptPhase.Calibrating, long.MaxValue);
         }
 
         await SwitchAndAttachAsync(
@@ -411,8 +540,23 @@ public sealed class BrokerDeviceManager
                 source, options.CalibrationTimeout, transition.Token).ConfigureAwait(false);
             transition.ThrowIfInvalid();
         }
+        catch (TimeoutException)
+        {
+            lock (candidateGate)
+            {
+                connectionAttempts[deviceId] = new(
+                    ConnectionAttemptPhase.WaitingForPower,
+                    Environment.TickCount64 + Math.Max(1, (long)options.PowerRetryDelay.TotalMilliseconds));
+            }
+            SetState(BrokerDeviceLifecycleState.WaitingForPower, "waiting-for-wheel-power");
+            return;
+        }
         catch (Exception exception) when (exception is not OperationCanceledException)
         {
+            lock (candidateGate)
+            {
+                connectionAttempts[deviceId] = new(ConnectionAttemptPhase.ModeSwitchCommitted, long.MaxValue);
+            }
             SetState(BrokerDeviceLifecycleState.Faulted, $"power-on-calibration-failed:{exception.GetType().Name}");
             return;
         }
@@ -422,6 +566,10 @@ public sealed class BrokerDeviceManager
                 step.Command, step.ReportId, source.OutputReportByteLength))
             .ToArray();
         SetState(BrokerDeviceLifecycleState.Switching, "sending-preferred-mode-sequence");
+        lock (candidateGate)
+        {
+            connectionAttempts[deviceId] = new(ConnectionAttemptPhase.ModeSwitchCommitted, long.MaxValue);
+        }
         transition.ThrowIfInvalid();
         await using (IHidTransport transport = transportFactory.OpenForOutput(source))
         {
@@ -482,7 +630,7 @@ public sealed class BrokerDeviceManager
         TransitionLease transition)
     {
         transition.ThrowIfInvalid();
-        Volatile.Write(ref deviceReady, 0);
+        MarkAttachmentNotReady();
         SetState(BrokerDeviceLifecycleState.NativeModeReady, correlation);
         var protocol = new ClassicWheelProtocol(identity.Definition);
         if (device.OutputReportByteLength != protocol.ReportLength ||
@@ -508,7 +656,15 @@ public sealed class BrokerDeviceManager
             RuntimeSettings remembered;
             lock (candidateGate)
             {
-                remembered = settingsByIdentity.GetValueOrDefault(deviceId, RuntimeSettings.Default);
+                if (!settingsByIdentity.TryGetValue(deviceId, out remembered))
+                {
+                    Guid configurationId = physicalWheels[deviceId].ConfigurationId;
+                    remembered = defaultSettingsProvider?.Invoke(
+                        configurationId,
+                        identity.Definition.Model,
+                        identity.Definition.DisplayName) ?? RuntimeSettings.Default;
+                    settingsByIdentity[deviceId] = remembered;
+                }
             }
 
             if (!protocol.IsRangeSupported(remembered.RangeDegrees))
@@ -538,7 +694,7 @@ public sealed class BrokerDeviceManager
 
             RuntimeSettings settings = coordinator.RuntimeSettings;
             var finalAutocenter = new byte[protocol.ReportLength];
-            if (settings.IdleAutocenter > 0)
+            if (settings.IdleAutocenter > 0 && !coordinator.IsEmergencyStopLatched)
             {
                 protocol.WriteEnableAutocenter(finalAutocenter);
             }
@@ -553,9 +709,6 @@ public sealed class BrokerDeviceManager
             transition.ThrowIfInvalid();
             await pump.PublishBarrierAndWaitAsync(finalAutocenter, readyLinked.Token).ConfigureAwait(false);
             transition.ThrowIfInvalid();
-            attachedDevicePath = device.DevicePath;
-            attachedDeviceId = deviceId;
-            activeProtocol = protocol;
             lock (candidateGate)
             {
                 int index = Array.FindIndex(candidates, candidate => candidate.Id == deviceId);
@@ -566,9 +719,12 @@ public sealed class BrokerDeviceManager
             }
 
             transition.ThrowIfInvalid();
-            Volatile.Write(ref attachedPump, pump);
-            Volatile.Write(ref deviceReady, 1);
+            Volatile.Write(ref attachment, new DeviceAttachment(deviceId, device.DevicePath, protocol, pump, true));
             SetState(BrokerDeviceLifecycleState.Attached, "managed-broker-output-ready");
+            lock (candidateGate)
+            {
+                connectionAttempts[deviceId] = new(ConnectionAttemptPhase.Attached, long.MaxValue);
+            }
         }
         catch (OperationCanceledException) when (transition.IsSuperseded)
         {
@@ -634,7 +790,7 @@ public sealed class BrokerDeviceManager
         bool pumpAttached,
         ClassicWheelProtocol protocol)
     {
-        Volatile.Write(ref deviceReady, 0);
+        MarkAttachmentNotReady();
         CoalescingHidOutputPump? owned = pump;
         if (pumpAttached)
         {
@@ -674,17 +830,15 @@ public sealed class BrokerDeviceManager
         await scanGate.WaitAsync().ConfigureAwait(false);
         try
         {
-            if (!ReferenceEquals(Volatile.Read(ref attachedPump), failedPump))
+            DeviceAttachment? failedAttachment = Volatile.Read(ref attachment);
+            if (!ReferenceEquals(failedAttachment?.Pump, failedPump))
             {
                 failedPump.Dispose();
                 return;
             }
 
-            Volatile.Write(ref attachedPump, null);
-            Volatile.Write(ref deviceReady, 0);
-            WheelDeviceId failedDeviceId = attachedDeviceId;
-            attachedDevicePath = null;
-            attachedDeviceId = WheelDeviceId.Automatic;
+            Volatile.Write(ref attachment, null);
+            WheelDeviceId failedDeviceId = failedAttachment.DeviceId;
             try
             {
                 runtime.Invoke(() =>
@@ -715,12 +869,11 @@ public sealed class BrokerDeviceManager
 
     private async Task DetachCurrentAsync(string reason)
     {
-        Volatile.Write(ref deviceReady, 0);
-        CoalescingHidOutputPump? logicalPump = Volatile.Read(ref attachedPump);
-        if (!output.IsAttached && logicalPump is null)
+        DeviceAttachment? current = Volatile.Read(ref attachment);
+        MarkAttachmentNotReady();
+        CoalescingHidOutputPump? logicalPump = current?.Pump;
+        if (!output.IsAttached && current is null)
         {
-            attachedDevicePath = null;
-            attachedDeviceId = WheelDeviceId.Automatic;
             return;
         }
 
@@ -728,11 +881,11 @@ public sealed class BrokerDeviceManager
         {
             runtime.Invoke(() =>
             {
-                if (attachedDeviceId != WheelDeviceId.Automatic)
+                if (current is not null)
                 {
                     lock (candidateGate)
                     {
-                        settingsByIdentity[attachedDeviceId] = coordinator.RuntimeSettings;
+                        settingsByIdentity[current.DeviceId] = coordinator.RuntimeSettings;
                     }
                 }
 
@@ -753,7 +906,7 @@ public sealed class BrokerDeviceManager
             pump = output.Detach() ?? logicalPump;
         }
 
-        Interlocked.CompareExchange(ref attachedPump, null, logicalPump);
+        Volatile.Write(ref attachment, null);
 
         if (pump is not null)
         {
@@ -761,8 +914,9 @@ public sealed class BrokerDeviceManager
             {
                 if (pump.Failure is null)
                 {
-                    var stopAll = new byte[activeProtocol.ReportLength];
-                    activeProtocol.WriteStopAll(stopAll);
+                    ClassicWheelProtocol protocol = current?.Protocol ?? ClassicWheelProtocol.Default;
+                    var stopAll = new byte[protocol.ReportLength];
+                    protocol.WriteStopAll(stopAll);
                     using var timeout = new CancellationTokenSource(options.OutputReadyTimeout);
                     await pump.PublishBarrierAndWaitAsync(stopAll, timeout.Token).ConfigureAwait(false);
                 }
@@ -776,9 +930,8 @@ public sealed class BrokerDeviceManager
             }
         }
 
-        attachedDevicePath = null;
-        attachedDeviceId = WheelDeviceId.Automatic;
-        LastTransitionReason = reason;
+        Volatile.Write(ref attachment, null);
+        SetState(State, reason);
     }
 
     private async Task FaultAndDetachAsync(string reason)
@@ -789,12 +942,24 @@ public sealed class BrokerDeviceManager
 
     private void SetState(BrokerDeviceLifecycleState state, string reason)
     {
-        BrokerDeviceLifecycleState previous = State;
-        State = state;
-        LastTransitionReason = reason;
+        DeviceLifecycle previousState = Interlocked.Exchange(ref lifecycle, new DeviceLifecycle(state, reason));
+        BrokerDeviceLifecycleState previous = previousState.Phase;
         if (previous != state)
         {
             BrokerEventSource.Log.DeviceLifecycle(previous.ToString(), state.ToString(), reason);
+            diagnostics?.Add(
+                state == BrokerDeviceLifecycleState.Faulted ? "error" : "information",
+                "wheel-lifecycle",
+                $"{previous} -> {state}: {reason}");
+        }
+    }
+
+    private void MarkAttachmentNotReady()
+    {
+        DeviceAttachment? current = Volatile.Read(ref attachment);
+        if (current is not null && current.Ready)
+        {
+            Interlocked.CompareExchange(ref attachment, current with { Ready = false }, current);
         }
     }
 
@@ -805,10 +970,14 @@ public sealed class BrokerDeviceManager
 
     private static bool Correlates(HidDeviceSnapshot source, HidDeviceSnapshot candidate) =>
         source.ContainerId is not null && candidate.ContainerId == source.ContainerId ||
-        source.EffectiveLocationPaths.Intersect(candidate.EffectiveLocationPaths, StringComparer.OrdinalIgnoreCase).Any();
+        source.EffectiveLocationPaths.Intersect(candidate.EffectiveLocationPaths, StringComparer.OrdinalIgnoreCase).Any() ||
+        !string.IsNullOrWhiteSpace(source.ParentInstanceId) &&
+        string.Equals(source.ParentInstanceId, candidate.ParentInstanceId, StringComparison.OrdinalIgnoreCase);
 
     private static string CorrelationMethod(HidDeviceSnapshot source, HidDeviceSnapshot candidate) =>
-        source.ContainerId is not null && candidate.ContainerId == source.ContainerId ? "container-id" : "location-path";
+        source.ContainerId is not null && candidate.ContainerId == source.ContainerId ? "container-id" :
+        source.EffectiveLocationPaths.Intersect(candidate.EffectiveLocationPaths, StringComparer.OrdinalIgnoreCase).Any()
+            ? "location-path" : "parent-instance";
 
     private void LogUnknownCompatibilityPresentations(IEnumerable<HidDeviceSnapshot> devices)
     {
@@ -827,7 +996,8 @@ public sealed class BrokerDeviceManager
     private DiscoveredCandidate[] CreatePhysicalCandidates(IEnumerable<HidDeviceSnapshot> devices)
     {
         var presentations = new List<PresentationCandidate>();
-        foreach (HidDeviceSnapshot device in devices)
+        foreach (HidDeviceSnapshot device in devices
+                     .DistinctBy(static device => device.DevicePath, StringComparer.OrdinalIgnoreCase))
         {
             if (ClassicWheelCatalog.TryIdentify(
                     device.VendorId, device.ProductId, device.VersionNumber, out WheelIdentity? identity) &&
@@ -869,20 +1039,32 @@ public sealed class BrokerDeviceManager
                 PhysicalWheelRecord[] registryMatches = physicalWheels.Values
                     .Where(record => group.Any(presentation => record.Matches(presentation)))
                     .ToArray();
-                bool ambiguous = registryMatches.Length > 1;
+                bool registryAmbiguous = registryMatches.Length > 1;
+                bool ambiguous = registryAmbiguous || registryMatches.Any(static value => value.HasConfigurationConflict);
                 PhysicalWheelRecord record;
                 if (registryMatches.Length == 0)
                 {
                     var id = new WheelDeviceId(nextDeviceId++);
-                    record = new PhysicalWheelRecord(id, first.Identity.Definition.Model, first.Device.VersionNumber);
+                    WheelConfigurationResolution resolution = wheelConfigurationResolver?.Invoke(
+                        first.Identity.Definition.Model,
+                        first.Device.VersionNumber,
+                        first.Identity.Definition.DisplayName,
+                        PersistentAliases(group)) ?? new WheelConfigurationResolution(Guid.NewGuid(), false);
+                    record = new PhysicalWheelRecord(
+                        id,
+                        resolution.ConfigurationId,
+                        first.Identity.Definition.Model,
+                        first.Device.VersionNumber,
+                        resolution.IsAmbiguous);
                     physicalWheels.Add(id, record);
+                    ambiguous |= resolution.IsAmbiguous;
                 }
                 else
                 {
                     record = registryMatches.OrderBy(static value => value.Id.Value).First();
                 }
 
-                if (!ambiguous)
+                if (!registryAmbiguous && (registryMatches.Length == 0 || !ambiguous))
                 {
                     foreach (PresentationCandidate presentation in group)
                     {
@@ -891,7 +1073,7 @@ public sealed class BrokerDeviceManager
                 }
 
                 (PresentationCandidate representative, bool endpointAmbiguous) =
-                    SelectRepresentative(group, attachedDevicePath);
+                    SelectRepresentative(group, Volatile.Read(ref attachment)?.DevicePath);
                 discovered.Add(new DiscoveredCandidate(
                     record.Id,
                     representative.Device,
@@ -958,7 +1140,9 @@ public sealed class BrokerDeviceManager
         }
 
         if (left.ContainerId is not null && left.ContainerId == right.ContainerId ||
-            left.EffectiveLocationPaths.Intersect(right.EffectiveLocationPaths, StringComparer.OrdinalIgnoreCase).Any())
+            left.EffectiveLocationPaths.Intersect(right.EffectiveLocationPaths, StringComparer.OrdinalIgnoreCase).Any() ||
+            !string.IsNullOrWhiteSpace(left.ParentInstanceId) &&
+            string.Equals(left.ParentInstanceId, right.ParentInstanceId, StringComparison.OrdinalIgnoreCase))
         {
             return true;
         }
@@ -985,7 +1169,36 @@ public sealed class BrokerDeviceManager
         WheelIdentity Identity,
         bool IsAmbiguous);
 
-    private sealed class PhysicalWheelRecord(WheelDeviceId id, WheelModel model, ushort revision)
+    private sealed record DeviceLifecycle(BrokerDeviceLifecycleState Phase, string Reason);
+
+    private sealed record DeviceAttachment(
+        WheelDeviceId DeviceId,
+        string DevicePath,
+        ClassicWheelProtocol Protocol,
+        CoalescingHidOutputPump Pump,
+        bool Ready);
+
+    private static IReadOnlyList<string> PersistentAliases(IEnumerable<PresentationCandidate> presentations)
+    {
+        PresentationCandidate[] materialized = presentations.ToArray();
+        return materialized.SelectMany(static presentation =>
+            (presentation.Device.ContainerId is Guid containerId
+                ? new[] { $"container:{containerId:D}" }
+                : Array.Empty<string>())
+            .Concat(presentation.Device.EffectiveLocationPaths.Select(static path => $"location:{path}")))
+            .Concat(materialized.Select(static presentation => presentation.Device.ParentInstanceId)
+                .Where(static parent => !string.IsNullOrWhiteSpace(parent))
+                .Select(static parent => $"parent:{parent}"))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToArray();
+    }
+
+    private sealed class PhysicalWheelRecord(
+        WheelDeviceId id,
+        Guid configurationId,
+        WheelModel model,
+        ushort revision,
+        bool hasConfigurationConflict)
     {
         private readonly HashSet<Guid> containerIds = [];
         private readonly HashSet<string> locationPaths = new(StringComparer.OrdinalIgnoreCase);
@@ -994,9 +1207,13 @@ public sealed class BrokerDeviceManager
 
         public WheelDeviceId Id { get; } = id;
 
+        public Guid ConfigurationId { get; } = configurationId;
+
         public WheelModel Model { get; } = model;
 
         public ushort Revision { get; } = revision;
+
+        public bool HasConfigurationConflict { get; } = hasConfigurationConflict;
 
         public bool Matches(PresentationCandidate presentation)
         {
@@ -1007,7 +1224,8 @@ public sealed class BrokerDeviceManager
             }
 
             if (device.ContainerId is Guid containerId && containerIds.Contains(containerId) ||
-                device.EffectiveLocationPaths.Any(locationPaths.Contains))
+                device.EffectiveLocationPaths.Any(locationPaths.Contains) ||
+                !string.IsNullOrWhiteSpace(device.ParentInstanceId) && parentInstanceIds.Contains(device.ParentInstanceId))
             {
                 return true;
             }
@@ -1039,6 +1257,18 @@ public sealed class BrokerDeviceManager
             instanceIds.Add(device.InstanceId);
         }
     }
+
+    private enum ConnectionAttemptPhase
+    {
+        Calibrating,
+        WaitingForPower,
+        ModeSwitchCommitted,
+        Attached,
+    }
+
+    private readonly record struct ConnectionAttemptState(
+        ConnectionAttemptPhase Phase,
+        long RetryAfterTick);
 
     private sealed class TransitionLease(
         BrokerDeviceManager owner,

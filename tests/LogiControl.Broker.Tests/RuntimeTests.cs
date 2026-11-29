@@ -110,6 +110,32 @@ public sealed class RuntimeTests
     }
 
     [Fact]
+    public void EmergencyStopDisablesIdleAutocenterUntilManualReset()
+    {
+        var clock = new QpcMonotonicClock();
+        var coordinator = new BrokerSessionCoordinator(clock);
+        var output = new CapturingOutputSink();
+        using var runtime = new EffectRuntime(coordinator, clock, output);
+        runtime.Start();
+        runtime.Invoke(
+            () => Assert.Equal(BrokerResult.Ok, coordinator.SetRuntimeSettings(
+                RuntimeSettings.Default with { IdleAutocenter = 3_000 })),
+            TimeSpan.FromSeconds(1));
+        Assert.True(SpinWait.SpinUntil(
+            () => output.Barriers.Any(static report => report[1] == 0x14), TimeSpan.FromSeconds(1)));
+        output.Barriers.Clear();
+
+        runtime.Invoke(() => Assert.Equal(BrokerResult.Ok, coordinator.EmergencyStop()), TimeSpan.FromSeconds(1));
+        Assert.True(SpinWait.SpinUntil(
+            () => output.Barriers.Any(static report => report[1] == 0xF5), TimeSpan.FromSeconds(1)));
+        Assert.DoesNotContain(output.Barriers, static report => report[1] == 0x14);
+
+        runtime.Invoke(() => Assert.Equal(BrokerResult.Ok, coordinator.ResetEmergencyStop()), TimeSpan.FromSeconds(1));
+        Assert.True(SpinWait.SpinUntil(
+            () => output.Barriers.Any(static report => report[1] == 0x14), TimeSpan.FromSeconds(1)));
+    }
+
+    [Fact]
     public void HidPumpStartsThenUpdatesSlotZeroAndSkipsInitialZero()
     {
         var transport = new DelayedTransport(TimeSpan.Zero);

@@ -37,6 +37,7 @@ public readonly record struct MixerSnapshot(
 
 public sealed class EffectEngine : IRuntimeMixer
 {
+    public bool IsOutputInhibited => false;
     private const int EffectCapacity = EffectDefinitionValidator.MaximumEffectsPerSession;
     private const int ConditionQueueCapacity = 64;
     private const int SineTableBits = 12;

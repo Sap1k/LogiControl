@@ -55,12 +55,60 @@ StopAll, invalidates effects and existing path bindings, closes the old output
 owner, and only then initializes the replacement.
 
 Candidates represent physical wheels, not transient HID paths. A broker-lifetime
-registry accumulates container IDs and location paths, with parent and instance
-IDs used only when comparable stronger evidence is absent. Presentations with
+registry accumulates container IDs, location paths, USB parent instance IDs, and
+fallback child instance IDs. A shared USB parent is strong evidence even when
+compatibility/native child identifiers differ. Presentations with
 the same model/revision and correlating evidence are grouped; the unique native
 presentation wins. Multiple equally writable endpoints or correlations to more
 than one registry record are ambiguous and therefore read-only. The candidate
 limit is applied after grouping.
+
+Phase 4 adds an IPC v1.3 control-client role and an optional WPF tray process.
+The additive handshake keeps v1.0-v1.2 client compatibility and the native
+provider remains on v1.0. Control sessions
+do not allocate effect-engine sessions and cannot submit provider effect
+operations; provider sessions cannot manage profiles, monitor input, obtain
+support data, or shut down the broker. All sessions retain current-user-only
+named-pipe isolation. Reusable managed framing and the control client live in
+`LogiControl.Client`.
+
+The broker remains the sole writer of profiles and the sole process that opens
+wheel HID handles. It resolves a provider's executable path from the pipe
+client PID, normalizes it as a full Windows path, and applies the matching fixed
+profile snapshot before that provider's first effect is admitted. Ending
+ownership, changing wheels, deleting an active profile, or finding no exact
+path match restores the selected wheel default. Profile files use atomic
+same-directory replacement with a last-known-good backup.
+
+Input Test uses a broker-owned HID input reader created only while the page and
+window are visible. A separate, single-flight 60 Hz UI loop consumes sequence-
+numbered snapshots and updates stable axis/button view models in place; the
+ordinary broker/status refresh remains one second. Capabilities and catalog
+mappings name known controls; other HID usages remain visible under generic
+labels. Closing the page, hiding the window, losing the device, or stopping the
+broker disposes the reader. The WPF process has no HID reference and never
+writes HID directly.
+
+IPC v1.3 also exposes the control-only force test. Its hold controls name the
+exact wheel VID, PID, revision, and model. The broker—not the UI—ramps a fixed
+30% request over 150 ms, requires renewal every 100 ms, and expires it after
+350 ms. It is refused for ambiguous/not-ready wheels or while any provider
+session exists. Release, focus/capture loss, direction change, page/window or
+control-session loss, provider arrival, emergency stop, removal, output fault,
+and shutdown clear the lease and issue StopAll. Emergency Stop additionally
+latches output inhibition, disables idle centering, and rejects provider starts
+and diagnostic force until a control client explicitly confirms a manual reset.
+
+## State ownership rule
+
+Every logical lifecycle has exactly one owner, one cohesive state aggregate,
+and one transition boundary. Readiness and UI affordances are derived from that
+aggregate rather than maintained as independent booleans. This applies to the
+broker connection/process, physical-device lifecycle plus output attachment,
+input monitoring, control-session resources, mixer ownership, and the UI wheel/
+profile and Input Test workspaces. Async UI work carries a workspace revision;
+results for a superseded wheel selection are discarded. Unrelated preferences,
+immutable configuration, and telemetry counters remain independent values.
 
 Selection owns a monotonically increasing revision and cancellation lease.
 Changing selection clears readiness and cancels the old calibration, switch,
@@ -106,3 +154,11 @@ therefore combines VID/PID, revision matcher, and connection evidence.
 - Broker restart: start disconnected, discover afresh, and send StopAll before
   accepting force.
 - Unknown model/revision: diagnostics only; never switch or generate force.
+- Tray Exit or control shutdown: StopAll first, drain the output barrier, detach
+  the selected device, then terminate. Emergency Stop sends StopAll immediately,
+  disables idle centering, and remains latched across client reconnects. Recovery
+  requires an explicit Reset Emergency Stop action or a deliberate broker restart.
+- Compatibility-mode calibration timeout: send no output, enter the inferred
+  waiting-for-power/calibration state, and retry after one second without a USB
+  detach. Successful calibration may proceed to one mode-switch attempt; once
+  mode commands are committed they are not repeated until re-enumeration.

@@ -2,6 +2,7 @@
 
 using System.Buffers.Binary;
 using System.Text;
+using LogiControl.Client;
 using LogiControl.Protocol;
 
 namespace LogiControl.Broker.Tests;
@@ -115,6 +116,59 @@ public sealed class BrokerRequestDispatcherTests
 
         Assert.Equal(BrokerResult.Ok, Result(response));
         Assert.Equal((ushort)0, response.Header.MinorVersion);
+    }
+
+    [Fact]
+    public void ProviderRoleCannotCallVersion12ControlOperations()
+    {
+        using var fixture = new RuntimeFixture(deviceReady: true);
+        IpcFrame hello = fixture.Dispatcher.Dispatch(Request(
+            IpcMessageType.Hello, 1, 0, [], minorVersion: 2));
+
+        IpcFrame response = fixture.Dispatcher.Dispatch(Request(
+            IpcMessageType.QueryControlSnapshot, 2, hello.Header.SessionId, [], minorVersion: 2));
+
+        Assert.Equal(BrokerResult.Unsupported, Result(response));
+    }
+
+    [Fact]
+    public void ForceTestRequiresVersion13AndAControlRole()
+    {
+        using var fixture = new RuntimeFixture(deviceReady: true);
+        IpcFrame oldControl = fixture.Dispatcher.Dispatch(Request(
+            IpcMessageType.Hello, 1, 0, [(byte)IpcClientRole.Control], minorVersion: 2));
+        byte[] request = System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(
+            new ForceTestRequest(Guid.NewGuid(), ForceTestDirection.Left));
+
+        Assert.Equal(BrokerResult.Unsupported, Result(fixture.Dispatcher.Dispatch(Request(
+            IpcMessageType.SetForceTest, 2, oldControl.Header.SessionId, request, minorVersion: 2))));
+
+        IpcFrame provider = fixture.Dispatcher.Dispatch(Request(
+            IpcMessageType.Hello, 3, 0, [], minorVersion: 3));
+        Assert.Equal(BrokerResult.Unsupported, Result(fixture.Dispatcher.Dispatch(Request(
+            IpcMessageType.SetForceTest, 4, provider.Header.SessionId, request, minorVersion: 3))));
+    }
+
+    [Fact]
+    public void ControlRoleCannotIssueProviderOperationsOrConsumeEffectSessions()
+    {
+        using var fixture = new RuntimeFixture(deviceReady: true);
+        IpcFrame hello = fixture.Dispatcher.Dispatch(
+            Request(IpcMessageType.Hello, 1, 0, [(byte)IpcClientRole.Control], minorVersion: 2));
+        Assert.Equal(BrokerResult.Ok, Result(hello));
+        foreach (IpcMessageType message in new[]
+        {
+            IpcMessageType.BindDevice, IpcMessageType.Heartbeat, IpcMessageType.ValidateEffect,
+            IpcMessageType.UpsertEffect, IpcMessageType.StartEffect, IpcMessageType.StopEffect,
+            IpcMessageType.DestroyEffect, IpcMessageType.SetGain, IpcMessageType.DeviceCommand,
+        })
+        {
+            IpcFrame response = fixture.Dispatcher.Dispatch(
+                Request(message, 2, hello.Header.SessionId, [], minorVersion: 2));
+            Assert.Equal(BrokerResult.Unsupported, Result(response));
+        }
+
+        Assert.Equal(0, fixture.Invoke(() => fixture.Coordinator.QueryGlobalStatus().SessionCount));
     }
 
     [Fact]

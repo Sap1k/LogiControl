@@ -2,6 +2,7 @@
 
 using System.Buffers.Binary;
 using System.Text;
+using System.Text.Json;
 using LogiControl.Protocol;
 
 namespace LogiControl.Broker;
@@ -17,8 +18,11 @@ public sealed class BrokerRequestDispatcher
     private readonly Func<IReadOnlyList<WheelCandidateInfo>> wheelCandidates;
     private readonly Func<ulong, bool> selectWheel;
     private readonly Func<RuntimeSettings, BrokerResult> setRuntimeSettings;
+    private readonly BrokerControlService? controlService;
+    private readonly string? clientExecutablePath;
     private ulong sessionId;
     private string? boundDevicePath;
+    private IpcClientRole clientRole;
 
     public BrokerRequestDispatcher(BrokerSessionCoordinator coordinator, EffectRuntime runtime, bool deviceReady)
         : this(coordinator, runtime, _ => deviceReady, () => deviceReady, static () => [], static _ => false)
@@ -48,7 +52,9 @@ public sealed class BrokerRequestDispatcher
         Func<bool> deviceReady,
         Func<IReadOnlyList<WheelCandidateInfo>> wheelCandidates,
         Func<ulong, bool> selectWheel,
-        Func<RuntimeSettings, BrokerResult>? setRuntimeSettings = null)
+        Func<RuntimeSettings, BrokerResult>? setRuntimeSettings = null,
+        BrokerControlService? controlService = null,
+        string? clientExecutablePath = null)
     {
         this.coordinator = coordinator ?? throw new ArgumentNullException(nameof(coordinator));
         this.runtime = runtime ?? throw new ArgumentNullException(nameof(runtime));
@@ -57,6 +63,8 @@ public sealed class BrokerRequestDispatcher
         this.wheelCandidates = wheelCandidates ?? throw new ArgumentNullException(nameof(wheelCandidates));
         this.selectWheel = selectWheel ?? throw new ArgumentNullException(nameof(selectWheel));
         this.setRuntimeSettings = setRuntimeSettings ?? coordinator.SetRuntimeSettings;
+        this.controlService = controlService;
+        this.clientExecutablePath = clientExecutablePath;
     }
 
     public ulong SessionId => sessionId;
@@ -72,12 +80,33 @@ public sealed class BrokerRequestDispatcher
 
         if (header.MessageType == IpcMessageType.Hello)
         {
-            if (sessionId != 0 || header.SessionId != 0 || request.Payload.Length != 0)
+            bool providerHello = request.Payload.Length == 0;
+            bool controlHello = header.MinorVersion >= 2 && request.Payload.Length == 1 &&
+                request.Payload[0] == (byte)IpcClientRole.Control;
+            if (sessionId != 0 || header.SessionId != 0 || (!providerHello && !controlHello))
             {
                 return Response(header, BrokerResult.ProtocolError);
             }
 
-            BrokerResult opened = runtime.Invoke(() => coordinator.OpenSession(out sessionId), TimeSpan.FromMilliseconds(250));
+            BrokerResult opened;
+            if (controlHello)
+            {
+                clientRole = IpcClientRole.Control;
+                sessionId = AllocateControlSessionId();
+                opened = BrokerResult.Ok;
+            }
+            else
+            {
+                clientRole = IpcClientRole.Provider;
+                opened = runtime.Invoke(
+                    () => coordinator.OpenSession(clientExecutablePath, out sessionId),
+                    TimeSpan.FromMilliseconds(250));
+                if (opened == BrokerResult.Ok)
+                {
+                    controlService?.ObserveProvider(clientExecutablePath);
+                }
+            }
+
             return Response(header, opened, sessionOverride: sessionId);
         }
 
@@ -86,35 +115,110 @@ public sealed class BrokerRequestDispatcher
             return Response(header, BrokerResult.InputLost);
         }
 
-        return header.MessageType switch
+        try
         {
-            IpcMessageType.BindDevice => BindDevice(header, request.Payload),
-            IpcMessageType.Heartbeat => NoPayload(header, request.Payload,
-                () => coordinator.Heartbeat(sessionId)),
-            IpcMessageType.CloseSession => Close(header, request.Payload),
-            IpcMessageType.ValidateEffect => ValidateEffect(header, request.Payload),
-            IpcMessageType.UpsertEffect => UpsertEffect(header, request.Payload),
-            IpcMessageType.StartEffect => StartEffect(header, request.Payload),
-            IpcMessageType.StopEffect => HandleCommand(header, request.Payload, coordinator.StopEffect),
-            IpcMessageType.DestroyEffect => HandleCommand(header, request.Payload, coordinator.DestroyEffect),
-            IpcMessageType.QueryEffect => QueryEffect(header, request.Payload),
-            IpcMessageType.SetGain => SetGain(header, request.Payload),
-            IpcMessageType.DeviceCommand => DeviceCommand(header, request.Payload),
-            IpcMessageType.QueryDeviceState => QueryDeviceState(header, request.Payload),
-            IpcMessageType.SetRuntimeSettings => SetRuntimeSettings(header, request.Payload),
-            IpcMessageType.QueryRuntimeSettings => QueryRuntimeSettings(header, request.Payload),
-            IpcMessageType.QueryStatus => QueryStatus(header, request.Payload),
-            IpcMessageType.QueryTelemetry => QueryTelemetry(header, request.Payload),
-            IpcMessageType.EmergencyStop => EmergencyStop(header, request.Payload),
+            return DispatchAuthenticated(header, request.Payload);
+        }
+        catch (KeyNotFoundException)
+        {
+            return Response(header, BrokerResult.NotFound);
+        }
+        catch (Exception exception) when (exception is ArgumentException or JsonException or InvalidOperationException)
+        {
+            return Response(header, BrokerResult.InvalidArgument);
+        }
+    }
+
+    public bool ShutdownRequested { get; private set; }
+
+    private IpcFrame DispatchAuthenticated(IpcFrameHeader header, byte[] payload) =>
+        header.MessageType switch
+        {
+            IpcMessageType.BindDevice => ProviderOnly(header, () => BindDevice(header, payload)),
+            IpcMessageType.Heartbeat => ProviderOnly(header, () => NoPayload(header, payload,
+                () => coordinator.Heartbeat(sessionId))),
+            IpcMessageType.CloseSession => Close(header, payload),
+            IpcMessageType.ValidateEffect => ProviderOnly(header, () => ValidateEffect(header, payload)),
+            IpcMessageType.UpsertEffect => ProviderOnly(header, () => UpsertEffect(header, payload)),
+            IpcMessageType.StartEffect => ProviderOnly(header, () => StartEffect(header, payload)),
+            IpcMessageType.StopEffect => ProviderOnly(header,
+                () => HandleCommand(header, payload, coordinator.StopEffect)),
+            IpcMessageType.DestroyEffect => ProviderOnly(header,
+                () => HandleCommand(header, payload, coordinator.DestroyEffect)),
+            IpcMessageType.QueryEffect => ProviderOnly(header, () => QueryEffect(header, payload)),
+            IpcMessageType.SetGain => ProviderOnly(header, () => SetGain(header, payload)),
+            IpcMessageType.DeviceCommand => ProviderOnly(header, () => DeviceCommand(header, payload)),
+            IpcMessageType.QueryDeviceState => ProviderOnly(header, () => QueryDeviceState(header, payload)),
+            IpcMessageType.SetRuntimeSettings => SetRuntimeSettings(header, payload),
+            IpcMessageType.QueryRuntimeSettings => QueryRuntimeSettings(header, payload),
+            IpcMessageType.QueryStatus => QueryStatus(header, payload),
+            IpcMessageType.QueryTelemetry => QueryTelemetry(header, payload),
+            IpcMessageType.EmergencyStop => EmergencyStop(header, payload),
             IpcMessageType.QueryWheelCandidates => header.MinorVersion >= 1
-                ? QueryWheelCandidates(header, request.Payload)
+                ? QueryWheelCandidates(header, payload)
                 : Response(header, BrokerResult.Unsupported),
             IpcMessageType.SelectWheel => header.MinorVersion >= 1
-                ? SelectWheel(header, request.Payload)
+                ? SelectWheel(header, payload)
                 : Response(header, BrokerResult.Unsupported),
+            IpcMessageType.QueryControlSnapshot => ControlOnly(header, payload, static (service, value) =>
+                service.QuerySnapshot()),
+            IpcMessageType.QueryProfiles => ControlOnly<Guid, WheelProfileSet>(header, payload,
+                static (service, value) => service.QueryProfiles(value)),
+            IpcMessageType.RemoveWheelConfiguration => ControlOnly<Guid, BrokerResult>(header, payload,
+                static (service, value) => service.RemoveWheelConfiguration(value)),
+            IpcMessageType.SetForceTest => header.MinorVersion >= 3
+                ? ControlOnly<ForceTestRequest, BrokerResult>(header, payload,
+                    (service, value) => service.SetForceTest(sessionId, value))
+                : Response(header, BrokerResult.Unsupported),
+            IpcMessageType.ResetEmergencyStop => header.MinorVersion >= 3
+                ? ControlOnly(header, payload, static (service, value) =>
+                {
+                    RequireEmpty(value);
+                    return service.ResetEmergencyStop();
+                })
+                : Response(header, BrokerResult.Unsupported),
+            IpcMessageType.UpsertProfile => ControlOnly<UpsertProfileRequest, GameProfileInfo>(header, payload,
+                static (service, value) => service.UpsertProfile(value)),
+            IpcMessageType.DeleteProfile => ControlOnly(header, payload, static (service, value) =>
+                service.DeleteProfile(Deserialize<DeleteProfileRequest>(value))
+                    ? BrokerResult.Ok
+                    : BrokerResult.NotFound),
+            IpcMessageType.QueryRecentApplications => ControlOnly(header, payload, static (service, value) =>
+                service.QueryRecentApplications()),
+            IpcMessageType.StartInputMonitor => ControlOnly(header, payload, (service, value) =>
+            {
+                RequireEmpty(value);
+                service.StartInputMonitorAsync(sessionId, CancellationToken.None).AsTask().GetAwaiter().GetResult();
+                return BrokerResult.Ok;
+            }),
+            IpcMessageType.QueryInputSnapshot => ControlOnly(header, payload, static (service, value) =>
+            {
+                RequireEmpty(value);
+                return service.QueryInputSnapshot();
+            }),
+            IpcMessageType.StopInputMonitor => ControlOnly(header, payload, (service, value) =>
+            {
+                RequireEmpty(value);
+                service.StopInputMonitorAsync(sessionId).AsTask().GetAwaiter().GetResult();
+                return BrokerResult.Ok;
+            }),
+            IpcMessageType.QueryDiagnostics => ControlOnly(header, payload, static (service, value) =>
+            {
+                RequireEmpty(value);
+                return service.QueryDiagnostics();
+            }),
+            IpcMessageType.ShutdownBroker => Shutdown(header, payload),
+            IpcMessageType.SetWheelDefault => ControlOnly<SetWheelDefaultRequest, WheelProfileSet>(header, payload,
+                static (service, value) => service.SetWheelDefault(value)),
+            IpcMessageType.QueryDiagnosticEvents => ControlOnly<DiagnosticPageRequest, DiagnosticEventPage>(header, payload,
+                static (service, value) => service.QueryDiagnosticEvents(value)),
             _ => Response(header, BrokerResult.Unsupported),
         };
-    }
+
+    private IpcFrame ProviderOnly(IpcFrameHeader header, Func<IpcFrame> operation) =>
+        clientRole == IpcClientRole.Provider
+            ? operation()
+            : Response(header, BrokerResult.Unsupported);
 
     public void CloseAfterTransportLoss()
     {
@@ -128,7 +232,14 @@ public sealed class BrokerRequestDispatcher
         boundDevicePath = null;
         try
         {
-            _ = runtime.Invoke(() => coordinator.CloseSession(closing), TimeSpan.FromMilliseconds(250));
+            if (clientRole == IpcClientRole.Control)
+            {
+                controlService?.ReleaseControlSessionAsync(closing).AsTask().GetAwaiter().GetResult();
+            }
+            else
+            {
+                _ = runtime.Invoke(() => coordinator.CloseSession(closing), TimeSpan.FromMilliseconds(250));
+            }
         }
         catch (TimeoutException)
         {
@@ -397,7 +508,9 @@ public sealed class BrokerRequestDispatcher
         BinaryPrimitives.WriteUInt64LittleEndian(extra, status.OwnerSessionId);
         BinaryPrimitives.WriteInt32LittleEndian(extra[8..], status.SessionCount);
         BinaryPrimitives.WriteInt32LittleEndian(extra[12..], status.DownloadedEffectCount);
-        uint flags = (deviceReady() ? 1u : 0u) | (status.HasActiveEffects ? 2u : 0u);
+        uint flags = (deviceReady() && !status.EmergencyStopLatched ? 1u : 0u) |
+            (status.HasActiveEffects ? 2u : 0u) |
+            (status.EmergencyStopLatched ? 4u : 0u);
         BinaryPrimitives.WriteUInt32LittleEndian(extra[16..], flags);
         return Response(header, BrokerResult.Ok, extra);
     }
@@ -477,7 +590,16 @@ public sealed class BrokerRequestDispatcher
             return Response(header, BrokerResult.InvalidArgument);
         }
 
-        BrokerResult result = runtime.Invoke(() => coordinator.CloseSession(sessionId), TimeSpan.FromMilliseconds(250));
+        BrokerResult result;
+        if (clientRole == IpcClientRole.Control)
+        {
+            controlService?.ReleaseControlSessionAsync(sessionId).AsTask().GetAwaiter().GetResult();
+            result = BrokerResult.Ok;
+        }
+        else
+        {
+            result = runtime.Invoke(() => coordinator.CloseSession(sessionId), TimeSpan.FromMilliseconds(250));
+        }
         ulong closed = sessionId;
         sessionId = 0;
         boundDevicePath = null;
@@ -488,6 +610,74 @@ public sealed class BrokerRequestDispatcher
         payload.Length == 0
             ? Response(header, runtime.Invoke(operation, TimeSpan.FromMilliseconds(250)))
             : Response(header, BrokerResult.InvalidArgument);
+
+    private IpcFrame Shutdown(IpcFrameHeader header, byte[] payload)
+    {
+        if (clientRole != IpcClientRole.Control || controlService is null)
+        {
+            return Response(header, BrokerResult.Unsupported);
+        }
+
+        if (payload.Length != 0)
+        {
+            return Response(header, BrokerResult.InvalidArgument);
+        }
+
+        controlService.PrepareShutdown();
+        ShutdownRequested = true;
+        return Response(header, BrokerResult.Ok);
+    }
+
+    private IpcFrame ControlOnly<TResult>(
+        IpcFrameHeader header,
+        byte[] payload,
+        Func<BrokerControlService, byte[], TResult> operation)
+    {
+        if (clientRole != IpcClientRole.Control || controlService is null || header.MinorVersion < 2)
+        {
+            return Response(header, BrokerResult.Unsupported);
+        }
+
+        TResult result = operation(controlService, payload);
+        if (result is BrokerResult brokerResult)
+        {
+            return Response(header, brokerResult);
+        }
+
+        return JsonResponse(header, result);
+    }
+
+    private IpcFrame ControlOnly<TRequest, TResult>(
+        IpcFrameHeader header,
+        byte[] payload,
+        Func<BrokerControlService, TRequest, TResult> operation) =>
+        ControlOnly(header, payload, (service, value) => operation(service, Deserialize<TRequest>(value)));
+
+    private IpcFrame JsonResponse<T>(IpcFrameHeader header, T value)
+    {
+        byte[] json = JsonSerializer.SerializeToUtf8Bytes(value, ControlJson.Options);
+        if (json.Length > IpcFrameCodec.MaximumPayloadLength - 4)
+        {
+            return Response(header, BrokerResult.InternalError);
+        }
+
+        return Response(header, BrokerResult.Ok, json);
+    }
+
+    private static T Deserialize<T>(byte[] payload) =>
+        JsonSerializer.Deserialize<T>(payload, ControlJson.Options) ??
+        throw new JsonException($"A {typeof(T).Name} request is required.");
+
+    private static void RequireEmpty(byte[] payload)
+    {
+        if (payload.Length != 0)
+        {
+            throw new ArgumentException("This control request does not accept a payload.");
+        }
+    }
+
+    private static ulong AllocateControlSessionId() =>
+        (ulong)Random.Shared.NextInt64(1, long.MaxValue) | (1UL << 63);
 
     private IpcFrame Response(
         IpcFrameHeader request,

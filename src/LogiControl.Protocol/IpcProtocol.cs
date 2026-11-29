@@ -26,6 +26,27 @@ public enum IpcMessageType : ushort
     EmergencyStop = 34,
     QueryWheelCandidates = 35,
     SelectWheel = 36,
+    QueryControlSnapshot = 40,
+    QueryProfiles = 41,
+    UpsertProfile = 42,
+    DeleteProfile = 43,
+    QueryRecentApplications = 44,
+    StartInputMonitor = 45,
+    QueryInputSnapshot = 46,
+    StopInputMonitor = 47,
+    QueryDiagnostics = 48,
+    ShutdownBroker = 49,
+    SetWheelDefault = 50,
+    QueryDiagnosticEvents = 51,
+    RemoveWheelConfiguration = 52,
+    SetForceTest = 53,
+    ResetEmergencyStop = 54,
+}
+
+public enum IpcClientRole : byte
+{
+    Provider = 0,
+    Control = 1,
 }
 
 [Flags]
@@ -59,11 +80,13 @@ public readonly record struct IpcFrameHeader(
     ulong RequestId,
     ulong SessionId);
 
+public readonly record struct IpcFrame(IpcFrameHeader Header, byte[] Payload);
+
 public static class IpcFrameCodec
 {
     public const uint Magic = 0x4646434C;
     public const ushort MajorVersion = 1;
-    public const ushort MinorVersion = 1;
+    public const ushort MinorVersion = 3;
     public const int HeaderLength = 32;
     public const int MaximumFrameLength = 64 * 1024;
     public const int MaximumPayloadLength = MaximumFrameLength - HeaderLength;

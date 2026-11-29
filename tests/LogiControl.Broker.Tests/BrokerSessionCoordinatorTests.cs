@@ -191,6 +191,93 @@ public sealed class BrokerSessionCoordinatorTests
         Assert.Equal(500, coordinator.Render().SoftwareForce);
     }
 
+    [Fact]
+    public void ForceTestRampsRenewsExpiresAndStopsThroughTheRuntimeMixer()
+    {
+        var clock = new FakeClock();
+        var coordinator = new BrokerSessionCoordinator(clock);
+
+        Assert.Equal(BrokerResult.Ok, coordinator.SetForceTest(41, ForceTestDirection.Right));
+        Assert.True(coordinator.HasActiveEffects);
+        Assert.Equal(0, coordinator.Render().SoftwareForce);
+        clock.Now = BrokerSessionCoordinator.ForceTestRampMicroseconds / 2;
+        Assert.Equal(1_500, coordinator.Render().SoftwareForce);
+        clock.Now = BrokerSessionCoordinator.ForceTestRampMicroseconds;
+        Assert.Equal(BrokerSessionCoordinator.ForceTestMagnitude, coordinator.Render().SoftwareForce);
+
+        clock.Now = 300_000;
+        Assert.Equal(BrokerResult.Ok, coordinator.SetForceTest(41, ForceTestDirection.Right));
+        clock.Now = 600_000;
+        Assert.Equal(BrokerSessionCoordinator.ForceTestMagnitude, coordinator.Render().SoftwareForce);
+        clock.Now = 650_001;
+        Assert.Equal(0, coordinator.Render().SoftwareForce);
+        Assert.False(coordinator.HasActiveEffects);
+        Assert.True(coordinator.TryConsumeStopAllBarrier());
+    }
+
+    [Fact]
+    public void ProviderArrivalPreemptsForceTestAndDifferentControlCannotTakeItOver()
+    {
+        var coordinator = new BrokerSessionCoordinator(new FakeClock());
+        Assert.Equal(BrokerResult.Ok, coordinator.SetForceTest(41, ForceTestDirection.Left));
+        Assert.Equal(BrokerResult.OtherApplicationHasPriority,
+            coordinator.SetForceTest(42, ForceTestDirection.Right));
+
+        Assert.Equal(BrokerResult.Ok, coordinator.OpenSession(out _));
+
+        Assert.False(coordinator.HasActiveEffects);
+        Assert.True(coordinator.TryConsumeStopAllBarrier());
+        Assert.Equal(BrokerResult.OtherApplicationHasPriority,
+            coordinator.SetForceTest(41, ForceTestDirection.Left));
+    }
+
+    [Fact]
+    public void ForceTestStopsForAllBrokerSafetyTransitionsAndDirectionChanges()
+    {
+        foreach (Action<BrokerSessionCoordinator> stop in new Action<BrokerSessionCoordinator>[]
+        {
+            static coordinator => coordinator.StopAll(),
+            static coordinator => coordinator.DeviceRemoved(),
+            static coordinator => _ = coordinator.EmergencyStop(),
+        })
+        {
+            var coordinator = new BrokerSessionCoordinator(new FakeClock());
+            Assert.Equal(BrokerResult.Ok, coordinator.SetForceTest(9, ForceTestDirection.Left));
+            stop(coordinator);
+            Assert.False(coordinator.HasActiveEffects);
+            Assert.True(coordinator.TryConsumeStopAllBarrier());
+        }
+
+        var changed = new BrokerSessionCoordinator(new FakeClock());
+        Assert.Equal(BrokerResult.Ok, changed.SetForceTest(9, ForceTestDirection.Left));
+        Assert.Equal(BrokerResult.Ok, changed.SetForceTest(9, ForceTestDirection.Right));
+        Assert.True(changed.HasActiveEffects);
+        Assert.True(changed.TryConsumeStopAllBarrier());
+        Assert.Equal(0, changed.Render().SoftwareForce);
+    }
+
+    [Fact]
+    public void EmergencyStopLatchesUntilExplicitResetAndRejectsForceProducers()
+    {
+        var coordinator = new BrokerSessionCoordinator(new FakeClock());
+        Assert.Equal(BrokerResult.Ok, coordinator.OpenSession(out ulong session));
+        uint handle = DownloadConstant(coordinator, session);
+
+        Assert.Equal(BrokerResult.Ok, coordinator.EmergencyStop());
+
+        Assert.True(coordinator.IsEmergencyStopLatched);
+        Assert.True(coordinator.IsOutputInhibited);
+        Assert.Equal(BrokerResult.DeviceNotReady, coordinator.StartEffect(session, handle, 1, false, true));
+        Assert.Equal(BrokerResult.DeviceNotReady, coordinator.SetForceTest(9, ForceTestDirection.Left));
+        Assert.Equal(BrokerResult.DeviceNotReady, coordinator.OpenSession(out _));
+        Assert.Equal(BrokerResult.DeviceNotReady,
+            coordinator.DeviceCommand(session, DeviceForceCommand.ActuatorsOn));
+
+        Assert.Equal(BrokerResult.Ok, coordinator.ResetEmergencyStop());
+        Assert.False(coordinator.IsEmergencyStopLatched);
+        Assert.Equal(BrokerResult.Ok, coordinator.StartEffect(session, handle, 1, false, true));
+    }
+
     private static uint DownloadConstant(BrokerSessionCoordinator coordinator, ulong session)
     {
         Assert.Equal(BrokerResult.Ok, coordinator.UpsertEffect(session, 0, EffectUpdateMask.All,

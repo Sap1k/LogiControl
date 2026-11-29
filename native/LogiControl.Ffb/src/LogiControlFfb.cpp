@@ -40,6 +40,9 @@ std::atomic<long> g_locks{0};
 std::atomic<long> g_profileDrivers{0};
 
 constexpr DWORD kInvalidEffectHandle = 0;
+// Windows joystick IDs include zero. Keep the uninitialized marker outside
+// the entire DWORD domain instead of conflating joystick 0 with no device.
+constexpr std::uint64_t kUninitializedDeviceId = std::uint64_t{1} << 32;
 constexpr DWORD kFirmwareRevision = 0x1322;
 constexpr DWORD kDriverVersion = 0x00020000;
 
@@ -177,7 +180,7 @@ public:
             client_.Close();
             std::scoped_lock lock(identityMutex_);
             devicePath_.clear();
-            externalId_ = 0;
+            externalId_ = kUninitializedDeviceId;
             return S_OK;
         }
         if (initInfo == nullptr) return E_INVALIDARG;
@@ -345,7 +348,7 @@ public:
     }
 
 private:
-    bool Matches(DWORD externalId) const noexcept { return externalId_.load() == externalId && externalId != 0; }
+    bool Matches(DWORD externalId) const noexcept { return externalId_.load() == externalId; }
 
     HRESULT EnsureConnected() noexcept {
         if (client_.IsConnected()) return S_OK;
@@ -382,7 +385,7 @@ private:
     logicontrol::ipc::SemanticClient client_;
     mutable std::mutex identityMutex_;
     std::wstring devicePath_;
-    std::atomic<DWORD> externalId_{};
+    std::atomic<std::uint64_t> externalId_{kUninitializedDeviceId};
     bool profileEnabled_{};
 };
 

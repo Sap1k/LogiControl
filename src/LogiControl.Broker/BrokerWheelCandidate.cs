@@ -13,6 +13,7 @@ public readonly record struct WheelDeviceId(ulong Value)
 
 public sealed record BrokerWheelCandidate(
     WheelDeviceId DeviceId,
+    Guid ConfigurationId,
     WheelModel Model,
     string DisplayName,
     ushort VersionNumber,
@@ -20,4 +21,11 @@ public sealed record BrokerWheelCandidate(
     string DevicePath,
     BrokerDeviceLifecycleState LifecycleState,
     bool IsSelected,
-    bool IsReady);
+    bool IsReady,
+    string? DriverService = null,
+    string? DriverProvider = null,
+    string? DriverInfPath = null,
+    ushort InputReportByteLength = 0,
+    ushort OutputReportByteLength = 0,
+    ushort FeatureReportByteLength = 0,
+    bool HasIdentityConflict = false);

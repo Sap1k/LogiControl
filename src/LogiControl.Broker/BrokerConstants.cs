@@ -6,6 +6,6 @@ public static class BrokerConstants
 {
     public const string PipeName = "LogiControl.Broker.v1";
     public const ushort IpcMajorVersion = 1;
-    public const ushort IpcMinorVersion = 0;
+    public const ushort IpcMinorVersion = 3;
     public const int MaximumMessageBytes = 64 * 1024;
 }
