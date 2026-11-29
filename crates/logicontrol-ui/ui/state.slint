@@ -706,6 +706,9 @@ export global DiagnosticsState {
 
     in property <[EventRow]> events;
     in property <string> events-summary;
+    // `events` are still those of the previous filter while the page for
+    // the new one loads (shown dimmed, so the list keeps its height).
+    in property <bool> events-loading;
     in-out property <SeverityFilter> severity-filter: SeverityFilter.all;
     callback severity-filter-changed(filter: SeverityFilter);
     callback refresh();

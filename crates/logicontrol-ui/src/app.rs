@@ -832,6 +832,7 @@ fn apply(
         );
         m.events.sync(&d.events);
         g.set_events_summary(d.events_summary.clone());
+        set_if_changed!(g, get_events_loading, set_events_loading, d.events_loading);
         set_if_changed!(
             g,
             get_severity_filter,

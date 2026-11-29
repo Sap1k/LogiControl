@@ -780,6 +780,24 @@ fn unsaved_profile_guard_covers_every_exit_path() {
 }
 
 #[test]
+fn switching_the_profiles_wheel_keeps_the_page_while_the_new_set_loads() {
+    // The loading card replaced the whole page (the wheel selector included)
+    // for the duration of the request, which reset the scroll position.
+    let mut h = demo_harness();
+    go(&mut h, Page::Profiles);
+    assert_eq!(present(&h.state).profiles.content_state, ContentState::Ready);
+    h.hold_requests = true;
+    h.send(UiEvent::ProfilesWheelSelected(1));
+    assert!(!h.held().is_empty(), "the new set is requested");
+    let during = present(&h.state).profiles;
+    assert_eq!(during.content_state, ContentState::Ready);
+    assert_eq!(during.wheel_index, 1);
+    h.hold_requests = false;
+    h.release_held();
+    assert_eq!(present(&h.state).profiles.content_state, ContentState::Ready);
+}
+
+#[test]
 fn unsaved_wheel_default_guard_covers_navigation_wheel_change_and_close() {
     let mut h = demo_harness();
     go(&mut h, Page::Wheel);
@@ -1046,6 +1064,48 @@ fn severity_filter_is_passed_to_the_broker() {
             .iter()
             .all(|e| e.severity == logicontrol_ui::MessageKind::Error)
     );
+}
+
+#[test]
+fn changing_the_severity_filter_keeps_the_rows_until_the_new_page_arrives() {
+    // Emptying the list while the request is in flight collapsed the page's
+    // height, and the page lost its scroll position.
+    let mut h = demo_harness();
+    go(&mut h, Page::Diagnostics);
+    let before = present(&h.state).diagnostics;
+    assert!(before.events.len() > 1);
+    assert!(!before.events_loading);
+
+    h.hold_requests = true;
+    h.send(UiEvent::SeverityFilterChanged(SeverityFilter::ErrorsOnly));
+    let during = present(&h.state).diagnostics;
+    assert_eq!(during.events, before.events, "rows kept while loading");
+    assert!(during.events_loading);
+
+    h.hold_requests = false;
+    h.release_held();
+    let after = present(&h.state).diagnostics;
+    assert!(!after.events_loading);
+    assert!(!after.events.is_empty());
+    assert!(
+        after
+            .events
+            .iter()
+            .all(|e| e.severity == logicontrol_ui::MessageKind::Error)
+    );
+}
+
+#[test]
+fn a_failed_filter_fetch_does_not_leave_rows_of_the_previous_filter() {
+    let mut h = demo_harness();
+    go(&mut h, Page::Diagnostics);
+    assert!(!present(&h.state).diagnostics.events.is_empty());
+    h.fake
+        .fail_next(Call::DiagnosticEvents, ClientError::Timeout, 1);
+    h.send(UiEvent::SeverityFilterChanged(SeverityFilter::ErrorsOnly));
+    let view = present(&h.state).diagnostics;
+    assert!(view.events.is_empty());
+    assert!(!view.events_loading);
 }
 
 // ============================================================================

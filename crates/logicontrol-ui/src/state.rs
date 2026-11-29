@@ -478,6 +478,10 @@ pub struct Diagnostics {
     pub filter: SeverityFilter,
     pub snapshot_in_flight: Option<RequestId>,
     pub events_in_flight: Option<RequestId>,
+    /// `events` were fetched with a previous filter and the page for the
+    /// current one is in flight. They stay on screen meanwhile (dimmed), so
+    /// the list keeps its height and the page its scroll position.
+    pub events_stale: bool,
     /// Snapshot fetched for a support bundle, waiting for its events.
     pub bundle_snapshot: Option<DiagnosticSnapshot>,
     pub bundle_busy: bool,
@@ -507,6 +511,10 @@ pub struct Workspace {
     pub wheel: Option<ConfigurationId>,
     pub set: Option<WheelProfileSet>,
     pub set_loading: Option<RequestId>,
+    /// The user switched from a wheel whose set was shown to `wheel`, whose
+    /// set is loading: the Profiles page stays (with empty lists) instead of
+    /// being replaced by its loading state.
+    pub switching: bool,
     pub selected_profile: Option<Uuid>,
     pub recent: Vec<RecentApplicationInfo>,
     pub recent_search: String,

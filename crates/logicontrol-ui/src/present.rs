@@ -151,6 +151,8 @@ pub struct DiagnosticsView {
     pub events: Vec<EventRow>,
     pub events_summary: SharedString,
     pub severity_filter: SeverityFilter,
+    /// `events` belong to the previous filter; the current one is loading.
+    pub events_loading: bool,
 }
 
 #[derive(Clone, PartialEq, Debug)]
@@ -904,9 +906,13 @@ fn issue_text(kind: ErrorKind, target: FieldTarget) -> &'static str {
 
 fn profiles(s: &AppState) -> ProfilesView {
     let set = s.profile_set();
+    // Loading only for the first set. Switching wheels keeps the page (with
+    // empty lists until the new set arrives): replacing it with the loading
+    // card destroyed the page, the wheel selector included, and reset the
+    // scroll position.
     let content_state = content_base(s).unwrap_or(if s.wheels().is_empty() {
         ContentState::NoWheel
-    } else if set.is_none() {
+    } else if set.is_none() && !s.workspace.switching {
         ContentState::Loading
     } else {
         ContentState::Ready
@@ -1372,6 +1378,7 @@ fn diagnostics(s: &AppState) -> DiagnosticsView {
             page.map_or(0, |p| p.total_count as usize),
         )),
         severity_filter: severity_filter(d.filter),
+        events_loading: d.events_stale && page.is_some(),
     }
 }
 

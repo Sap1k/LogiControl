@@ -700,8 +700,16 @@ fn handle(s: &mut AppState, event: UiEvent, fx: &mut Fx) {
                 if let Some(id) = s.diagnostics.events_in_flight.take() {
                     s.pending.remove(&id);
                 }
-                s.diagnostics.events = None;
+                // Keep the old rows until the new page arrives: emptying the
+                // list would collapse the page's height while the request is
+                // in flight, and the page would lose its scroll position.
                 fetch_diagnostics(s, fx);
+                if s.diagnostics.events_in_flight.is_some() {
+                    s.diagnostics.events_stale = s.diagnostics.events.is_some();
+                } else {
+                    s.diagnostics.events = None;
+                    s.diagnostics.events_stale = false;
+                }
             }
         }
         E::DiagnosticsRefresh => fetch_diagnostics(s, fx),
@@ -1248,6 +1256,9 @@ fn teardown(s: &mut AppState, fx: &mut Fx) {
     s.input.poll_in_flight = None;
     s.diagnostics.snapshot_in_flight = None;
     s.diagnostics.events_in_flight = None;
+    if std::mem::take(&mut s.diagnostics.events_stale) {
+        s.diagnostics.events = None;
+    }
     s.diagnostics.bundle_busy = false;
     s.diagnostics.bundle_snapshot = None;
     s.export_busy = false;
@@ -1565,7 +1576,11 @@ fn completed(
             s.diagnostics.events_in_flight = None;
             if let Ok(Response::DiagnosticEvents(page)) = r {
                 s.diagnostics.events = Some(page);
+            } else if s.diagnostics.events_stale {
+                // Rows of another filter must not stay as if they matched.
+                s.diagnostics.events = None;
             }
+            s.diagnostics.events_stale = false;
         }
         (Purpose::BundleDiagnostics { include_private }, r) => match r {
             Ok(Response::Diagnostics(snapshot)) => {
@@ -1728,6 +1743,7 @@ fn clear_workspace(s: &mut AppState) {
     }
     s.workspace.wheel = None;
     s.workspace.set = None;
+    s.workspace.switching = false;
     s.workspace.selected_profile = None;
     s.wheel_editor = WheelDefaultEditor::default();
     s.profile_editor = None;
@@ -1796,6 +1812,7 @@ fn install_set(s: &mut AppState, set: WheelProfileSet) {
     let wheel = set.wheel_configuration_id;
     let default = set.default_settings;
     s.workspace.set = Some(set);
+    s.workspace.switching = false;
 
     let same_wheel = s.wheel_editor.wheel == Some(wheel);
     if !same_wheel || !s.wheel_editor.is_dirty() {
@@ -2178,8 +2195,10 @@ fn run(s: &mut AppState, next: Continuation, fx: &mut Fx) {
             }
         }
         Continuation::EditWheel(id) => {
+            let had_set = s.workspace.set.is_some();
             clear_workspace(s);
             s.workspace.wheel = Some(id);
+            s.workspace.switching = had_set;
             load_profiles(s, fx);
         }
         Continuation::SelectProfile(id) => {

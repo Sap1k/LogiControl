@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { Button, CheckBox } from "std-widgets.slint";
-import { Theme, Icons } from "../theme.slint";
+import { Theme, Icons, Easing } from "../theme.slint";
 import { AppState, DiagnosticsState, EventRow, MessageKind, SeverityFilter } from "../state.slint";
 import { PageScaffold } from "../components/page-scaffold.slint";
 import { PageHeader } from "../components/page-header.slint";
 import { Card } from "../components/card.slint";
 import { Segmented } from "../components/segmented.slint";
 import { DefinitionList, HeaderCell } from "../components/table.slint";
-import { Icon, KindGlyphs, SecondaryText, StrongText, CaptionText, Expander, Divider } from "../components/primitives.slint";
+import { Icon, KindGlyphs, SecondaryText, StrongText, CaptionText, Expander, Divider, BusyRing } from "../components/primitives.slint";
 
 export component DiagnosticsPage inherits PageScaffold {
     PageHeader {
@@ -82,6 +82,10 @@ export component DiagnosticsPage inherits PageScaffold {
                 horizontal-stretch: 1;
                 StrongText { text: @tr("Show"); }
             }
+            VerticalLayout {
+                alignment: center;
+                if DiagnosticsState.events-loading : BusyRing { label: @tr("Loading events"); }
+            }
             Segmented {
                 label: @tr("Severity filter");
                 options: [@tr("All"), @tr("Warnings and errors"), @tr("Errors")];
@@ -95,10 +99,14 @@ export component DiagnosticsPage inherits PageScaffold {
             text: @tr("No events match this filter.");
         }
         // One grid: time, severity and area columns line up across events;
-        // the message takes the rest and wraps.
+        // the message takes the rest and wraps. Rows are synchronised by key
+        // (never rebuilt), and while a new filter loads the previous rows stay
+        // (dimmed), so the page's height and scroll position hold.
         if DiagnosticsState.events.length > 0 : GridLayout {
             spacing-horizontal: Theme.space-l;
             spacing-vertical: Theme.space-s;
+            opacity: DiagnosticsState.events-loading ? 0.5 : 1;
+            animate opacity { duration: Theme.motion-fast; easing: Easing.standard; }
             Row {
                 HeaderCell { text: @tr("Time"); }
                 HeaderCell { text: @tr("Severity"); }
