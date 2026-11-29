@@ -62,6 +62,24 @@ a byte below `0x80`), and the soft stop's boundary force sign is flipped so
 that it still pushes back towards centre. The correction is
 automated-test-only until the re-checks below are observed.
 
+Cross-check against new-lg4ff (`hid-lg4ff.c` at the pinned commit): the
+driver encodes the mixed level as `0x80 + level/256`, with no negation, and a
+constant effect with a positive level and direction `0x4000` (the direction
+Linux documents as "left") mixes to a positive level. So new-lg4ff sends a
+byte above `0x80` for a leftward force. That agrees with the observation
+above (a byte below `0x80` turned the wheel right) and with the corrected
+encoding. new-lg4ff states nothing about which side is which in words, so
+this is a consistency check, not independent proof.
+
+The same reading showed that new-lg4ff does not use an effect's direction
+for conditions (spring, damper, friction, inertia). The engine used to
+multiply a condition's coefficients by the signed direction, so a spring
+given a negative direction pushed away from centre. It now scales by the
+direction's magnitude only. Its left/right coefficient order, dead-band
+edges and centre offset match new-lg4ff (`k1` = negative/left side, `k2` =
+positive/right side, edges at centre minus and plus half the dead band, no
+mirroring). Automated-test-only.
+
 ## Deferred hardware-validation list (Rust implementation)
 
 Each item is a concrete check and what to observe. Mark an item done only

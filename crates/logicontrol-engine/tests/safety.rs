@@ -611,8 +611,10 @@ fn condition_preparation_uses_the_class_gain_for_each_kind() {
         engine.start(us(0), handle, 1, false, true).unwrap();
         let parameters = engine.pop_condition_change().unwrap().parameters.unwrap();
         assert_eq!(parameters.kind, kind);
-        assert_eq!(parameters.positive_coefficient, -5_000);
-        assert_eq!(parameters.negative_coefficient, 5_000);
+        // The direction scales by its magnitude only: the coefficients keep
+        // their own signs (the first implementation flipped them here).
+        assert_eq!(parameters.positive_coefficient, 5_000);
+        assert_eq!(parameters.negative_coefficient, -5_000);
         assert_eq!(parameters.positive_saturation, 5_000 * class_gain / 10_000);
     }
 }

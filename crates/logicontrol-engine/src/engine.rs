@@ -828,9 +828,16 @@ impl EffectEngine {
         self.condition_queue.push(change);
     }
 
-    /// Scales condition parameters by direction, effect gain, game gain, master
-    /// gain (signed, into the coefficients) and the per-class gain (into the
-    /// saturations), exactly as the legacy `PrepareConditionDefinition`.
+    /// Scales condition parameters by the effect gain, game gain and master
+    /// gain (into the coefficients) and additionally by the per-class gain
+    /// (into the saturations).
+    ///
+    /// The effect's direction contributes only its magnitude. A condition
+    /// acts along the steering axis whatever direction the game supplies, so
+    /// a negative direction must not flip the coefficient signs: that would
+    /// turn a centring spring into one that pushes away from centre. The
+    /// first implementation did flip them; new-lg4ff, the reference for the
+    /// wheel protocol, does not use the direction for conditions at all.
     fn prepare_condition(
         &self,
         common: &EffectCommon,
@@ -847,13 +854,12 @@ impl EffectEngine {
         signed_gain = scale(signed_gain, self.settings.master_gain);
         let response_gain = signed_gain.unsigned_abs() as i32;
         let saturation_gain = scale(i64::from(response_gain), class_gain) as i32;
-        let signed_gain = signed_gain as i32;
         ConditionParameters {
             kind: condition.kind,
             offset: condition.offset,
-            positive_coefficient: scale(i64::from(condition.positive_coefficient), signed_gain)
+            positive_coefficient: scale(i64::from(condition.positive_coefficient), response_gain)
                 as i32,
-            negative_coefficient: scale(i64::from(condition.negative_coefficient), signed_gain)
+            negative_coefficient: scale(i64::from(condition.negative_coefficient), response_gain)
                 as i32,
             positive_saturation: scale(i64::from(condition.positive_saturation), saturation_gain)
                 as i32,

@@ -624,3 +624,63 @@ fn fix_12_condition_changes_coalesce_per_slot_and_keep_stop_before_start() {
         ]
     );
 }
+
+// ---- Condition direction ------------------------------------------------------
+
+/// A game may hand a condition effect a negative direction. The spring must
+/// stay a centring spring: its coefficients keep their signs, and only the
+/// direction's magnitude scales them (new-lg4ff ignores the direction of
+/// conditions altogether). The first implementation multiplied the
+/// coefficients by the signed direction, which made the spring push away
+/// from centre.
+#[test]
+fn a_negative_direction_does_not_turn_a_spring_into_a_repelling_one() {
+    use logicontrol_common::Micros;
+    use logicontrol_engine::{ConditionChangeKind, EffectEngine};
+    use logicontrol_protocol::{
+        ConditionKind, ConditionParameters, EffectCommon, EffectDefinition, EffectParameters,
+    };
+
+    let spring = |direction: i32| EffectDefinition {
+        common: EffectCommon {
+            duration_us: EffectCommon::INFINITE_DURATION,
+            start_delay_us: 0,
+            sample_period_us: 0,
+            gain: 10_000,
+            direction,
+            envelope: None,
+            axis: 0,
+        },
+        parameters: EffectParameters::Condition(ConditionParameters {
+            kind: ConditionKind::Spring,
+            offset: 0,
+            positive_coefficient: 6_000,
+            negative_coefficient: 4_000,
+            positive_saturation: 10_000,
+            negative_saturation: 10_000,
+            dead_band: 0,
+        }),
+    };
+
+    let prepared = |direction: i32| {
+        let mut engine = EffectEngine::new();
+        let handle = engine.upsert(0, spring(direction), false).expect("upsert");
+        engine
+            .start(Micros(0), handle, 1, false, false)
+            .expect("start");
+        engine.render(Micros(0));
+        let change = engine.pop_condition_change().expect("a condition change");
+        assert_eq!(change.change, ConditionChangeKind::Start);
+        change.parameters.expect("start carries parameters")
+    };
+
+    let forward = prepared(10_000);
+    let reversed = prepared(-10_000);
+    assert_eq!(forward.positive_coefficient, 6_000);
+    assert_eq!(forward.negative_coefficient, 4_000);
+    assert_eq!(reversed, forward, "the direction's sign must not matter");
+
+    // Half the direction magnitude halves the response, whatever its sign.
+    assert_eq!(prepared(-5_000).positive_coefficient, 3_000);
+    assert_eq!(prepared(5_000).positive_coefficient, 3_000);
+}

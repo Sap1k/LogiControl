@@ -475,6 +475,10 @@ impl ClassicWheelProtocol {
 /// right (hardware observation, 2026-11-29). The byte produced for `m` is the
 /// legacy byte for `-m`; rounding half away from zero is odd-symmetric, so
 /// the mirror is exact.
+///
+/// This agrees with new-lg4ff: it sends `0x80 + level/256` and mixes a
+/// Linux "left" effect (direction `0x4000`) to a positive level, i.e. a byte
+/// above `0x80` pulls left, as it does here for a negative force.
 fn translate_signed_magnitude(magnitude: i32) -> u8 {
     let clamped = magnitude.clamp(-10_000, 10_000);
     // `f64::round` rounds half away from zero, matching the legacy call.
