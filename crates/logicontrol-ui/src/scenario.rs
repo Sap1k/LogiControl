@@ -15,6 +15,10 @@ use crate::app::{App, Backend, MockHost, StubHost};
 use crate::document;
 use crate::fake::{FakeBroker, FakeWheel, demo};
 use crate::prefs::{Preferences, ThemeMode};
+use crate::provider::{
+    ArchitectureLine, ProviderInfo, ProviderState, SetupAction, SetupExit, SetupOutcome,
+    SetupReport, WheelLine,
+};
 use crate::reduce::{HostEvent, PickOutcome, Startup, UiEvent};
 use crate::state::{LaunchFailure, Page};
 use crate::{MainWindow, strings};
@@ -40,6 +44,18 @@ pub enum Scenario {
     ImportPreview,
     /// Emergency Stop latched, with the reset confirmation open.
     ConfirmDialog,
+    /// Just unzipped: the force-feedback provider is not installed.
+    FirstRun,
+    /// First run with the install confirmation open.
+    InstallConfirm,
+    /// The user declined the Windows permission prompt during install.
+    SetupDeclined,
+    /// The provider is registered from a folder that moved: Repair.
+    ProviderRepair,
+    /// Another provider is registered for the wheels: Replace.
+    ProviderForeign,
+    /// The provider status could not be read: Retry.
+    ProviderUnknown,
 }
 
 /// How a launched scenario executes requests.
@@ -55,7 +71,7 @@ pub enum Execution {
 pub const DEMO_NOW: OffsetDateTime = time::macros::datetime!(2026-11-28 14:45:00 UTC);
 
 impl Scenario {
-    pub const ALL: [Scenario; 10] = [
+    pub const ALL: [Scenario; 16] = [
         Scenario::Ready,
         Scenario::DrivingForcePro,
         Scenario::BrokerStopped,
@@ -66,6 +82,12 @@ impl Scenario {
         Scenario::Conflict,
         Scenario::ImportPreview,
         Scenario::ConfirmDialog,
+        Scenario::FirstRun,
+        Scenario::InstallConfirm,
+        Scenario::SetupDeclined,
+        Scenario::ProviderRepair,
+        Scenario::ProviderForeign,
+        Scenario::ProviderUnknown,
     ];
 
     pub const fn name(self) -> &'static str {
@@ -80,11 +102,45 @@ impl Scenario {
             Scenario::Conflict => "conflict",
             Scenario::ImportPreview => "import-preview",
             Scenario::ConfirmDialog => "confirm",
+            Scenario::FirstRun => "first-run",
+            Scenario::InstallConfirm => "install-confirm",
+            Scenario::SetupDeclined => "setup-declined",
+            Scenario::ProviderRepair => "provider-repair",
+            Scenario::ProviderForeign => "provider-foreign",
+            Scenario::ProviderUnknown => "provider-unknown",
         }
     }
 
     pub fn parse(name: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|s| s.name() == name)
+    }
+
+    /// What the simulated provider status reader reports.
+    pub fn provider(self) -> ProviderInfo {
+        match self {
+            Scenario::FirstRun | Scenario::InstallConfirm | Scenario::SetupDeclined => {
+                demo_provider(ProviderState::NotInstalled)
+            }
+            Scenario::ProviderRepair => demo_provider(ProviderState::NeedsRepair),
+            Scenario::ProviderForeign => demo_provider(ProviderState::ForeignProvider),
+            Scenario::ProviderUnknown => demo_provider(ProviderState::Unknown),
+            _ => demo_provider(ProviderState::Installed),
+        }
+    }
+
+    /// How a simulated setup run ends.
+    pub fn setup_outcome(self) -> SetupOutcome {
+        match self {
+            Scenario::SetupDeclined => SetupOutcome::Declined,
+            _ => SetupOutcome::Finished(SetupReport {
+                exit: SetupExit::Success,
+                summary: "Registered the LogiControl force-feedback provider.".into(),
+                messages: vec![
+                    "64-bit and 32-bit games can now use the provider.".into(),
+                    "Games that are already running pick it up after they restart.".into(),
+                ],
+            }),
+        }
     }
 
     /// The simulated broker for this scenario.
@@ -212,6 +268,8 @@ pub fn launch(
     let host = MockHost {
         broker: fake.clone(),
         stub: StubHost,
+        provider: scenario.provider(),
+        setup: scenario.setup_outcome(),
         executable,
         import: PickOutcome::ImportFile {
             file_name: "logicontrol-profiles-driving-force-gt.json".into(),
@@ -256,7 +314,96 @@ fn script(app: &App, scenario: Scenario, page: Page) {
             }
         }
         Scenario::ConfirmDialog => app.dispatch(UiEvent::ResetEmergencyStopRequested),
+        Scenario::InstallConfirm => app.dispatch(UiEvent::ProviderAction(SetupAction::Install)),
+        Scenario::SetupDeclined => {
+            app.dispatch(UiEvent::ProviderAction(SetupAction::Install));
+            let token = app.state().confirm.as_ref().map(|c| c.token.clone());
+            if let Some(token) = token {
+                app.dispatch(UiEvent::ConfirmAccepted(token));
+            }
+        }
+        Scenario::ProviderRepair | Scenario::ProviderUnknown => {
+            app.dispatch(UiEvent::ProviderDetailsExpanded(true));
+        }
         _ => {}
+    }
+}
+
+/// A provider report like the one `logicontrol-setup` writes for `state`.
+pub fn demo_provider(state: ProviderState) -> ProviderInfo {
+    let ready = state == ProviderState::Installed;
+    let folder = r"C:\Users\Example\Downloads\LogiControl";
+    let architectures = if state == ProviderState::Unknown {
+        Vec::new()
+    } else {
+        vec![
+            ArchitectureLine {
+                bits: 64,
+                ready,
+                summary: format!("64-bit games: ready (using {folder}\\LogiControl.Ffb.x64.dll)."),
+            },
+            ArchitectureLine {
+                bits: 32,
+                ready,
+                summary: format!("32-bit games: ready (using {folder}\\LogiControl.Ffb.x86.dll)."),
+            },
+        ]
+    };
+    let wheels = if state == ProviderState::Unknown {
+        Vec::new()
+    } else {
+        [
+            ("Driving Force Pro", "C298"),
+            ("G25", "C299"),
+            ("Driving Force GT", "C29A"),
+            ("G27", "C29B"),
+        ]
+        .into_iter()
+        .map(|(model, pid)| WheelLine {
+            model: model.into(),
+            product_id: pid.into(),
+            ready,
+        })
+        .collect()
+    };
+    let (summary, details, foreign) = match state {
+        ProviderState::NotInstalled => (
+            "The LogiControl force-feedback provider is not installed.".to_owned(),
+            Vec::new(),
+            Vec::new(),
+        ),
+        ProviderState::Installed => (
+            "The LogiControl force-feedback provider is installed for 64-bit and 32-bit games and all four wheel modes.".to_owned(),
+            Vec::new(),
+            Vec::new(),
+        ),
+        ProviderState::NeedsRepair => (
+            "The LogiControl force-feedback provider is installed but needs repair.".to_owned(),
+            vec![format!(
+                r"The x64 provider is registered at C:\Tools\LogiControl\LogiControl.Ffb.x64.dll, but this copy of LogiControl has it at {folder}\LogiControl.Ffb.x64.dll (the app folder was probably moved or updated)."
+            )],
+            Vec::new(),
+        ),
+        ProviderState::ForeignProvider => (
+            "Another force-feedback registration is in the way; installing LogiControl's provider will replace it after you confirm, and uninstalling puts it back.".to_owned(),
+            Vec::new(),
+            vec![
+                "Force feedback for the Driving Force GT (all users) is currently handled by another provider (CLSID {A1B2C3D4-0000-4000-8000-123456789ABC}). Installing replaces it after you agree; it is backed up first and put back on uninstall.".to_owned(),
+            ],
+        ),
+        ProviderState::Unknown => (
+            "LogiControl cannot tell whether the force-feedback provider is installed, because the registry could not be read.".to_owned(),
+            vec!["Access is denied. (os error 5)".to_owned()],
+            Vec::new(),
+        ),
+    };
+    ProviderInfo {
+        state,
+        summary,
+        details,
+        architectures,
+        wheels,
+        foreign,
     }
 }
 

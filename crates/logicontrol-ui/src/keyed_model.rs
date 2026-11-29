@@ -38,7 +38,8 @@ keyed_by_field!(
     crate::ImportEntryRow,
     crate::AxisRow,
     crate::EventRow,
-    crate::InfoMessage
+    crate::InfoMessage,
+    crate::ProviderLine
 );
 
 impl Keyed for crate::ButtonTile {

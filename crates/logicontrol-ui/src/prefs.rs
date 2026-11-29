@@ -68,6 +68,9 @@ pub struct Preferences {
     pub nav_collapsed: bool,
     /// "Advanced" expander of the tuning editors.
     pub advanced_expanded: bool,
+    /// Start the broker with the experimental soft stop (`--enable-soft-stop`).
+    /// Off by default: not verified on hardware.
+    pub enable_soft_stop: bool,
 }
 
 impl Default for Preferences {
@@ -81,6 +84,7 @@ impl Default for Preferences {
             window: WindowPlacement::default(),
             nav_collapsed: false,
             advanced_expanded: false,
+            enable_soft_stop: false,
         }
     }
 }
@@ -117,6 +121,7 @@ impl Preferences {
             window,
             nav_collapsed: field(&map, "navCollapsed", d.nav_collapsed),
             advanced_expanded: field(&map, "advancedExpanded", d.advanced_expanded),
+            enable_soft_stop: field(&map, "enableSoftStop", d.enable_soft_stop),
         }
     }
 
@@ -148,6 +153,7 @@ mod tests {
             },
             nav_collapsed: true,
             advanced_expanded: true,
+            enable_soft_stop: true,
             ..Preferences::default()
         };
         assert_eq!(Preferences::from_json(&prefs.to_json()), prefs);
@@ -179,6 +185,7 @@ mod tests {
             "window",
             "navCollapsed",
             "advancedExpanded",
+            "enableSoftStop",
         ] {
             assert!(json.get(key).is_some(), "{key}");
         }

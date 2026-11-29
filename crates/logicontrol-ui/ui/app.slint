@@ -14,8 +14,9 @@ import {
     InfoMessage, ConfirmRequest, DetailRow, LaunchFailure, SessionInfo,
     WheelRow, TuningValues, TuningLimits, EditorStatus, ProfileRow,
     ProfileEditor, RecentAppRow, ImportEntryRow, ImportPreview, AxisRow,
-    ButtonTile, EventRow, ParsedNumber,
+    ButtonTile, EventRow, ParsedNumber, ProviderState, ProviderStatus, ProviderLine,
 } from "state.slint";
+import { AppTray } from "tray.slint";
 import { NavRail } from "components/nav-rail.slint";
 import { InfoBar } from "components/info-bar.slint";
 import { ConfirmDialog } from "components/confirm-dialog.slint";
@@ -36,7 +37,8 @@ export {
     InfoMessage, ConfirmRequest, DetailRow, LaunchFailure, SessionInfo,
     WheelRow, TuningValues, TuningLimits, EditorStatus, ProfileRow,
     ProfileEditor, RecentAppRow, ImportEntryRow, ImportPreview, AxisRow,
-    ButtonTile, EventRow, ParsedNumber,
+    ButtonTile, EventRow, ParsedNumber, ProviderState, ProviderStatus, ProviderLine,
+    AppTray,
 }
 
 component HeaderBar inherits Rectangle {
@@ -110,6 +112,7 @@ component HeaderBar inherits Rectangle {
 
 export component MainWindow inherits Window {
     title: @tr("LogiControl");
+    icon: AppState.app-icon;
     preferred-width: 1120px;
     preferred-height: 780px;
     min-width: 820px;

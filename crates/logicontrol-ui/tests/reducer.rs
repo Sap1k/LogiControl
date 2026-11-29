@@ -212,7 +212,7 @@ fn launch_failure_is_its_own_state_with_retry() {
         "0xC0000135"
     );
     h.send(UiEvent::RetryLaunch);
-    assert!(h.host.contains(&Effect::LaunchBroker));
+    assert!(h.host.contains(&Effect::LaunchBroker { soft_stop: false }));
     assert_eq!(h.state.connection, Connection::Connecting);
     h.fake.set_running(true);
     h.send(UiEvent::Host(HostEvent::BrokerStarted {

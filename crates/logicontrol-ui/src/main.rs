@@ -3,186 +3,215 @@
 //! The LogiControl control panel. A broker client; it never opens HID devices.
 //!
 //! ```text
-//! logicontrol-ui [--mock [--scenario NAME]] [--page NAME] [--theme system|light|dark]
+//! LogiControl [--tray] [--fake-hid] [--mock [--scenario NAME]] [--page NAME] [--theme system|light|dark]
+//! LogiControl --version | --help
 //! ```
 //!
-//! `--mock` runs the full state machine against a simulated broker. Without
-//! it the window shows the "broker stopped" state: connecting to a real
-//! broker arrives in the next work package.
+//! Without `--mock` it connects to the real broker over the control pipe
+//! (starting one when none runs), with the tray icon, single instance,
+//! preferences and the provider setup flow. `--mock` runs the full state
+//! machine against a simulated broker and touches nothing real.
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use std::rc::Rc;
+use std::time::Duration;
 
-use logicontrol_ui::app::{App, Backend, StubHost};
-use logicontrol_ui::fake::NoBroker;
-use logicontrol_ui::prefs::{Preferences, ThemeMode};
+use logicontrol_ui::app::{App, Backend};
+use logicontrol_ui::cli::{self, Command, Options};
+use logicontrol_ui::host::placement;
+use logicontrol_ui::host::prefs_store::{self, PrefsStore};
+use logicontrol_ui::host::shell::{self, Acquire, SingleInstance};
+use logicontrol_ui::host::{HostConfig, RealHost, window};
+use logicontrol_ui::prefs::ThemeMode;
 use logicontrol_ui::reduce::{Startup, UiEvent};
-use logicontrol_ui::scenario::{self, Execution, Scenario};
-use logicontrol_ui::state::Page;
-use logicontrol_ui::{MainWindow, strings};
+use logicontrol_ui::scenario::{self, Execution};
+use logicontrol_ui::{AppState, AppTray, MainWindow, Theme, connection};
 use slint::ComponentHandle;
 use time::{OffsetDateTime, UtcOffset};
 
-#[derive(Debug, PartialEq)]
-struct Options {
-    mock: bool,
-    scenario: Scenario,
-    page: Page,
-    theme: ThemeMode,
-}
-
-fn parse_page(name: &str) -> Option<Page> {
-    Some(match name {
-        "overview" => Page::Overview,
-        "wheel" => Page::Wheel,
-        "profiles" => Page::Profiles,
-        "input-test" => Page::InputTest,
-        "diagnostics" => Page::Diagnostics,
-        "settings" => Page::Settings,
-        _ => return None,
-    })
-}
-
-fn parse_theme(name: &str) -> Option<ThemeMode> {
-    Some(match name {
-        "system" => ThemeMode::System,
-        "light" => ThemeMode::Light,
-        "dark" => ThemeMode::Dark,
-        _ => return None,
-    })
-}
-
-fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Options, String> {
-    let mut options = Options {
-        mock: false,
-        scenario: Scenario::Ready,
-        page: Page::Overview,
-        theme: ThemeMode::System,
-    };
-    let mut args = args.into_iter();
-    while let Some(arg) = args.next() {
-        let mut value = |name: &str| args.next().ok_or_else(|| format!("{name} needs a value"));
-        match arg.as_str() {
-            "--mock" => options.mock = true,
-            "--scenario" => {
-                let v = value("--scenario")?;
-                options.scenario =
-                    Scenario::parse(&v).ok_or_else(|| format!("unknown scenario '{v}'"))?;
-            }
-            "--page" => {
-                let v = value("--page")?;
-                options.page = parse_page(&v).ok_or_else(|| format!("unknown page '{v}'"))?;
-            }
-            "--theme" => {
-                let v = value("--theme")?;
-                options.theme = parse_theme(&v).ok_or_else(|| format!("unknown theme '{v}'"))?;
-            }
-            other => return Err(format!("unknown argument '{other}'")),
-        }
-    }
-    Ok(options)
-}
-
-fn usage() -> String {
-    let scenarios: Vec<&str> = Scenario::ALL.iter().map(|s| s.name()).collect();
-    format!(
-        "usage: logicontrol-ui [--mock [--scenario NAME]] [--page NAME] [--theme system|light|dark]\n\
-         scenarios: {}\n\
-         pages: overview, wheel, profiles, input-test, diagnostics, settings\n\
-         --mock runs against a simulated broker; without it no broker can be reached in this build.",
-        scenarios.join(", ")
-    )
-}
-
-fn run(options: &Options) -> Result<(), Box<dyn std::error::Error>> {
+fn run_mock(options: &Options) -> Result<(), Box<dyn std::error::Error>> {
     let ui = MainWindow::new()?;
     let (w, h) = logicontrol_ui::DEFAULT_SIZE;
     ui.window().set_size(slint::LogicalSize::new(w, h));
-    let _app: App = if options.mock {
-        scenario::launch(
-            &ui,
-            options.scenario,
-            options.page,
-            options.theme,
-            Execution::Threaded,
-        )?
-        .0
-    } else {
-        let app = App::new(
-            &ui,
-            Backend::Threaded {
-                main: Box::new(|| Box::new(NoBroker)),
-                safety: Box::new(|| Box::new(NoBroker)),
-            },
-            Box::new(StubHost),
-            Rc::new(OffsetDateTime::now_utc),
-        )?;
-        app.start(Startup {
-            now: OffsetDateTime::now_utc(),
-            utc_offset: UtcOffset::current_local_offset().unwrap_or(UtcOffset::UTC),
-            user_name: std::env::var("USERNAME").unwrap_or_default(),
-            preferences: Preferences {
-                theme_mode: options.theme,
-                ..Preferences::default()
-            },
-            window_visible: true,
-            launch_at_sign_in: false,
-            auto_launch: false,
-            note: Some(strings::BUILD_NOTE_NO_BROKER.to_owned()),
-        });
-        app.dispatch(UiEvent::Navigate(options.page));
-        app
-    };
+    let (_app, _fake) = scenario::launch(
+        &ui,
+        options.scenario,
+        options.page,
+        options.theme.unwrap_or(ThemeMode::System),
+        Execution::Threaded,
+    )?;
     ui.run()?;
     Ok(())
 }
 
+fn image(pixels: Option<logicontrol_ui::icons::IconPixels>) -> slint::Image {
+    pixels.and_then(|p| p.to_image()).unwrap_or_default()
+}
+
+fn run(options: &Options) -> Result<(), Box<dyn std::error::Error>> {
+    let instance = logicontrol_ipc::InstanceName::from_env()?.map(|i| i.as_str().to_owned());
+
+    // Single instance: a second launch activates the first and exits.
+    let sid = logicontrol_ipc::UserSid::current()?.to_string_sid()?;
+    let (mutex_name, event_name) = shell::instance_names(&sid, instance.as_deref());
+    let single = match SingleInstance::acquire(&mutex_name, &event_name)? {
+        Acquire::First(single) => single,
+        Acquire::Signalled => return Ok(()),
+    };
+
+    let exe_path = std::env::current_exe()?;
+    let exe_dir = exe_path
+        .parent()
+        .map(std::path::Path::to_path_buf)
+        .unwrap_or_default();
+    let store = PrefsStore::new(prefs_store::default_dir()?);
+    let mut preferences = store.load();
+    if let Some(theme) = options.theme {
+        preferences.theme_mode = theme;
+    }
+
+    let ui = MainWindow::new()?;
+    let (w, h) = logicontrol_ui::DEFAULT_SIZE;
+    ui.window().set_size(slint::LogicalSize::new(w, h));
+    if let Some(rect) =
+        placement::restore(&preferences.window, &placement::work_areas(), (820, 560))
+    {
+        ui.window()
+            .set_position(slint::PhysicalPosition::new(rect.x, rect.y));
+        ui.window()
+            .set_size(slint::PhysicalSize::new(rect.width, rect.height));
+    }
+
+    let host = RealHost::new(
+        HostConfig {
+            exe_dir,
+            temp_dir: std::env::temp_dir(),
+            instance: instance.clone(),
+            fake_hid: options.fake_hid,
+            broker_override: std::env::var_os(logicontrol_ui::host::broker::BROKER_PATH_ENV),
+            prefs: store,
+        },
+        ui.as_weak(),
+        logicontrol_ui::app::ui_sink(),
+        preferences.clone(),
+        &exe_path,
+    )?;
+    host.read_sign_in();
+    let (main, safety) = connection::pipe_factories(instance);
+    let app = App::new(
+        &ui,
+        Backend::Threaded { main, safety },
+        Box::new(host),
+        Rc::new(OffsetDateTime::now_utc),
+    )?;
+    app.set_icon_source(Box::new(shell::IconWorker::spawn()?));
+    window::install(&ui, &app, preferences.window);
+
+    // Window icon and high contrast (re-checked every few seconds).
+    let scale = ui.window().scale_factor();
+    ui.global::<AppState>()
+        .set_app_icon(image(shell::app_icon((32.0 * scale).round() as u32)));
+    ui.global::<Theme>()
+        .set_high_contrast(shell::high_contrast());
+    let contrast_timer = slint::Timer::default();
+    {
+        let weak = ui.as_weak();
+        contrast_timer.start(
+            slint::TimerMode::Repeated,
+            Duration::from_secs(3),
+            move || {
+                if let Some(ui) = weak.upgrade() {
+                    let on = shell::high_contrast();
+                    let theme = ui.global::<Theme>();
+                    if theme.get_high_contrast() != on {
+                        theme.set_high_contrast(on);
+                    }
+                }
+            },
+        );
+    }
+
+    // Notification-area icon.
+    let open: Rc<dyn Fn()> = {
+        let dispatch = app.dispatcher();
+        Rc::new(move || dispatch(UiEvent::ShowRequested))
+    };
+    let tray = AppTray::new()?;
+    tray.set_icon_image(image(shell::app_icon(shell::small_icon_size())));
+    app.attach_tray(tray.clone_strong(), open);
+    tray.show()?;
+
+    // A second launch asks this one to show its window.
+    let sink = logicontrol_ui::app::ui_sink();
+    single.watch(move || sink(UiEvent::ShowRequested))?;
+
+    app.start(Startup {
+        now: OffsetDateTime::now_utc(),
+        utc_offset: UtcOffset::current_local_offset().unwrap_or(UtcOffset::UTC),
+        user_name: std::env::var("USERNAME").unwrap_or_default(),
+        preferences: preferences.clone(),
+        window_visible: !options.tray,
+        launch_at_sign_in: false,
+        auto_launch: true,
+        note: None,
+    });
+    app.dispatch(UiEvent::Navigate(options.page));
+    if !options.tray {
+        ui.show()?;
+        if preferences.window.maximized {
+            ui.window().set_maximized(true);
+        }
+    }
+
+    // Started hidden but no tray icon appeared: show the window minimised
+    // so LogiControl is never unreachable.
+    let tray_check = slint::Timer::default();
+    if options.tray {
+        let weak = ui.as_weak();
+        let dispatch = app.dispatcher();
+        tray_check.start(
+            slint::TimerMode::SingleShot,
+            Duration::from_secs(3),
+            move || {
+                if let Some(ui) = weak.upgrade()
+                    && !shell::tray_registered()
+                {
+                    dispatch(UiEvent::ShowRequested);
+                    window::minimize(&ui);
+                }
+            },
+        );
+    }
+
+    slint::run_event_loop_until_quit()?;
+    drop(tray);
+    drop(single);
+    Ok(())
+}
+
 fn main() {
-    let options = match parse_args(std::env::args().skip(1)) {
-        Ok(options) => options,
+    let command = match cli::parse(std::env::args().skip(1)) {
+        Ok(command) => command,
         Err(error) => {
-            eprintln!("{error}\n{}", usage());
+            cli::print(&format!("{error}\n\n{}", cli::help_text()), true);
             std::process::exit(2);
         }
     };
-    if let Err(error) = run(&options) {
-        eprintln!("logicontrol-ui: {error}");
+    let result = match command {
+        Command::Version => {
+            cli::print(&cli::version_text(), false);
+            return;
+        }
+        Command::Help => {
+            cli::print(&cli::help_text(), false);
+            return;
+        }
+        Command::Run(options) if options.mock => run_mock(&options),
+        Command::Run(options) => run(&options),
+    };
+    if let Err(error) = result {
+        cli::print(&format!("LogiControl: {error}"), true);
         std::process::exit(1);
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn args(list: &[&str]) -> Vec<String> {
-        list.iter().map(|s| (*s).to_owned()).collect()
-    }
-
-    #[test]
-    fn parses_mock_options() {
-        let options = parse_args(args(&[
-            "--mock",
-            "--scenario",
-            "dfp",
-            "--page",
-            "wheel",
-            "--theme",
-            "dark",
-        ]))
-        .unwrap();
-        assert!(options.mock);
-        assert_eq!(options.scenario, Scenario::DrivingForcePro);
-        assert_eq!(options.page, Page::Wheel);
-        assert_eq!(options.theme, ThemeMode::Dark);
-    }
-
-    #[test]
-    fn rejects_unknown_input() {
-        assert!(parse_args(args(&["--bogus"])).is_err());
-        assert!(parse_args(args(&["--page"])).is_err());
-        assert!(parse_args(args(&["--page", "nope"])).is_err());
-        assert!(!parse_args(Vec::new()).unwrap().mock);
     }
 }

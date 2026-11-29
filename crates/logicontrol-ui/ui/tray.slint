@@ -1,0 +1,73 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+// The notification-area icon (Slint's SystemTrayIcon). A separate top-level
+// component: Rust sets its properties from the same state as the window
+// (`present::TrayView`) and wires its callbacks to UiEvents. Left click opens
+// the window.
+
+export component AppTray inherits SystemTrayIcon {
+    // Status line, e.g. "Driving Force GT is ready" (also in the tooltip).
+    in property <string> status-text;
+    // "Active profile: ..." or empty.
+    in property <string> profile-text;
+    in property <bool> can-start;
+    in property <bool> can-stop;
+    in property <bool> latched;
+    in property <bool> can-reset;
+    // Tooltip, e.g. "LogiControl: Driving Force GT is ready".
+    in property <string> tooltip-text;
+    // The application icon at the small-icon size for the current DPI.
+    in property <image> icon-image;
+
+    tooltip: root.tooltip-text;
+    icon: root.icon-image;
+
+    callback open();
+    callback start-broker();
+    callback stop-broker();
+    callback emergency-stop();
+    callback reset-emergency-stop();
+    callback exit();
+
+    clicked => { root.open(); }
+
+    Menu {
+        MenuItem {
+            title: @tr("Open LogiControl");
+            activated => { root.open(); }
+        }
+        MenuSeparator { }
+        MenuItem {
+            title: root.status-text;
+            enabled: false;
+        }
+        if root.profile-text != "" : MenuItem {
+            title: root.profile-text;
+            enabled: false;
+        }
+        MenuSeparator { }
+        if !root.can-stop : MenuItem {
+            title: @tr("Start broker");
+            enabled: root.can-start;
+            activated => { root.start-broker(); }
+        }
+        if root.can-stop : MenuItem {
+            title: @tr("Stop broker");
+            activated => { root.stop-broker(); }
+        }
+        if !root.latched : MenuItem {
+            title: @tr("Emergency stop");
+            activated => { root.emergency-stop(); }
+        }
+        if root.latched : MenuItem {
+            title: @tr("Reset Emergency Stop…");
+            enabled: root.can-reset;
+            activated => { root.reset-emergency-stop(); }
+        }
+        MenuSeparator { }
+        MenuItem {
+            title: @tr("Exit");
+            activated => { root.exit(); }
+        }
+    }
+}

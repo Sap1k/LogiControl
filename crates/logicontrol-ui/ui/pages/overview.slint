@@ -2,7 +2,8 @@
 
 import { Button } from "std-widgets.slint";
 import { Theme, Icons } from "../theme.slint";
-import { AppState, OverviewState, BrokerStatus, MessageKind, Page } from "../state.slint";
+import { AppState, OverviewState, ProviderState, BrokerStatus, MessageKind, Page } from "../state.slint";
+import { ProviderCard } from "../components/provider-card.slint";
 import { PageScaffold } from "../components/page-scaffold.slint";
 import { PageHeader } from "../components/page-header.slint";
 import { Card } from "../components/card.slint";
@@ -35,6 +36,9 @@ export component OverviewPage inherits PageScaffold {
             clicked => { OverviewState.refresh(); }
         }
     }
+
+    // ---- Force-feedback provider: leads on first run and when it needs attention.
+    if ProviderState.leads : ProviderCard { }
 
     // ---- Status ------------------------------------------------------------------
     Card {
@@ -185,6 +189,9 @@ export component OverviewPage inherits PageScaffold {
             }
         }
     }
+
+    // ---- Force-feedback provider: quiet confirmation once installed.
+    if !ProviderState.leads : ProviderCard { }
 
     SecondaryText {
         text: @tr("Closing this window keeps LogiControl in the notification area. Use Exit there to close the app.");

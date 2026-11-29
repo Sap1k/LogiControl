@@ -11,6 +11,7 @@ import { Segmented } from "../components/segmented.slint";
 import { InlineError } from "../components/inline-error.slint";
 import { StatusBadge } from "../components/status-badge.slint";
 import { SecondaryText, CaptionText, Hyperlink, Divider } from "../components/primitives.slint";
+import { ProviderCard } from "../components/provider-card.slint";
 
 export component SettingsPage inherits PageScaffold {
     PageHeader { title: @tr("Settings"); }
@@ -57,6 +58,22 @@ export component SettingsPage inherits PageScaffold {
                 checked <=> SettingsState.stop-broker-on-exit-only-if-started;
                 accessible-label: @tr("Stop the broker on exit only if LogiControl started it");
                 toggled => { SettingsState.stop-broker-on-exit-changed(self.checked); }
+            }
+        }
+    }
+
+    ProviderCard { settings-variant: true; }
+
+    Card {
+        title: @tr("Force feedback");
+        SettingRow {
+            glyph: Icons.shield;
+            title: @tr("Enable experimental soft stop");
+            description: @tr("Adds resistance at the end of the steering range. It has not been verified on a real wheel yet. Takes effect when LogiControl starts the broker.");
+            Switch {
+                checked <=> SettingsState.enable-soft-stop;
+                accessible-label: @tr("Enable experimental soft stop");
+                toggled => { SettingsState.enable-soft-stop-changed(self.checked); }
             }
         }
     }

@@ -18,12 +18,16 @@ import { SliderRow } from "slider-row.slint";
 import { Segmented } from "segmented.slint";
 import { StatusBadge } from "status-badge.slint";
 import { InlineError } from "inline-error.slint";
+import { InfoBar } from "info-bar.slint";
 
 export component TuningEditor inherits VerticalLayout {
     in property <TuningValues> values;
     in property <TuningLimits> limits;
     in property <EditorStatus> status;
     in-out property <bool> advanced-expanded;
+    // Non-empty when soft stop is off in the running broker (the setting
+    // would have no effect); shown under the soft-stop controls.
+    in property <string> soft-stop-note;
     callback value-changed(field: TuningField, value: int);
     callback soft-stop-toggled(enabled: bool);
     callback advanced-toggled(expanded: bool);
@@ -106,6 +110,12 @@ export component TuningEditor inherits VerticalLayout {
             value: root.values.soft-stop-percent;
             enabled: root.editable && root.values.soft-stop-enabled;
             edited(v) => { root.value-changed(TuningField.soft-stop-percent, v); }
+        }
+        if root.soft-stop-note != "" : InfoBar {
+            kind: MessageKind.info;
+            title: @tr("Experimental");
+            text: root.soft-stop-note;
+            dismissible: false;
         }
     }
 

@@ -20,6 +20,7 @@ use uuid::Uuid;
 
 use crate::input::Observations;
 use crate::prefs::Preferences;
+use crate::provider::{ProviderInfo, SetupAction, SetupOutcome};
 
 /// Identifies one request sent to a worker. Unique for the lifetime of the
 /// state; a completion whose ID is no longer pending is stale and dropped.
@@ -143,6 +144,8 @@ pub struct HostState {
     pub auto_launch_done: bool,
     /// The user asked the broker to stop; its disappearance is not a "lost connection".
     pub stopping: bool,
+    /// Launch the broker again once the requested stop completes (restart).
+    pub restart_after_stop: bool,
     /// Shown in the stopped state when this build cannot reach a real broker.
     pub note: Option<String>,
 }
@@ -444,6 +447,12 @@ pub enum ConfirmSubject {
         name: String,
     },
     StopBroker,
+    /// Run the setup tool (install, repair, replace or uninstall).
+    Setup(SetupAction),
+    /// Restart a broker this UI started so a changed launch option applies.
+    RestartBroker {
+        active_effects: bool,
+    },
     UnsavedChanges {
         editor: EditorKind,
         then: Continuation,
@@ -500,6 +509,23 @@ pub struct Workspace {
     pub details_expanded: bool,
 }
 
+/// The force-feedback provider: last status read and the setup flow.
+#[derive(Clone, Eq, PartialEq, Debug, Default)]
+pub struct ProviderFlow {
+    /// `None` until the first status read finished.
+    pub status: Option<ProviderInfo>,
+    /// A status read is in flight (single-flight).
+    pub reading: bool,
+    /// Read again when the current read finishes.
+    pub reread: bool,
+    /// The setup action in flight, if any; no other action starts meanwhile.
+    pub running: Option<SetupAction>,
+    /// The last finished action and how it ended (details expander).
+    pub last: Option<(SetupAction, SetupOutcome)>,
+    /// "Details" expander of the provider card.
+    pub details_expanded: bool,
+}
+
 /// Launch-at-sign-in setting as reported by the host.
 #[derive(Clone, Eq, PartialEq, Debug, Default)]
 pub struct LaunchAtSignIn {
@@ -543,6 +569,7 @@ pub struct AppState {
     pub next_id: u64,
     pub launch_at_sign_in: LaunchAtSignIn,
     pub raw_expanded: bool,
+    pub provider: ProviderFlow,
 }
 
 impl Default for AppState {
@@ -578,6 +605,7 @@ impl Default for AppState {
             next_id: 1,
             launch_at_sign_in: LaunchAtSignIn::default(),
             raw_expanded: false,
+            provider: ProviderFlow::default(),
         }
     }
 }

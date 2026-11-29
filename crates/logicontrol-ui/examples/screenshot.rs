@@ -168,6 +168,40 @@ fn shots() -> Vec<Shot> {
         shot(Ready, Page::Profiles, ThemeMode::Light, Size::Narrow),
         shot(Ready, Page::Wheel, ThemeMode::Dark, Size::Narrow),
         shot(Ready, Page::InputTest, ThemeMode::Light, Size::Narrow),
+        // Force-feedback provider flow.
+        shot(FirstRun, Page::Overview, ThemeMode::Light, Size::Normal),
+        shot(FirstRun, Page::Overview, ThemeMode::Dark, Size::Normal),
+        shot(FirstRun, Page::Overview, ThemeMode::Light, Size::Narrow),
+        shot(FirstRun, Page::Settings, ThemeMode::Light, Size::Full),
+        shot(
+            InstallConfirm,
+            Page::Overview,
+            ThemeMode::Light,
+            Size::Normal,
+        ),
+        shot(
+            InstallConfirm,
+            Page::Overview,
+            ThemeMode::Dark,
+            Size::Normal,
+        ),
+        shot(SetupDeclined, Page::Overview, ThemeMode::Light, Size::Full),
+        shot(ProviderRepair, Page::Overview, ThemeMode::Light, Size::Full),
+        shot(ProviderRepair, Page::Overview, ThemeMode::Dark, Size::Full),
+        shot(
+            ProviderForeign,
+            Page::Overview,
+            ThemeMode::Light,
+            Size::Full,
+        ),
+        shot(ProviderForeign, Page::Overview, ThemeMode::Dark, Size::Full),
+        shot(
+            ProviderUnknown,
+            Page::Overview,
+            ThemeMode::Light,
+            Size::Full,
+        ),
+        shot(ProviderUnknown, Page::Settings, ThemeMode::Dark, Size::Full),
     ]);
     list.push(Shot {
         scenario: Ready,

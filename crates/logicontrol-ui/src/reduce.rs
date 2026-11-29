@@ -31,6 +31,7 @@ use uuid::Uuid;
 use crate::document;
 use crate::input;
 use crate::prefs::{Preferences, StopBrokerOnExit, ThemeMode, WindowPlacement};
+use crate::provider::{ProviderInfo, ProviderState, SetupAction, SetupOutcome};
 use crate::state::*;
 use crate::strings;
 
@@ -93,6 +94,13 @@ pub enum HostEvent {
     BrokerExited { exit_code: Option<i64> },
     /// Launching failed; the details are shown with a Retry action.
     BrokerLaunchFailed(LaunchFailure),
+    /// A broker this UI started ignored Shutdown past the timeout and was
+    /// ended forcibly (`BrokerExited` follows).
+    BrokerStopForced,
+    /// Stopping failed (the broker refused Shutdown, or a broker started by
+    /// something else did not exit in time; it is never killed). The text is
+    /// a technical detail.
+    BrokerStopFailed(String),
 }
 
 /// Result of [`Effect::PickFile`].
@@ -126,6 +134,7 @@ pub enum Feature {
     LaunchAtSignIn,
     Persistence,
     WindowControl,
+    ProviderSetup,
 }
 
 /// Kind of file the host should let the user pick.
@@ -183,11 +192,25 @@ pub enum UiEvent {
     },
     /// The host cannot perform an effect in this build.
     EffectUnavailable(Feature),
+    /// Answer to [`Effect::ReadProviderStatus`] (read errors arrive as
+    /// [`ProviderState::Unknown`](crate::provider::ProviderState::Unknown)).
+    ProviderStatusRead(ProviderInfo),
+    /// Answer to [`Effect::RunSetup`].
+    SetupFinished(SetupOutcome),
+
+    // ---- provider ----
+    /// Install, Repair, Replace or Uninstall clicked: asks for confirmation.
+    ProviderAction(SetupAction),
+    /// Retry after an unreadable status.
+    ProviderRetry,
+    ProviderDetailsExpanded(bool),
 
     // ---- window ----
     WindowVisibilityChanged(bool),
     WindowActiveChanged(bool),
     WindowCloseRequested,
+    /// Open the window (tray icon, tray menu, a second launch).
+    ShowRequested,
     ExitRequested,
     WindowPlacementChanged(WindowPlacement),
 
@@ -259,6 +282,8 @@ pub enum UiEvent {
     StopBroker,
     StopBrokerOnExitChanged(bool),
     ThemeModeChanged(ThemeMode),
+    /// "Enable experimental soft stop" switched.
+    SoftStopPreferenceChanged(bool),
 }
 
 // ============================================================================
@@ -363,8 +388,11 @@ pub enum Effect {
     },
     CopyToClipboard(String),
     OpenUrl(String),
-    /// Start the broker; answer with [`HostEvent`]s.
-    LaunchBroker,
+    /// Start the broker (or attach to a running one); answer with
+    /// [`HostEvent`]s. `soft_stop` adds `--enable-soft-stop` to a launch.
+    LaunchBroker {
+        soft_stop: bool,
+    },
     /// Ask the broker to shut down; answer with `HostEvent::BrokerExited`.
     StopBroker,
     SetLaunchAtSignIn(bool),
@@ -375,6 +403,17 @@ pub enum Effect {
     /// Leave the process (after stopping the broker when asked).
     Exit {
         stop_broker: bool,
+    },
+    /// Read the provider status off the UI thread; answer with
+    /// [`UiEvent::ProviderStatusRead`].
+    ReadProviderStatus,
+    /// Run the setup tool elevated and wait for it off the UI thread; answer
+    /// with [`UiEvent::SetupFinished`].
+    RunSetup(SetupAction),
+    /// A notification-area message (shown while the window is hidden).
+    Notify {
+        title: String,
+        text: String,
     },
 }
 
@@ -415,10 +454,26 @@ fn handle(s: &mut AppState, event: UiEvent, fx: &mut Fx) {
             s.launch_at_sign_in = LaunchAtSignIn { enabled, error };
         }
         E::EffectUnavailable(feature) => unavailable(s, feature),
+        E::ProviderStatusRead(info) => {
+            s.provider.reading = false;
+            s.provider.status = Some(info);
+            if std::mem::take(&mut s.provider.reread) {
+                read_provider(s, fx);
+            }
+        }
+        E::SetupFinished(outcome) => setup_finished(s, outcome, fx),
+        E::ProviderAction(action) => {
+            if s.provider.running.is_none() && action_allowed(s, action) {
+                ask(s, ConfirmSubject::Setup(action));
+            }
+        }
+        E::ProviderRetry => read_provider(s, fx),
+        E::ProviderDetailsExpanded(v) => s.provider.details_expanded = v,
 
         E::WindowVisibilityChanged(visible) => window_visible(s, visible, fx),
         E::WindowActiveChanged(active) => s.window.active = active,
         E::WindowCloseRequested => guard(s, Continuation::CloseWindow, fx),
+        E::ShowRequested => fx.push(Effect::ShowWindow),
         E::ExitRequested => guard(s, Continuation::Exit, fx),
         E::WindowPlacementChanged(placement) => {
             s.preferences.window = placement;
@@ -659,7 +714,65 @@ fn handle(s: &mut AppState, event: UiEvent, fx: &mut Fx) {
             s.preferences.theme_mode = mode;
             persist(fx);
         }
+        E::SoftStopPreferenceChanged(enabled) => {
+            if s.preferences.enable_soft_stop == enabled {
+                return;
+            }
+            s.preferences.enable_soft_stop = enabled;
+            persist(fx);
+            // Offer to restart a broker this UI started; an external broker
+            // keeps its own options.
+            let differs = s
+                .broker_info
+                .as_ref()
+                .is_some_and(|i| i.soft_stop_enabled != enabled);
+            if s.connection.is_connected() && s.host.started_by_us && differs {
+                let active_effects = s.overview.as_ref().is_some_and(|o| o.has_active_effects);
+                ask(s, ConfirmSubject::RestartBroker { active_effects });
+            }
+        }
     }
+}
+
+// ============================================================================
+// Provider
+// ============================================================================
+
+/// Single-flight provider status read.
+fn read_provider(s: &mut AppState, fx: &mut Fx) {
+    if s.provider.reading {
+        s.provider.reread = true;
+        return;
+    }
+    s.provider.reading = true;
+    fx.push(Effect::ReadProviderStatus);
+}
+
+/// Which actions the current status offers.
+pub fn action_allowed(s: &AppState, action: SetupAction) -> bool {
+    let Some(state) = s.provider.status.as_ref().map(|p| p.state) else {
+        return false;
+    };
+    match action {
+        SetupAction::Install => state == ProviderState::NotInstalled,
+        SetupAction::Repair => {
+            matches!(state, ProviderState::NeedsRepair | ProviderState::Installed)
+        }
+        SetupAction::Replace => state == ProviderState::ForeignProvider,
+        SetupAction::Uninstall => {
+            matches!(state, ProviderState::Installed | ProviderState::NeedsRepair)
+        }
+    }
+}
+
+fn setup_finished(s: &mut AppState, outcome: SetupOutcome, fx: &mut Fx) {
+    let Some(action) = s.provider.running.take() else {
+        return;
+    };
+    let (kind, text) = strings::setup_headline(action, &outcome);
+    post(s, "setup", kind, "", &text, None);
+    s.provider.last = Some((action, outcome));
+    read_provider(s, fx);
 }
 
 // ============================================================================
@@ -884,6 +997,7 @@ fn started(s: &mut AppState, startup: Startup, fx: &mut Fx) {
             None,
         );
     }
+    read_provider(s, fx);
     if s.window.visible {
         start_timer(fx, TimerId::Refresh);
         refresh_now(s, fx);
@@ -964,6 +1078,7 @@ fn window_visible(s: &mut AppState, visible: bool, fx: &mut Fx) {
     if visible && !was {
         start_timer(fx, TimerId::Refresh);
         refresh_now(s, fx);
+        read_provider(s, fx);
         if s.page == Page::Diagnostics {
             fetch_diagnostics(s, fx);
         }
@@ -1053,14 +1168,23 @@ fn connection_failed(s: &mut AppState, error: ClientError, fx: &mut Fx) {
     }
     if changed {
         match &s.connection {
-            Connection::Lost(e) => post(
-                s,
-                "connection",
-                MessageKind::Error,
-                strings::STATUS_CONNECTION_LOST,
-                &strings::connection_lost_detail(e),
-                None,
-            ),
+            Connection::Lost(e) => {
+                let detail = strings::connection_lost_detail(e);
+                if !s.window.visible {
+                    fx.push(Effect::Notify {
+                        title: strings::STATUS_CONNECTION_LOST.to_owned(),
+                        text: detail.clone(),
+                    });
+                }
+                post(
+                    s,
+                    "connection",
+                    MessageKind::Error,
+                    strings::STATUS_CONNECTION_LOST,
+                    &detail,
+                    None,
+                )
+            }
             Connection::VersionMismatch { major, minor } => post(
                 s,
                 "connection",
@@ -1083,7 +1207,9 @@ fn connection_failed(s: &mut AppState, error: ClientError, fx: &mut Fx) {
     }
     if matches!(s.connection, Connection::Stopped) {
         s.host.stopping = false;
-        if s.host.auto_launch && !s.host.auto_launch_done {
+        if std::mem::take(&mut s.host.restart_after_stop) {
+            launch_broker(s, fx);
+        } else if s.host.auto_launch && !s.host.auto_launch_done {
             s.host.auto_launch_done = true;
             launch_broker(s, fx);
         }
@@ -1131,7 +1257,9 @@ fn launch_broker(s: &mut AppState, fx: &mut Fx) {
     s.connection = Connection::Connecting;
     dismiss(s, "connection");
     dismiss(s, "launch");
-    fx.push(Effect::LaunchBroker);
+    fx.push(Effect::LaunchBroker {
+        soft_stop: s.preferences.enable_soft_stop,
+    });
 }
 
 fn stop_broker(s: &mut AppState, fx: &mut Fx) {
@@ -1174,6 +1302,26 @@ fn host_event(s: &mut AppState, event: HostEvent, fx: &mut Fx) {
                 Some(MessageAction::RetryLaunch),
             );
         }
+        HostEvent::BrokerStopForced => post(
+            s,
+            "broker-stop",
+            MessageKind::Warning,
+            "",
+            strings::MSG_BROKER_STOP_FORCED,
+            None,
+        ),
+        HostEvent::BrokerStopFailed(detail) => {
+            s.host.stopping = false;
+            s.host.restart_after_stop = false;
+            post(
+                s,
+                "broker-stop",
+                MessageKind::Error,
+                strings::MSG_BROKER_STOP_FAILED_TITLE,
+                &strings::broker_stop_failed(&detail),
+                None,
+            );
+        }
     }
 }
 
@@ -1187,7 +1335,11 @@ fn unavailable(s: &mut AppState, feature: Feature) {
                 s.connection = Connection::Stopped;
             }
         }
-        Feature::BrokerStop => s.host.stopping = false,
+        Feature::BrokerStop => {
+            s.host.stopping = false;
+            s.host.restart_after_stop = false;
+        }
+        Feature::ProviderSetup => s.provider.running = None,
         _ => {}
     }
     post(
@@ -2174,6 +2326,18 @@ fn confirm_answer(s: &mut AppState, token: &str, answer: Answer, fx: &mut Fx) {
             }
         }
         (ConfirmSubject::StopBroker, Answer::Accept) => stop_broker(s, fx),
+        (ConfirmSubject::Setup(action), Answer::Accept) => {
+            if s.provider.running.is_none() && action_allowed(s, action) {
+                s.provider.running = Some(action);
+                fx.push(Effect::RunSetup(action));
+            }
+        }
+        (ConfirmSubject::RestartBroker { .. }, Answer::Accept) => {
+            if s.connection.is_connected() && s.host.started_by_us {
+                s.host.restart_after_stop = true;
+                stop_broker(s, fx);
+            }
+        }
     }
 }
 
@@ -2360,6 +2524,9 @@ fn file_saved(s: &mut AppState, token: u64, outcome: Result<String, String>) {
         return;
     }
     s.saving_file = None;
+    if outcome.as_ref().is_err_and(String::is_empty) {
+        return; // the save dialog was cancelled
+    }
     let (key, text, kind_ok) = match (&outcome, kind) {
         (Ok(path), SaveKind::ExportProfiles { count }) => (
             "export",

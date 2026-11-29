@@ -18,16 +18,25 @@ import { DialogFrame } from "../components/confirm-dialog.slint";
 import { Icon, IconButton, SecondaryText, StrongText, CaptionText, Divider } from "../components/primitives.slint";
 
 // Square placeholder for an application icon (monogram on a tinted tile).
+// When `has-icon` is set the executable's own icon is shown instead.
 component AppTile inherits Rectangle {
     in property <string> monogram;
+    in property <image> icon;
+    in property <bool> has-icon;
     in property <length> size: 32px;
     width: size;
     height: size;
     border-radius: Theme.radius-s;
-    background: Theme.subtle-fill;
-    border-width: 1px;
+    background: root.has-icon ? transparent : Theme.subtle-fill;
+    border-width: root.has-icon ? 0px : 1px;
     border-color: Theme.card-border;
-    Text {
+    if root.has-icon : Image {
+        source: root.icon;
+        width: root.size;
+        height: root.size;
+        image-fit: contain;
+    }
+    if !root.has-icon : Text {
         text: root.monogram;
         font-size: root.size * 0.42;
         font-weight: 600;
@@ -85,7 +94,7 @@ component ProfileListItem inherits SelectableRow {
         spacing: Theme.space-m;
         VerticalLayout {
             alignment: center;
-            AppTile { monogram: root.profile.monogram; }
+            AppTile { monogram: root.profile.monogram; icon: root.profile.icon; has-icon: root.profile.has-icon; }
         }
         VerticalLayout {
             horizontal-stretch: 1;
@@ -137,7 +146,7 @@ component RecentAppItem inherits SelectableRow {
         spacing: Theme.space-m;
         VerticalLayout {
             alignment: center;
-            AppTile { monogram: root.app.monogram; }
+            AppTile { monogram: root.app.monogram; icon: root.app.icon; has-icon: root.app.has-icon; }
         }
         VerticalLayout {
             horizontal-stretch: 1;
@@ -544,6 +553,7 @@ export component ProfilesPage inherits PageScaffold {
                         limits: ProfilesState.limits;
                         status: ProfilesState.editor-status;
                         advanced-expanded <=> ProfilesState.advanced-expanded;
+                        soft-stop-note: AppState.soft-stop-note;
                         advanced-toggled(e) => { ProfilesState.advanced-expanded-changed(e); }
                         value-changed(field, value) => { TuningActions.value-changed(TuningTarget.profile, field, value); }
                         soft-stop-toggled(on) => { TuningActions.soft-stop-toggled(TuningTarget.profile, on); }

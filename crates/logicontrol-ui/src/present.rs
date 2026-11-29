@@ -23,6 +23,7 @@ use time::macros::format_description;
 use crate::document;
 use crate::input;
 use crate::prefs;
+use crate::provider::{ProviderState, SetupAction};
 use crate::reduce::{self, FieldTarget};
 use crate::state::{
     self as st, AppState, Connection, ForceBlock, ImportPhase, MonitorPhase, SaveStatus,
@@ -31,8 +32,8 @@ use crate::strings;
 use crate::{
     AxisRow, BrokerStatus, ButtonTile, ConfirmRequest, ContentState, DetailRow, EditorStatus,
     EventRow, ImportAction, ImportEntryRow, ImportPolicy, ImportPreview, InfoMessage,
-    LaunchFailure, MessageKind, Page, ProfileRow, RecentAppRow, SessionInfo, SeverityFilter,
-    ThemeMode, TuningValues, WheelRow,
+    LaunchFailure, MessageKind, Page, ProfileRow, ProviderLine, ProviderStatus, RecentAppRow,
+    SessionInfo, SeverityFilter, ThemeMode, TuningValues, WheelRow,
 };
 
 /// Range limits of a tuning editor (converted to `TuningLimits` by the glue).
@@ -58,6 +59,8 @@ pub struct AppView {
     pub confirm: ConfirmRequest,
     pub busy: bool,
     pub nav_collapsed: bool,
+    /// Non-empty while the running broker has soft stop off.
+    pub soft_stop_note: SharedString,
 }
 
 #[derive(Clone, PartialEq, Debug)]
@@ -144,7 +147,41 @@ pub struct DiagnosticsView {
 }
 
 #[derive(Clone, PartialEq, Debug)]
+pub struct ProviderView {
+    pub status: ProviderStatus,
+    pub title: SharedString,
+    pub detail: SharedString,
+    pub leads: bool,
+    pub lines: Vec<ProviderLine>,
+    pub reasons: Vec<ProviderLine>,
+    pub busy: bool,
+    pub busy_text: SharedString,
+    pub can_install: bool,
+    pub can_repair: bool,
+    pub can_replace: bool,
+    pub can_uninstall: bool,
+    pub can_retry: bool,
+    pub result_title: SharedString,
+    pub result_lines: Vec<ProviderLine>,
+    pub details_expanded: bool,
+}
+
+/// Values of the notification-area icon and its menu.
+#[derive(Clone, PartialEq, Debug)]
+pub struct TrayView {
+    pub tooltip: SharedString,
+    pub status_text: SharedString,
+    pub profile_text: SharedString,
+    pub broker_running: bool,
+    pub can_start: bool,
+    pub can_stop: bool,
+    pub latched: bool,
+    pub can_reset: bool,
+}
+
+#[derive(Clone, PartialEq, Debug)]
 pub struct SettingsView {
+    pub enable_soft_stop: bool,
     pub launch_at_sign_in: bool,
     pub launch_at_sign_in_error: SharedString,
     pub broker_running: bool,
@@ -168,6 +205,8 @@ pub struct View {
     pub input: InputView,
     pub diagnostics: DiagnosticsView,
     pub settings: SettingsView,
+    pub provider: ProviderView,
+    pub tray: TrayView,
 }
 
 pub fn present(s: &AppState) -> View {
@@ -180,6 +219,8 @@ pub fn present(s: &AppState) -> View {
         input: input_view(s),
         diagnostics: diagnostics(s),
         settings: settings(s),
+        provider: provider(s),
+        tray: tray(s),
     }
 }
 
@@ -409,7 +450,16 @@ fn app(s: &AppState) -> AppView {
         confirm: confirm(s),
         busy: s.is_busy(),
         nav_collapsed: s.preferences.nav_collapsed,
+        soft_stop_note: ss(soft_stop_note(s)),
     }
+}
+
+/// The note shown next to the soft-stop controls when the connected broker
+/// runs without soft stop (the setting would have no effect).
+pub fn soft_stop_note(s: &AppState) -> &'static str {
+    let off =
+        s.connection.is_connected() && s.broker_info.as_ref().is_some_and(|i| !i.soft_stop_enabled);
+    if off { strings::SOFT_STOP_NOTE } else { "" }
 }
 
 fn confirm(s: &AppState) -> ConfirmRequest {
@@ -457,6 +507,58 @@ fn confirm(s: &AppState) -> ConfirmRequest {
             strings::CANCEL,
             false,
         ),
+        st::ConfirmSubject::RestartBroker { active_effects } => (
+            strings::CONFIRM_RESTART_TITLE.to_owned(),
+            if *active_effects {
+                strings::CONFIRM_RESTART_MESSAGE_ACTIVE
+            } else {
+                strings::CONFIRM_RESTART_MESSAGE
+            }
+            .to_owned(),
+            strings::CONFIRM_RESTART_ACCEPT,
+            "",
+            strings::CONFIRM_RESTART_CANCEL,
+            *active_effects,
+        ),
+        st::ConfirmSubject::Setup(action) => match action {
+            SetupAction::Install => (
+                strings::CONFIRM_INSTALL_TITLE.to_owned(),
+                strings::CONFIRM_INSTALL_MESSAGE.to_owned(),
+                strings::CONFIRM_INSTALL_ACCEPT,
+                "",
+                strings::CANCEL,
+                false,
+            ),
+            SetupAction::Repair => (
+                strings::CONFIRM_REPAIR_TITLE.to_owned(),
+                strings::CONFIRM_REPAIR_MESSAGE.to_owned(),
+                strings::CONFIRM_REPAIR_ACCEPT,
+                "",
+                strings::CANCEL,
+                false,
+            ),
+            SetupAction::Replace => (
+                strings::CONFIRM_REPLACE_TITLE.to_owned(),
+                strings::confirm_replace(
+                    s.provider
+                        .status
+                        .as_ref()
+                        .map_or(&[][..], |p| p.foreign.as_slice()),
+                ),
+                strings::CONFIRM_REPLACE_ACCEPT,
+                "",
+                strings::CANCEL,
+                true,
+            ),
+            SetupAction::Uninstall => (
+                strings::CONFIRM_UNINSTALL_TITLE.to_owned(),
+                strings::CONFIRM_UNINSTALL_MESSAGE.to_owned(),
+                strings::CONFIRM_UNINSTALL_ACCEPT,
+                "",
+                strings::CANCEL,
+                true,
+            ),
+        },
     };
     ConfirmRequest {
         open: true,
@@ -750,6 +852,9 @@ fn profile_row(p: &GameProfileInfo, dirty: bool, active: bool) -> ProfileRow {
         } else {
             &p.product_name
         })),
+        icon: slint::Image::default(),
+        has_icon: false,
+        icon_key: ss(&p.executable_path),
         dirty,
         active,
     }
@@ -801,6 +906,9 @@ fn profiles(s: &AppState) -> ProfilesView {
             name: ss(&e.draft.name),
             publisher: ss(&e.draft.publisher),
             monogram: ss(monogram(&e.draft.name)),
+            icon: slint::Image::default(),
+            has_icon: false,
+            icon_key: ss(&e.draft.executable_path),
             dirty: true,
             active: false,
         });
@@ -883,6 +991,9 @@ fn profiles(s: &AppState) -> ProfilesView {
             executable_name: ss(document::file_name(&a.executable_path)),
             last_seen: ss(last_seen(a.last_seen_at, s)),
             monogram: ss(monogram(&a.product_name)),
+            icon: slint::Image::default(),
+            has_icon: false,
+            icon_key: ss(&a.executable_path),
             has_profile: has_profile(&a.executable_path),
         })
         .collect();
@@ -1231,6 +1342,7 @@ fn diagnostics(s: &AppState) -> DiagnosticsView {
 fn settings(s: &AppState) -> SettingsView {
     let running = s.connection.is_connected();
     SettingsView {
+        enable_soft_stop: s.preferences.enable_soft_stop,
         launch_at_sign_in: s.launch_at_sign_in.enabled,
         launch_at_sign_in_error: ss(s.launch_at_sign_in.error.as_deref().unwrap_or("")),
         broker_running: running,
@@ -1246,6 +1358,191 @@ fn settings(s: &AppState) -> SettingsView {
         license_text: ss(strings::LICENSE),
         project_url: ss(strings::PROJECT_URL),
         issues_url: ss(strings::ISSUES_URL),
+    }
+}
+
+fn line(key: impl AsRef<str>, label: &str, value: &str, ok: bool) -> ProviderLine {
+    ProviderLine {
+        key: ss(key),
+        label: ss(label),
+        value: ss(value),
+        ok,
+    }
+}
+
+fn sentences(prefix: &str, texts: &[String]) -> Vec<ProviderLine> {
+    texts
+        .iter()
+        .enumerate()
+        .map(|(i, t)| line(format!("{prefix}{i}"), "", t, false))
+        .collect()
+}
+
+/// The provider card (Overview) and the provider section (Settings).
+pub fn provider(s: &AppState) -> ProviderView {
+    let p = &s.provider;
+    let info = p.status.as_ref();
+    let state = info.map(|i| i.state);
+    let (status, title, detail) = match state {
+        None => (
+            ProviderStatus::Checking,
+            strings::PROVIDER_CHECKING.to_owned(),
+            String::new(),
+        ),
+        Some(ProviderState::NotInstalled) => (
+            ProviderStatus::NotInstalled,
+            strings::PROVIDER_NOT_INSTALLED_TITLE.to_owned(),
+            format!(
+                "{} {}",
+                strings::PROVIDER_INTRO,
+                strings::PROVIDER_PERMISSION
+            ),
+        ),
+        Some(ProviderState::Installed) => (
+            ProviderStatus::Installed,
+            strings::PROVIDER_INSTALLED_TITLE.to_owned(),
+            strings::PROVIDER_INSTALLED_DETAIL.to_owned(),
+        ),
+        Some(ProviderState::NeedsRepair) => (
+            ProviderStatus::NeedsRepair,
+            strings::PROVIDER_REPAIR_TITLE.to_owned(),
+            format!(
+                "{} {}",
+                strings::PROVIDER_REPAIR_DETAIL,
+                strings::PROVIDER_PERMISSION
+            ),
+        ),
+        Some(ProviderState::ForeignProvider) => (
+            ProviderStatus::Foreign,
+            strings::PROVIDER_FOREIGN_TITLE.to_owned(),
+            strings::PROVIDER_FOREIGN_DETAIL.to_owned(),
+        ),
+        Some(ProviderState::Unknown) => (
+            ProviderStatus::Unknown,
+            strings::PROVIDER_UNKNOWN_TITLE.to_owned(),
+            strings::PROVIDER_UNKNOWN_DETAIL.to_owned(),
+        ),
+    };
+    let mut lines = Vec::new();
+    if let Some(info) = info {
+        for a in &info.architectures {
+            let label = if a.bits == 32 {
+                strings::PROVIDER_BITS_32
+            } else {
+                strings::PROVIDER_BITS_64
+            };
+            let value = if a.ready {
+                strings::PROVIDER_READY
+            } else {
+                strings::PROVIDER_NOT_READY
+            };
+            lines.push(line(format!("arch-{}", a.bits), label, value, a.ready));
+        }
+        for w in &info.wheels {
+            let value = if w.ready {
+                strings::PROVIDER_READY
+            } else {
+                strings::PROVIDER_NOT_READY
+            };
+            lines.push(line(
+                format!("wheel-{}", w.product_id),
+                &strings::provider_wheel(&w.model, &w.product_id),
+                value,
+                w.ready,
+            ));
+        }
+    }
+    // Why repair is needed / what is in the way / the read error: the tool's
+    // own sentences, preceded by its summary when the state is unusual.
+    let reasons = match info {
+        Some(i) if i.state == ProviderState::ForeignProvider => sentences("reason-", &i.foreign),
+        Some(i) if matches!(i.state, ProviderState::NeedsRepair | ProviderState::Unknown) => {
+            // The headline already says "needs repair"; the summary adds
+            // something only when the status could not be read.
+            let mut all = if i.state == ProviderState::Unknown {
+                vec![i.summary.clone()]
+            } else {
+                Vec::new()
+            };
+            all.extend(i.details.iter().cloned());
+            all.retain(|t| !t.is_empty());
+            sentences("reason-", &all)
+        }
+        _ => Vec::new(),
+    };
+    let running = p.running.is_some();
+    let allowed = |a| !running && reduce::action_allowed(s, a);
+    let (result_title, result_lines) = match &p.last {
+        Some((_, outcome)) => {
+            let details = strings::setup_details(outcome);
+            if details.is_empty() {
+                (String::new(), Vec::new())
+            } else {
+                (
+                    strings::SETUP_DETAILS_TITLE.to_owned(),
+                    sentences("result-", &details),
+                )
+            }
+        }
+        None => (String::new(), Vec::new()),
+    };
+    ProviderView {
+        status,
+        title: ss(title),
+        detail: ss(detail),
+        leads: matches!(
+            state,
+            Some(
+                ProviderState::NotInstalled
+                    | ProviderState::NeedsRepair
+                    | ProviderState::ForeignProvider
+                    | ProviderState::Unknown
+            )
+        ),
+        lines,
+        reasons,
+        busy: running,
+        busy_text: ss(if running {
+            strings::PROVIDER_RUNNING
+        } else {
+            ""
+        }),
+        can_install: allowed(SetupAction::Install),
+        can_repair: allowed(SetupAction::Repair),
+        can_replace: allowed(SetupAction::Replace),
+        can_uninstall: allowed(SetupAction::Uninstall),
+        can_retry: state == Some(ProviderState::Unknown) && !p.reading,
+        result_title: ss(result_title),
+        result_lines,
+        details_expanded: p.details_expanded,
+    }
+}
+
+/// The notification-area icon: tooltip and menu state.
+pub fn tray(s: &AppState) -> TrayView {
+    let (_, title, _, _) = status(s);
+    let connected = s.connection.is_connected();
+    let latched = connected
+        && s.overview
+            .as_ref()
+            .is_some_and(|o| o.emergency_stop_latched);
+    let profile = match (&s.overview, connected) {
+        (Some(o), true) => strings::active_profile(
+            o.active_profile_name
+                .as_deref()
+                .unwrap_or(strings::WHEEL_DEFAULT),
+        ),
+        _ => String::new(),
+    };
+    TrayView {
+        tooltip: ss(strings::tray_tooltip(&title)),
+        status_text: ss(&title),
+        profile_text: ss(profile),
+        broker_running: connected,
+        can_start: !connected && !s.host.launching,
+        can_stop: connected && !s.host.stopping,
+        latched,
+        can_reset: latched,
     }
 }
 

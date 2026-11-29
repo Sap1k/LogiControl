@@ -14,8 +14,10 @@ use logicontrol_client::{ClientError, ControlApi};
 use slint::{ComponentHandle, Model, ModelRc, SharedString, Timer, TimerMode, VecModel};
 use time::OffsetDateTime;
 
+use crate::icons::{BoundedCache, ICON_CACHE_CAPACITY, IconPixels, icon_key};
 use crate::keyed_model::KeyedVecModel;
 use crate::present::{self, Limits, View};
+use crate::provider::SetupAction;
 use crate::reduce::{Effect, Feature, TimerId, UiEvent, reduce};
 use crate::state::{
     AppState as UiModel, HoldDirection, TuningField as StField, TuningTarget as StTarget,
@@ -57,11 +59,12 @@ pub fn feature_of(effect: &Effect) -> Option<Feature> {
         Effect::SaveFile { .. } => Feature::FileSave,
         Effect::CopyToClipboard(_) => Feature::Clipboard,
         Effect::OpenUrl(_) => Feature::OpenLink,
-        Effect::LaunchBroker => Feature::BrokerLaunch,
+        Effect::LaunchBroker { .. } => Feature::BrokerLaunch,
         Effect::StopBroker => Feature::BrokerStop,
         Effect::SetLaunchAtSignIn(_) => Feature::LaunchAtSignIn,
         Effect::PersistPreferences(_) => Feature::Persistence,
         Effect::ShowWindow | Effect::HideWindow => Feature::WindowControl,
+        Effect::RunSetup(_) => Feature::ProviderSetup,
         _ => return None,
     })
 }
@@ -70,7 +73,16 @@ impl HostHandler for StubHost {
     fn handle(&mut self, effect: Effect, out: &mut Vec<UiEvent>) {
         match effect {
             // Preferences are not persisted yet; nothing to report each time.
-            Effect::PersistPreferences(_) | Effect::ShowWindow => {}
+            Effect::PersistPreferences(_) | Effect::ShowWindow | Effect::Notify { .. } => {}
+            Effect::Exit { .. } => {
+                let _ = slint::quit_event_loop();
+            }
+            Effect::ReadProviderStatus => out.push(UiEvent::ProviderStatusRead(
+                crate::provider::ProviderInfo::unknown(
+                    strings::PROVIDER_STATUS_NOT_AVAILABLE,
+                    strings::not_available(Feature::ProviderSetup),
+                ),
+            )),
             // Without a tray icon, hiding the window would strand the
             // process: closing the window ends the program in this build.
             Effect::HideWindow => {
@@ -98,6 +110,10 @@ pub struct MockHost {
     pub executable: crate::reduce::PickOutcome,
     /// What the import picker "chooses".
     pub import: crate::reduce::PickOutcome,
+    /// What the provider status reader "finds".
+    pub provider: crate::provider::ProviderInfo,
+    /// How a setup run "ends" (no tool is started).
+    pub setup: crate::provider::SetupOutcome,
 }
 
 impl HostHandler for MockHost {
@@ -110,7 +126,30 @@ impl HostHandler for MockHost {
                     crate::reduce::PickKind::ImportFile => self.import.clone(),
                 },
             }),
-            Effect::LaunchBroker => {
+            Effect::ReadProviderStatus => {
+                out.push(UiEvent::ProviderStatusRead(self.provider.clone()));
+            }
+            Effect::RunSetup(action) => {
+                use crate::provider::{ProviderState, SetupAction, SetupExit, SetupOutcome};
+                if let SetupOutcome::Finished(report) = &self.setup
+                    && report.exit == SetupExit::Success
+                {
+                    self.provider.state = match action {
+                        SetupAction::Uninstall => ProviderState::NotInstalled,
+                        _ => ProviderState::Installed,
+                    };
+                    self.provider.details.clear();
+                    self.provider.foreign.clear();
+                }
+                out.push(UiEvent::SetupFinished(self.setup.clone()));
+            }
+            Effect::Exit { stop_broker } => {
+                if stop_broker {
+                    self.broker.set_running(false);
+                }
+                let _ = slint::quit_event_loop();
+            }
+            Effect::LaunchBroker { .. } => {
                 self.broker.set_running(true);
                 out.push(UiEvent::Host(crate::reduce::HostEvent::BrokerStarted {
                     started_by_us: true,
@@ -153,6 +192,52 @@ pub struct Models {
     pub health: KeyedVecModel<DetailRow>,
     pub counters: KeyedVecModel<DetailRow>,
     pub wheel_names: Rc<VecModel<SharedString>>,
+    pub provider_lines: KeyedVecModel<ProviderLine>,
+    pub provider_reasons: KeyedVecModel<ProviderLine>,
+    pub provider_results: KeyedVecModel<ProviderLine>,
+}
+
+/// Extracts executable icons off the UI thread. Results come back through
+/// [`deliver_icon`].
+pub trait IconSource {
+    /// Starts extracting the icon of `path` (an executable path).
+    fn request(&self, path: String);
+}
+
+/// Hands an extracted icon (or `None`: no icon) for `path` to the app on the
+/// UI thread. Callable from any thread.
+pub fn deliver_icon(path: String, pixels: Option<IconPixels>) {
+    let _ = slint::invoke_from_event_loop(move || {
+        if let Some(inner) = CURRENT.with(|c| c.borrow().upgrade()) {
+            inner.icon_ready(&path, pixels);
+        }
+    });
+}
+
+/// Icon cache and request bookkeeping (UI thread).
+struct Icons {
+    source: Option<Box<dyn IconSource>>,
+    cache: BoundedCache<Option<slint::Image>>,
+    pending: std::collections::HashSet<String>,
+}
+
+impl Icons {
+    /// The cached icon of `path`; starts a request on a miss.
+    fn lookup(&mut self, path: &str) -> Option<slint::Image> {
+        if path.trim().is_empty() {
+            return None;
+        }
+        let key = icon_key(path);
+        if let Some(found) = self.cache.get(&key) {
+            return found;
+        }
+        if let Some(source) = &self.source
+            && self.pending.insert(key)
+        {
+            source.request(path.to_owned());
+        }
+        None
+    }
 }
 
 struct Inner {
@@ -166,6 +251,8 @@ struct Inner {
     models: Models,
     last: RefCell<Option<View>>,
     clock: Rc<dyn Fn() -> OffsetDateTime>,
+    tray: RefCell<Option<AppTray>>,
+    icons: RefCell<Icons>,
 }
 
 thread_local! {
@@ -186,13 +273,7 @@ impl App {
         host: Box<dyn HostHandler>,
         clock: Rc<dyn Fn() -> OffsetDateTime>,
     ) -> std::io::Result<Self> {
-        let sink: Sink = Arc::new(|event: UiEvent| {
-            let _ = slint::invoke_from_event_loop(move || {
-                if let Some(inner) = CURRENT.with(|c| c.borrow().upgrade()) {
-                    inner.dispatch(event);
-                }
-            });
-        });
+        let sink = ui_sink();
         let exec = match backend {
             Backend::Threaded { main, safety } => Exec::Threaded {
                 main: RequestWorker::spawn(main, sink.clone())?,
@@ -212,6 +293,12 @@ impl App {
             models: Models::default(),
             last: RefCell::new(None),
             clock,
+            tray: RefCell::new(None),
+            icons: RefCell::new(Icons {
+                source: None,
+                cache: BoundedCache::new(ICON_CACHE_CAPACITY),
+                pending: Default::default(),
+            }),
         });
         CURRENT.with(|c| *c.borrow_mut() = Rc::downgrade(&inner));
         install_helpers(ui);
@@ -236,6 +323,77 @@ impl App {
     pub fn models(&self) -> &Models {
         &self.inner.models
     }
+
+    /// A callback that dispatches into this app while it exists (UI thread).
+    pub fn dispatcher(&self) -> impl Fn(UiEvent) + 'static {
+        let weak = Rc::downgrade(&self.inner);
+        move |event| {
+            if let Some(inner) = weak.upgrade() {
+                inner.dispatch(event);
+            }
+        }
+    }
+
+    /// The window this app drives.
+    pub fn window(&self) -> slint::Weak<MainWindow> {
+        self.inner.ui.clone()
+    }
+
+    /// Uses `source` to extract executable icons for the lists.
+    pub fn set_icon_source(&self, source: Box<dyn IconSource>) {
+        self.inner.icons.borrow_mut().source = Some(source);
+        self.inner.refresh_all();
+    }
+
+    /// Drives the notification-area icon `tray` from the same state as the
+    /// window. `open` shows and activates the window; it is also called when
+    /// a tray command opened a confirmation that needs the window.
+    pub fn attach_tray(&self, tray: AppTray, open: Rc<dyn Fn()>) {
+        let weak = Rc::downgrade(&self.inner);
+        let command = {
+            let open = open.clone();
+            move |event: UiEvent| {
+                let Some(inner) = weak.upgrade() else { return };
+                inner.dispatch(event);
+                if inner.state.borrow().confirm.is_some() {
+                    open();
+                }
+            }
+        };
+        let command = Rc::new(command);
+        {
+            let open = open.clone();
+            tray.on_open(move || open());
+        }
+        macro_rules! on {
+            ($method:ident, $event:expr) => {{
+                let command = command.clone();
+                tray.$method(move || command($event));
+            }};
+        }
+        on!(on_start_broker, UiEvent::StartBroker);
+        on!(on_stop_broker, UiEvent::StopBroker);
+        on!(on_emergency_stop, UiEvent::EmergencyStop);
+        on!(
+            on_reset_emergency_stop,
+            UiEvent::ResetEmergencyStopRequested
+        );
+        on!(on_exit, UiEvent::ExitRequested);
+        apply_tray(&tray, &present::tray(&self.inner.state.borrow()));
+        *self.inner.tray.borrow_mut() = Some(tray);
+    }
+}
+
+/// A [`Sink`] that dispatches events on the Slint event loop to the app of
+/// that (UI) thread. Callable from any thread.
+pub fn ui_sink() -> Sink {
+    Arc::new(|event: UiEvent| {
+        let _ = slint::invoke_from_event_loop(move || {
+            if let Some(inner) = CURRENT.with(|c| c.borrow().upgrade()) {
+                inner.dispatch(event);
+            }
+        });
+    })
 }
 
 impl Inner {
@@ -336,13 +494,6 @@ impl Inner {
                     t.stop();
                 }
             }
-            Effect::Exit { stop_broker } => {
-                let mut out = Vec::new();
-                if stop_broker {
-                    self.host.borrow_mut().handle(Effect::StopBroker, &mut out);
-                }
-                let _ = slint::quit_event_loop();
-            }
             other => {
                 let mut out = Vec::new();
                 self.host.borrow_mut().handle(other, &mut out);
@@ -355,8 +506,63 @@ impl Inner {
         let Some(ui) = self.ui.upgrade() else { return };
         let view = present::present(&self.state.borrow());
         let last = self.last.borrow_mut().replace(view.clone());
-        apply(&ui, &self.models, &view, last.as_ref());
+        if let Some(tray) = &*self.tray.borrow()
+            && last.as_ref().is_none_or(|l| l.tray != view.tray)
+        {
+            apply_tray(tray, &view.tray);
+        }
+        let mut icons = self.icons.borrow_mut();
+        apply(&ui, &self.models, &view, last.as_ref(), &mut |path| {
+            icons.lookup(path)
+        });
     }
+
+    /// Re-applies the whole view (after icons arrived).
+    fn refresh_all(&self) {
+        *self.last.borrow_mut() = None;
+        if !self.dispatching.get() {
+            self.present();
+        }
+    }
+
+    fn icon_ready(&self, path: &str, pixels: Option<IconPixels>) {
+        let key = icon_key(path);
+        let image = pixels.and_then(|p| p.to_image());
+        {
+            let mut icons = self.icons.borrow_mut();
+            icons.pending.remove(&key);
+            icons.cache.insert(key, image);
+        }
+        self.refresh_all();
+    }
+}
+
+fn apply_tray(tray: &AppTray, v: &present::TrayView) {
+    tray.set_tooltip_text(v.tooltip.clone());
+    tray.set_status_text(v.status_text.clone());
+    tray.set_profile_text(v.profile_text.clone());
+    tray.set_can_start(v.can_start);
+    tray.set_can_stop(v.can_stop);
+    tray.set_latched(v.latched);
+    tray.set_can_reset(v.can_reset);
+}
+
+/// Fills the icon of each row from `lookup` (by its `icon_key`).
+fn with_icons<T: Clone>(
+    rows: &[T],
+    key: impl Fn(&T) -> &SharedString,
+    set: impl Fn(&mut T, slint::Image),
+    lookup: &mut dyn FnMut(&str) -> Option<slint::Image>,
+) -> Vec<T> {
+    rows.iter()
+        .map(|row| {
+            let mut row = row.clone();
+            if let Some(image) = lookup(key(&row).as_str()) {
+                set(&mut row, image);
+            }
+            row
+        })
+        .collect()
 }
 
 // ============================================================================
@@ -388,6 +594,10 @@ fn bind_models(ui: &MainWindow, m: &Models) {
     d.set_events(m.events.model_rc());
     d.set_health_details(m.health.model_rc());
     d.set_counters(m.counters.model_rc());
+    let p = ui.global::<ProviderState>();
+    p.set_lines(m.provider_lines.model_rc());
+    p.set_reasons(m.provider_reasons.model_rc());
+    p.set_result_lines(m.provider_results.model_rc());
 }
 
 /// Sets an in-out property only when it differs, so a widget's own state
@@ -400,7 +610,13 @@ macro_rules! set_if_changed {
     };
 }
 
-fn apply(ui: &MainWindow, m: &Models, v: &View, last: Option<&View>) {
+fn apply(
+    ui: &MainWindow,
+    m: &Models,
+    v: &View,
+    last: Option<&View>,
+    icons: &mut dyn FnMut(&str) -> Option<slint::Image>,
+) {
     let changed = |f: &dyn Fn(&View) -> bool| last.is_none_or(f);
     if changed(&|l| l.theme != v.theme) {
         ui.global::<Theme>()
@@ -420,6 +636,32 @@ fn apply(ui: &MainWindow, m: &Models, v: &View, last: Option<&View>) {
         g.set_confirm(a.confirm.clone());
         g.set_busy(a.busy);
         set_if_changed!(g, get_nav_collapsed, set_nav_collapsed, a.nav_collapsed);
+        g.set_soft_stop_note(a.soft_stop_note.clone());
+    }
+    if changed(&|l| l.provider != v.provider) {
+        let p = &v.provider;
+        let g = ui.global::<ProviderState>();
+        g.set_status(p.status);
+        g.set_title(p.title.clone());
+        g.set_detail(p.detail.clone());
+        g.set_leads(p.leads);
+        m.provider_lines.sync(&p.lines);
+        m.provider_reasons.sync(&p.reasons);
+        g.set_busy(p.busy);
+        g.set_busy_text(p.busy_text.clone());
+        g.set_can_install(p.can_install);
+        g.set_can_repair(p.can_repair);
+        g.set_can_replace(p.can_replace);
+        g.set_can_uninstall(p.can_uninstall);
+        g.set_can_retry(p.can_retry);
+        g.set_result_title(p.result_title.clone());
+        m.provider_results.sync(&p.result_lines);
+        set_if_changed!(
+            g,
+            get_details_expanded,
+            set_details_expanded,
+            p.details_expanded
+        );
     }
     if changed(&|l| l.overview != v.overview) {
         let o = &v.overview;
@@ -472,7 +714,15 @@ fn apply(ui: &MainWindow, m: &Models, v: &View, last: Option<&View>) {
         }
         g.set_wheel_index(p.wheel_index);
         g.set_wheel_detail(p.wheel_detail.clone());
-        m.profiles.sync(&p.profiles);
+        m.profiles.sync(&with_icons(
+            &p.profiles,
+            |r: &ProfileRow| &r.icon_key,
+            |r, image| {
+                r.icon = image;
+                r.has_icon = true;
+            },
+            icons,
+        ));
         g.set_selected_index(p.selected_index);
         g.set_editor(p.editor.clone());
         g.set_tuning(p.tuning.clone());
@@ -486,7 +736,15 @@ fn apply(ui: &MainWindow, m: &Models, v: &View, last: Option<&View>) {
             set_advanced_expanded,
             p.advanced_expanded
         );
-        m.recent.sync(&p.recent_apps);
+        m.recent.sync(&with_icons(
+            &p.recent_apps,
+            |r: &RecentAppRow| &r.icon_key,
+            |r, image| {
+                r.icon = image;
+                r.has_icon = true;
+            },
+            icons,
+        ));
         set_if_changed!(
             g,
             get_recent_search,
@@ -570,6 +828,12 @@ fn apply(ui: &MainWindow, m: &Models, v: &View, last: Option<&View>) {
             s.stop_broker_on_exit_only_if_started
         );
         set_if_changed!(g, get_theme_mode, set_theme_mode, s.theme_mode);
+        set_if_changed!(
+            g,
+            get_enable_soft_stop,
+            set_enable_soft_stop,
+            s.enable_soft_stop
+        );
         g.set_version_text(s.version_text.clone());
         g.set_license_text(s.license_text.clone());
         g.set_project_url(s.project_url.clone());
@@ -708,6 +972,15 @@ fn wire(ui: &MainWindow, inner: &Rc<Inner>) {
     s.on_stop_broker(send!(|| E::StopBroker));
     s.on_stop_broker_on_exit_changed(send!(|v| E::StopBrokerOnExitChanged(v)));
     s.on_theme_mode_changed(send!(|mode| E::ThemeModeChanged(present::theme_from(mode))));
+    s.on_enable_soft_stop_changed(send!(|on| E::SoftStopPreferenceChanged(on)));
+
+    let pv = ui.global::<ProviderState>();
+    pv.on_install(send!(|| E::ProviderAction(SetupAction::Install)));
+    pv.on_repair(send!(|| E::ProviderAction(SetupAction::Repair)));
+    pv.on_replace(send!(|| E::ProviderAction(SetupAction::Replace)));
+    pv.on_uninstall(send!(|| E::ProviderAction(SetupAction::Uninstall)));
+    pv.on_retry(send!(|| E::ProviderRetry));
+    pv.on_details_expanded_changed(send!(|v| E::ProviderDetailsExpanded(v)));
 
     let weak = Rc::downgrade(inner);
     ui.window().on_close_requested(move || {

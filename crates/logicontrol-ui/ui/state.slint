@@ -184,6 +184,73 @@ export global AppState {
     callback copy-text(text: string);
     // Open a URL in the default browser.
     callback open-link(url: string);
+
+    // Window icon (the application icon at the window's DPI; empty in tests).
+    in property <image> app-icon;
+    // Non-empty while the running broker has the experimental soft stop off:
+    // shown next to the soft-stop controls of both tuning editors.
+    in property <string> soft-stop-note;
+}
+
+// ============================================================================
+// ProviderState: the DirectInput force-feedback provider
+// ============================================================================
+
+export enum ProviderStatus {
+    // First status read not finished.
+    checking,
+    // Nothing registered: the Overview leads with the install card.
+    not-installed,
+    installed,
+    // Ours, but changed or moved: Repair.
+    needs-repair,
+    // Another provider is registered: Replace (after confirmation).
+    foreign,
+    // The status could not be read: the reason and Retry.
+    unknown,
+}
+
+// A label/value line (per architecture, per wheel) or, with an empty label,
+// a sentence (reasons, setup messages). Keyed.
+export struct ProviderLine {
+    key: string,
+    label: string,
+    value: string,
+    // Shown with a success glyph instead of a neutral one.
+    ok: bool,
+}
+
+export global ProviderState {
+    in property <ProviderStatus> status: ProviderStatus.checking;
+    // Plain headline and one or two sentences (already formatted).
+    in property <string> title;
+    in property <string> detail;
+    // The card is shown first on the Overview (not installed, repair,
+    // foreign, unknown); when installed it is a quiet row further down.
+    in property <bool> leads;
+    // Details on demand: 64-bit and 32-bit games, then each wheel model.
+    in property <[ProviderLine]> lines;
+    // Why repair is needed, what is registered, or the read error.
+    in property <[ProviderLine]> reasons;
+    // A setup action is running (all action buttons disabled).
+    in property <bool> busy;
+    in property <string> busy-text;
+    in property <bool> can-install;
+    in property <bool> can-repair;
+    in property <bool> can-replace;
+    in property <bool> can-uninstall;
+    in property <bool> can-retry;
+    // What the last setup run reported (details expander); empty title = none.
+    in property <string> result-title;
+    in property <[ProviderLine]> result-lines;
+    in-out property <bool> details-expanded;
+    callback details-expanded-changed(expanded: bool);
+    // Each opens a confirmation first (Rust side).
+    callback install();
+    callback repair();
+    callback replace();
+    callback uninstall();
+    callback retry();
 }
 
 // ============================================================================
@@ -362,6 +429,12 @@ export struct ProfileRow {
     // One or two letters used as the icon placeholder until icons are
     // extracted off the UI thread.
     monogram: string,
+    // The executable's icon (filled in by the glue from its icon cache) and
+    // whether there is one; otherwise the monogram is shown.
+    icon: image,
+    has-icon: bool,
+    // Executable path the icon is looked up by (not shown).
+    icon-key: string,
     // Unsaved changes (shows a dot in the list).
     dirty: bool,
     // The profile that is active in the current driving session.
@@ -394,6 +467,10 @@ export struct RecentAppRow {
     // Formatted, e.g. "Today 13:40".
     last-seen: string,
     monogram: string,
+    // As in ProfileRow.
+    icon: image,
+    has-icon: bool,
+    icon-key: string,
     // A profile already exists for this executable.
     has-profile: bool,
 }
@@ -595,6 +672,11 @@ export global SettingsState {
 
     in-out property <ThemeMode> theme-mode: ThemeMode.system;
     callback theme-mode-changed(mode: ThemeMode);
+
+    // "Enable experimental soft stop" (preference; applies when LogiControl
+    // starts the broker).
+    in-out property <bool> enable-soft-stop;
+    callback enable-soft-stop-changed(enabled: bool);
 
     in property <string> version-text;
     in property <string> license-text;

@@ -21,7 +21,14 @@ path = "src/main.rs"
 logicontrol-common = { workspace = true, features = ["serde"] }
 logicontrol-protocol = { workspace = true, features = ["control"] }
 logicontrol-client = { workspace = true }
-slint = { workspace = true }
+logicontrol-ipc = { workspace = true }
+# Read-only provider status, in process (not in [workspace.dependencies]).
+logicontrol-setup = { path = "../logicontrol-setup" }
+# `system-tray`: Slint's own SystemTrayIcon (Shell_NotifyIconW on Windows).
+# `unstable-winit-030`: window activation, move and resize events
+# (`WinitWindowAccessor::on_winit_window_event`); Slint 1.19 has no stable
+# activation callback.
+slint = { workspace = true, features = ["system-tray", "unstable-winit-030"] }
 serde = { workspace = true }
 serde_json = { workspace = true }
 uuid = { workspace = true, features = ["v4", "serde"] }
@@ -30,18 +37,41 @@ time = { workspace = true, features = ["local-offset"] }
 regex = { version = "1.13", default-features = false, features = ["std", "unicode-case", "unicode-perl"] }
 # Support-bundle ZIP archive.
 zip = { version = "9", default-features = false, features = ["deflate-flate2"] }
+# Standard Windows open/save dialogs (IFileOpenDialog/IFileSaveDialog), usable
+# from a worker thread.
+rfd = { version = "0.18", default-features = false }
+# Clipboard text (already in the lock file through Slint's winit backend).
+arboard = { version = "3.7", default-features = false }
 windows = { workspace = true, features = [
     "Win32_Foundation",
+    "Win32_Graphics_Gdi",
+    "Win32_Security",
+    "Win32_Storage_FileSystem",
+    "Win32_UI_Accessibility",
+    "Win32_System_Com",
+    "Win32_System_Console",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Registry",
     "Win32_System_Threading",
+    "Win32_UI_Controls",
+    "Win32_UI_HiDpi",
     "Win32_UI_Shell",
     "Win32_UI_WindowsAndMessaging",
 ] }
 
 [build-dependencies]
 slint-build = { workspace = true }
+# Application manifest (per-monitor DPI awareness), icon and version resource.
+embed-resource = "3.0"
 
 [dev-dependencies]
 i-slint-backend-testing = { workspace = true }
+logicontrol-ipc = { workspace = true, features = ["testing"] }
+# The real broker service in process, with fake HID (integration tests only).
+logicontrol-service = { workspace = true }
+logicontrol-hid = { workspace = true, features = ["testing"] }
+logicontrol-runtime = { workspace = true }
+logicontrol-store = { workspace = true }
 png = { workspace = true }
 tempfile = { workspace = true }
 

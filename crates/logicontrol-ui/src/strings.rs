@@ -13,7 +13,9 @@ use logicontrol_protocol::ipc::ErrorKind;
 use logicontrol_protocol::model::{DeviceLifecycleState, WheelModel};
 
 use crate::document::ImportFileError;
+use crate::provider::{SetupAction, SetupExit, SetupOutcome};
 use crate::reduce::Feature;
+use crate::state::MessageKind;
 
 pub const APP_NAME: &str = "LogiControl";
 
@@ -24,7 +26,7 @@ pub const STATUS_STARTING_DETAIL: &str = "Connecting to the per-user force-feedb
 pub const STATUS_STOPPED: &str = "Broker stopped";
 pub const STATUS_STOPPED_DETAIL: &str = "Start the broker to manage the wheel.";
 pub const STATUS_LAUNCH_FAILED: &str = "Broker could not start";
-pub const STATUS_LAUNCH_FAILED_DETAIL: &str = "LogiControl tried to start the broker, but the process exited. Check the details below and try again.";
+pub const STATUS_LAUNCH_FAILED_DETAIL: &str = "LogiControl tried to start the broker, but it did not start. Check the details below and try again.";
 pub const STATUS_CONNECTION_LOST: &str = "Broker connection lost";
 pub const STATUS_EMERGENCY_STOP: &str = "Emergency Stop active";
 pub const STATUS_EMERGENCY_STOP_DETAIL: &str =
@@ -261,6 +263,7 @@ pub fn version(version: &str) -> String {
 pub const LICENSE: &str = "GPL-3.0-or-later";
 pub const PROJECT_URL: &str = "https://github.com/Sap1k/LogiControl";
 pub const ISSUES_URL: &str = "https://github.com/Sap1k/LogiControl/issues";
+pub const GPL_URL: &str = "https://www.gnu.org/licenses/gpl-3.0.html";
 pub const BROKER_RUNNING_DETAIL: &str =
     "Runs per user and owns force feedback for the selected wheel.";
 pub const BROKER_STOPPED_DETAIL: &str = "Not running. Games fall back to no force feedback.";
@@ -321,8 +324,7 @@ pub const STATUS_LOADING: &str = "Loading wheel information…";
 pub const STATUS_VERSION_MISMATCH: &str = "Broker version mismatch";
 pub const STATUS_NOT_OWNED: &str = "Broker belongs to another user";
 pub const STATUS_NOT_OWNED_DETAIL: &str = "A broker pipe exists but is owned by another Windows account. LogiControl refuses to talk to it. Sign out other sessions or restart Windows.";
-pub const MSG_BUILD_NOTE_TITLE: &str = "No broker connection in this build";
-pub const BUILD_NOTE_NO_BROKER: &str = "This build cannot connect to a real broker yet; that arrives with the next work package. Run with --mock to try the control panel against a simulated broker.";
+pub const MSG_BUILD_NOTE_TITLE: &str = "Note";
 pub const MSG_RECONNECTED: &str = "Connected to the broker again.";
 pub const RETRY: &str = "Retry";
 pub const START_BROKER: &str = "Start broker";
@@ -440,6 +442,7 @@ pub fn not_available(feature: Feature) -> String {
         Feature::LaunchAtSignIn => "Changing launch at sign-in",
         Feature::Persistence => "Saving preferences",
         Feature::WindowControl => "Hiding the window",
+        Feature::ProviderSetup => "Setting up the force-feedback provider",
     };
     format!("{what} is not available in this build.")
 }
@@ -572,6 +575,265 @@ pub const CONFIRM_STOP_ACCEPT: &str = "Stop broker";
 pub const CONFIRM_STOP_CANCEL: &str = "Keep running";
 pub const CONFIRM_UNSAVED_TITLE: &str = "Unsaved changes";
 pub const CONFIRM_UNSAVED_MESSAGE: &str = "Save your changes before continuing?";
+pub const CONFIRM_RESTART_TITLE: &str = "Restart the broker";
+pub const CONFIRM_RESTART_MESSAGE: &str = "Restart the broker now so the change takes effect? Otherwise it applies the next time LogiControl starts the broker.";
+pub const CONFIRM_RESTART_MESSAGE_ACTIVE: &str = "Restart the broker now so the change takes effect? A game is using force feedback, and it stops briefly while the broker restarts. Otherwise the change applies the next time LogiControl starts the broker.";
+pub const CONFIRM_RESTART_ACCEPT: &str = "Restart now";
+pub const CONFIRM_RESTART_CANCEL: &str = "Later";
+
+// ---- Broker process (host) ------------------------------------------------------------------
+
+pub const MSG_BROKER_STOP_FORCED: &str =
+    "The broker did not stop in time, so LogiControl ended it.";
+pub const MSG_BROKER_STOP_FAILED_TITLE: &str = "The broker did not stop";
+
+pub fn broker_stop_failed(detail: &str) -> String {
+    format!("It keeps running. {detail}")
+}
+
+pub const BROKER_STOP_TIMEOUT: &str =
+    "It did not exit in time. It was started by another program, so LogiControl leaves it running.";
+
+/// Launch failure: no broker executable found.
+pub fn broker_not_found(searched: &[String]) -> String {
+    format!(
+        "The broker program was not found. Unzip the complete LogiControl folder and try again. LogiControl looked for: {}.",
+        searched.join("; ")
+    )
+}
+
+/// Launch failure: Windows could not start the process.
+pub fn broker_spawn_failed(error: &str) -> String {
+    format!("Windows could not start the broker: {error}")
+}
+
+/// Launch failure: the process exited during startup; `stderr` is its output.
+pub fn broker_exited_early(stderr: &str) -> String {
+    if stderr.trim().is_empty() {
+        "The broker exited during startup without an error message.".to_owned()
+    } else {
+        format!("The broker exited during startup: {}", stderr.trim())
+    }
+}
+
+/// Launch failure: the control pipe never appeared; the process was ended.
+pub fn broker_no_pipe(seconds: u64, stderr: &str) -> String {
+    let base = format!(
+        "The broker did not become ready within {seconds} seconds, so LogiControl ended it."
+    );
+    if stderr.trim().is_empty() {
+        base
+    } else {
+        format!("{base} Its output: {}", stderr.trim())
+    }
+}
+
+/// Tooltip of the notification-area icon (Windows shows at most 127 characters).
+pub fn tray_tooltip(status: &str) -> String {
+    let text = format!("{APP_NAME}: {status}");
+    text.chars().take(127).collect()
+}
+
+/// Launch at sign-in could not be changed.
+pub fn sign_in_failed(error: &str) -> String {
+    format!("Windows did not accept the change: {error}")
+}
+
+// ---- File dialogs ------------------------------------------------------------------------------
+
+pub const DIALOG_PICK_EXECUTABLE: &str = "Choose the game's program file";
+pub const DIALOG_IMPORT: &str = "Import game profiles";
+pub const DIALOG_EXPORT: &str = "Export game profiles";
+pub const DIALOG_BUNDLE: &str = "Save support bundle";
+pub const FILTER_PROGRAMS: &str = "Programs";
+pub const FILTER_PROFILES: &str = "LogiControl profiles";
+pub const FILTER_ZIP: &str = "ZIP archives";
+
+// ---- Command line ------------------------------------------------------------------------------
+
+/// `--version` output: `LogiControl 0.3.0 (<build id or "dev">)`.
+pub fn version_line(version: &str, build_id: Option<&str>) -> String {
+    format!("{APP_NAME} {version} ({})", build_id.unwrap_or("dev"))
+}
+
+pub const USAGE: &str = "\
+Usage: LogiControl [--tray] [--fake-hid] [--mock [--scenario NAME]] [--page NAME] [--theme system|light|dark]
+       LogiControl --version | --help
+
+  --tray       start hidden in the notification area
+  --fake-hid   start the broker against its synthetic wheel (testing)
+  --mock       run against a simulated broker; nothing real is touched
+  --scenario   mock scenario (with --mock)
+  --page       page to open: overview, wheel, profiles, input-test, diagnostics, settings
+  --theme      colour scheme
+  --version    print the version and exit
+  --help       print this text and exit";
+
+// ---- Soft stop ---------------------------------------------------------------------------------
+
+pub const SOFT_STOP_NOTE: &str = "Soft stop is experimental and currently off, so this setting has no effect. You can turn it on in Settings.";
+
+// ---- Force-feedback provider ---------------------------------------------------------------------
+
+pub const PROVIDER_INTRO: &str =
+    "The force-feedback provider lets games send force feedback to your wheel through LogiControl.";
+pub const PROVIDER_PERMISSION: &str = "Windows will ask for permission.";
+pub const PROVIDER_CHECKING: &str = "Checking the force-feedback provider…";
+pub const PROVIDER_NOT_INSTALLED_TITLE: &str = "Set up force feedback for games";
+pub const PROVIDER_INSTALLED_TITLE: &str = "Force feedback is set up for games";
+pub const PROVIDER_INSTALLED_DETAIL: &str =
+    "Games use LogiControl's force-feedback provider for your wheel.";
+pub const PROVIDER_REPAIR_TITLE: &str = "The force-feedback provider needs repair";
+pub const PROVIDER_REPAIR_DETAIL: &str = "Something changed since it was set up, for example the LogiControl folder was moved. Repair sets it up again from this folder.";
+pub const PROVIDER_FOREIGN_TITLE: &str = "Another force-feedback provider is in use";
+pub const PROVIDER_FOREIGN_DETAIL: &str = "Your wheels currently use a different force-feedback provider. LogiControl can replace it. The current one is backed up and put back when you uninstall.";
+pub const PROVIDER_UNKNOWN_TITLE: &str = "LogiControl could not check the force-feedback provider";
+pub const PROVIDER_UNKNOWN_DETAIL: &str = "The details below say why. Try again in a moment.";
+pub const PROVIDER_RUNNING: &str =
+    "Setup is running. Answer the Windows permission prompt to continue.";
+pub const PROVIDER_BITS_64: &str = "64-bit games";
+pub const PROVIDER_BITS_32: &str = "32-bit games";
+pub const PROVIDER_READY: &str = "Ready";
+pub const PROVIDER_NOT_READY: &str = "Not set up";
+pub const PROVIDER_STATUS_NOT_AVAILABLE: &str =
+    "Checking the force-feedback provider is not available in this build.";
+
+/// Label of a wheel line in the provider details, e.g. "Driving Force GT (C29A)".
+pub fn provider_wheel(model: &str, product_id: &str) -> String {
+    format!("{model} ({product_id})")
+}
+
+pub const CONFIRM_INSTALL_TITLE: &str = "Install the force-feedback provider";
+pub const CONFIRM_INSTALL_MESSAGE: &str = "LogiControl will register its force-feedback provider so games can drive your wheel. Windows will ask for permission. Games that are already running pick up the change after they restart.";
+pub const CONFIRM_INSTALL_ACCEPT: &str = "Install";
+pub const CONFIRM_REPAIR_TITLE: &str = "Repair the force-feedback provider";
+pub const CONFIRM_REPAIR_MESSAGE: &str = "LogiControl will set up its force-feedback provider again from this folder. Windows will ask for permission. Games that are already running pick up the change after they restart.";
+pub const CONFIRM_REPAIR_ACCEPT: &str = "Repair";
+pub const CONFIRM_REPLACE_TITLE: &str = "Replace the other provider";
+pub const CONFIRM_REPLACE_ACCEPT: &str = "Replace";
+pub const CONFIRM_UNINSTALL_TITLE: &str = "Uninstall the force-feedback provider";
+pub const CONFIRM_UNINSTALL_MESSAGE: &str = "This removes LogiControl's force-feedback provider from Windows and puts back any provider it replaced. Games no longer get force feedback through LogiControl. Windows will ask for permission. Games that are already running pick up the change after they restart.";
+pub const CONFIRM_UNINSTALL_ACCEPT: &str = "Uninstall";
+
+/// Replace confirmation: names what is registered now.
+pub fn confirm_replace(foreign: &[String]) -> String {
+    let what = if foreign.is_empty() {
+        "Your wheels currently use another force-feedback provider.".to_owned()
+    } else {
+        foreign.join(" ")
+    };
+    format!(
+        "{what} LogiControl backs up the current entries and puts them back when you uninstall. Windows will ask for permission. Games that are already running pick up the change after they restart."
+    )
+}
+
+/// Info-bar headline for a finished setup action. Calm for a declined
+/// permission prompt; never a bare exit code.
+pub fn setup_headline(action: SetupAction, outcome: &SetupOutcome) -> (MessageKind, String) {
+    use MessageKind as K;
+    let (kind, text): (K, &str) = match outcome {
+        SetupOutcome::Declined => (
+            K::Info,
+            "You declined the Windows permission prompt. Nothing was changed.",
+        ),
+        SetupOutcome::NotFound { .. } => (
+            K::Error,
+            "The setup program was not found next to LogiControl. Unzip the complete LogiControl folder, then try again.",
+        ),
+        SetupOutcome::LaunchFailed(_) => (
+            K::Error,
+            "Setup could not be started. The details are on the provider card.",
+        ),
+        SetupOutcome::NoResult { .. } => (
+            K::Error,
+            "Setup ended without saying what it did. The status shown was checked again.",
+        ),
+        SetupOutcome::Finished(report) => match report.exit {
+            SetupExit::Success => match action {
+                SetupAction::Install => (
+                    K::Success,
+                    "The force-feedback provider is installed. Games pick it up the next time they start.",
+                ),
+                SetupAction::Repair => (
+                    K::Success,
+                    "The force-feedback provider is repaired. Games pick it up the next time they start.",
+                ),
+                SetupAction::Replace => (
+                    K::Success,
+                    "LogiControl's force-feedback provider now drives your wheels. The previous provider was backed up.",
+                ),
+                SetupAction::Uninstall => (
+                    K::Success,
+                    "The force-feedback provider is removed. Anything it had replaced was put back.",
+                ),
+            },
+            SetupExit::NotElevated => (
+                K::Info,
+                "Setup did not get permission to make changes. Nothing was changed.",
+            ),
+            SetupExit::Conflict => (
+                K::Warning,
+                "Another force-feedback provider is registered, so nothing was changed. Use Replace to switch to LogiControl's provider.",
+            ),
+            SetupExit::ValidationError => (
+                K::Error,
+                "The provider files next to LogiControl are missing or damaged, so nothing was changed. Unzip LogiControl again, then try again.",
+            ),
+            SetupExit::RolledBack => (
+                K::Error,
+                "Windows refused a change, so setup undid everything it had done. Nothing was changed.",
+            ),
+            SetupExit::RollbackFailed => (
+                K::Error,
+                "Setup could not finish and could not undo every change. Try Repair. The details are on the provider card.",
+            ),
+            SetupExit::StateError => (
+                K::Error,
+                "Setup's installation record is missing or damaged, so it changed nothing. The details are on the provider card.",
+            ),
+            SetupExit::Failure | SetupExit::UsageError | SetupExit::Other(_) => (
+                K::Error,
+                "Setup did not finish. The details are on the provider card.",
+            ),
+        },
+    };
+    (kind, text.to_owned())
+}
+
+/// Lines for the "details" expander after a setup action: the tool's own
+/// sentences first, then technical detail.
+pub fn setup_details(outcome: &SetupOutcome) -> Vec<String> {
+    match outcome {
+        SetupOutcome::Finished(report) => {
+            let mut lines = Vec::new();
+            if !report.summary.is_empty() {
+                lines.push(report.summary.clone());
+            }
+            lines.extend(report.messages.iter().cloned());
+            if let SetupExit::Other(code) = report.exit {
+                lines.push(format!("Exit code {}.", exit_code(code)));
+            }
+            lines
+        }
+        SetupOutcome::Declined => Vec::new(),
+        SetupOutcome::NotFound { searched } => {
+            vec![format!("LogiControl looked for: {}.", searched.join("; "))]
+        }
+        SetupOutcome::LaunchFailed(error) => vec![error.clone()],
+        SetupOutcome::NoResult {
+            exit_code: code,
+            error,
+        } => {
+            let mut lines = vec![error.clone()];
+            if let Some(code) = code {
+                lines.push(format!("Exit code {}.", exit_code(*code)));
+            }
+            lines
+        }
+    }
+}
+
+pub const SETUP_DETAILS_TITLE: &str = "What setup reported";
 
 #[cfg(test)]
 mod tests {
