@@ -1,94 +1,210 @@
 # LogiControl
 
-LogiControl is an experimental open-source, user-mode force-feedback and
-control stack for classic Logitech racing wheels on modern Windows.
+LogiControl brings force feedback back to classic Logitech racing wheels on
+current Windows, replacing the old Logitech Gaming Software driver stack. It
+runs entirely in user mode on top of Windows' own HID driver: a small
+background program (the broker) drives the wheel, and a DirectInput plug-in
+(the provider) lets games talk to it. A control panel shows the wheel and
+lets you change its range, strength and per-game profiles.
 
-The project is designed to work with Microsoft's standard HID stack while
-Memory Integrity/HVCI remains enabled. It will not ship or require a custom
-kernel driver.
+Supported wheels: Driving Force Pro, G25, Driving Force GT and G27.
 
 ## Status
 
-The first DFGT vertical slice worked on physical hardware. Phases 2 through 4 now
-provide an authoritative .NET broker, a 500 Hz effect engine, semantic IPC,
-asynchronous HID output, and catalog-driven DFGT/G27/G25/Driving Force Pro
-definitions. Phase 4 adds exact-executable profiles and an optional WPF tray
-companion for wheel settings, input testing, and diagnostics. Exactly one
-discovered wheel is managed at a time. The new path is automated-test-only until
-physical replay; earlier DFGT x64 DirectInput and real-game results remain
-historical baseline evidence.
+LogiControl is experimental.
 
-This is development evidence, not a general hardware-support claim.
-See [the implementation plan](docs/implementation-plan.md) and
-[hardware matrix](docs/hardware-matrix.md).
+- This version is a rewrite in Rust. **It has not yet been tested on a
+  physical wheel.** Everything that touches a wheel is covered by automated
+  tests against simulated devices only.
+- The earlier .NET/C++ implementation was tested on a Driving Force GT:
+  mode switching, the 900° range, reconnecting, and force feedback in
+  DirectInput games worked. That evidence does not carry over automatically
+  to the rewrite. See [the hardware matrix](docs/hardware-matrix.md) for
+  exactly what has and has not been verified.
+- The G25, G27 and Driving Force Pro have never been tested on hardware.
 
-Current development is hardware-free until the maintainer announces that a
-physical wheel is available again. New behavior is validated with deterministic
-tests and recorded traces, then queued for a later hardware replay.
+If you try it, expect problems and keep Emergency Stop at hand.
 
-## Architecture
+## What it does not do
 
-```text
-Game -> DirectInput -> x86/x64 provider -> local IPC -> .NET broker
-     -> Logitech protocol -> Windows HID APIs -> wheel
-```
+- It does not install a kernel driver.
+- It does not create a virtual controller: games see your real wheel.
+- It does not need Memory Integrity, Secure Boot or any other Windows
+  security feature turned off.
 
-Input continues to flow through the standard Windows HID and DirectInput stack.
-LogiControl supplies only missing Logitech-specific mode, control, and
-force-feedback behavior.
+## Using LogiControl
 
-## Build
+### Get it
 
-Managed prerequisites:
+Releases are published as a zip file on the project's
+[GitHub Releases](https://github.com/Sap1k/LogiControl/releases) page:
+`LogiControl-<version>-windows-x64.zip`, with a `.sha256` file next to it.
+LogiControl runs on 64-bit Windows; the provider also works in 32-bit
+games.
 
-- .NET 10 SDK
+The programs are not code-signed. On first start, Windows SmartScreen shows
+"Windows protected your PC"; choose **More info**, then **Run anyway**. Some
+anti-cheat and antivirus products may distrust the unsigned DirectInput
+provider.
 
-```powershell
-dotnet build .\LogiControl.slnx -c Release
-dotnet test .\LogiControl.slnx -c Release
-```
-
-Native prerequisites:
-
-- Visual Studio 2026 with Desktop development with C++
-- Windows SDK
-- CMake 3.24 or newer
+To check that the zip is the one the project built, compare its checksum
+and, if you have the GitHub CLI, verify its build attestation:
 
 ```powershell
-.\tools\build\Build.ps1 -Configuration Release
+(Get-FileHash LogiControl-0.3.0-windows-x64.zip -Algorithm SHA256).Hash
+Get-Content LogiControl-0.3.0-windows-x64.zip.sha256
+gh attestation verify LogiControl-0.3.0-windows-x64.zip --repo Sap1k/LogiControl
 ```
 
-The helper discovers the CMake bundled with Visual Studio through `vswhere`.
+[Releasing](docs/releasing.md#verifying-a-release) explains both checks.
 
-Broker diagnostics (do not run hardware-serving mode without the wheel):
+### First run
+
+1. Unzip the archive to a folder you keep, for example
+   `C:\Tools\LogiControl`. Do not run it from inside the zip.
+2. Close Logitech Gaming Software or any other tool that drives the wheel.
+3. Start `LogiControl.exe`. It starts the broker in the background.
+4. Install the force-feedback provider when the app offers it. Windows asks
+   for administrator permission. The installer registers LogiControl's
+   DLLs in the registry as the DirectInput force-feedback driver for the
+   four wheels, after backing up whatever was registered there before. You
+   can undo it from **Settings** at any time.
+
+   Without the app, the same is done from an administrator PowerShell in
+   the LogiControl folder:
+
+   ```powershell
+   .\LogiControl.Setup.exe install
+   ```
+
+5. Plug in the wheel and its power supply. Leave the rim alone while it
+   calibrates. If the wheel starts in its compatibility mode, LogiControl
+   then switches it to its native mode, which makes it disconnect and
+   reconnect once.
+6. Start a game that uses DirectInput force feedback.
+
+### Settings and data
+
+- Your wheel settings and game profiles are stored in
+  `%LOCALAPPDATA%\LogiControl\profiles.v2.json`. The broker is the only
+  program that writes this file. Profiles from the earlier .NET version
+  (`profiles.v1.json`) are not read or converted.
+- The broker's log is in `%LOCALAPPDATA%\LogiControl\logs\broker.log`.
+- The provider installer keeps its record and backup in
+  `C:\Program Files\LogiControl\Setup`.
+
+### Emergency Stop
+
+Emergency Stop cuts all force immediately and keeps it off: games cannot
+drive the wheel again until you reset it and confirm that the wheel is
+safe. It is always available in the control panel. From a terminal:
 
 ```powershell
-dotnet run --project .\src\LogiControl.Broker -c Release -- list --json
-dotnet run --project .\src\LogiControl.Broker -c Release -- status
-dotnet run --project .\src\LogiControl.Broker -c Release -- devices
+.\LogiControl.Broker.exe emergency-stop
+.\LogiControl.Broker.exe reset-emergency-stop --confirm
 ```
 
-Run the complete tray UI against the fake broker without enumerating hardware:
+Unplugging the wheel's power supply also stops all force.
+
+### Uninstall
+
+1. In the control panel, uninstall the provider from **Settings**, or run
+   this in an administrator PowerShell in the LogiControl folder:
+
+   ```powershell
+   .\LogiControl.Setup.exe uninstall
+   ```
+
+   This removes only the registry entries LogiControl wrote and puts back
+   what was there before.
+2. Exit LogiControl, which also stops the broker. If the broker is still
+   running, stop it with `.\LogiControl.Broker.exe shutdown`.
+3. Delete the LogiControl folder.
+4. Optionally delete `%LOCALAPPDATA%\LogiControl` (your profiles and logs)
+   and `C:\Program Files\LogiControl` (the installer's backup).
+
+### Reporting problems
+
+Open an issue at <https://github.com/Sap1k/LogiControl/issues>. Include:
+
+- your wheel model, Windows version and the game;
+- what you did, what you expected and what happened;
+- a support bundle from the control panel's **Diagnostics** page. It
+  replaces your user name, file paths and device identifiers with
+  placeholders.
+
+If no bundle can be made, attach the output of these commands instead.
+They are not redacted, so check them for personal information first:
 
 ```powershell
-dotnet run --project .\src\LogiControl.UI -c Release -- --fake-hid
+.\LogiControl.Broker.exe status
+.\LogiControl.Broker.exe devices
+.\LogiControl.Broker.exe diagnostics --events 256
+.\LogiControl.Setup.exe status
 ```
 
-The UI starts the broker hidden, closes to the notification area, and stops it
-safely through the tray's **Exit** command. Profiles are stored per user under
-`%LocalAppData%\LogiControl`; the broker is their only writer. Installer,
-packaging, and COM registration remain separate development work.
+## Building and contributing
 
-Development registration requires an elevated PowerShell and supports
-`-WhatIf`. Physical-force testing is a separate explicit harness action.
+Read [`AGENTS.md`](AGENTS.md) first: it holds the rules every change must
+follow, in particular the [physical safety rules](docs/safety-testing.md).
+[Architecture](docs/architecture.md) explains how the parts fit together.
 
-## Safety
+Prerequisites:
 
-Physical-force tests are never part of normal CI. Unknown compatibility-mode
-devices are never written to. Read [the hardware safety rules](docs/safety-testing.md)
-before adding or running device-output code.
+- the Rust toolchain named in `rust-toolchain.toml` (stable, with the
+  `x86_64-pc-windows-msvc` and `i686-pc-windows-msvc` targets; `rustup`
+  installs them automatically);
+- Visual Studio Build Tools with the "Desktop development with C++"
+  workload (the MSVC linker and Windows SDK).
+
+Format, lint, build and test everything for both targets:
+
+```powershell
+.\tools\build\check.ps1
+```
+
+The script sets `LOGICONTROL_FORBID_HID=1`, which stops every part of
+LogiControl from touching a real HID device. Set it in your own shell too
+before running cargo:
+
+```powershell
+$env:LOGICONTROL_FORBID_HID = '1'
+```
+
+Run the control panel against a simulated broker:
+
+```powershell
+cargo run -p logicontrol-ui -- --mock
+cargo run -p logicontrol-ui -- --mock --scenario dfp --page wheel --theme dark
+```
+
+Run the broker with a simulated Driving Force GT on a private pipe name and
+data folder, and talk to it from a second terminal:
+
+```powershell
+cargo run -p logicontrol-broker -- serve --fake-hid --instance dev-1 --data-dir $env:TEMP\logicontrol-dev
+cargo run -p logicontrol-broker -- status --instance dev-1
+cargo run -p logicontrol-broker -- shutdown --instance dev-1
+```
+
+`cargo run -p logicontrol-broker -- --help` lists every command and exit
+code. Never start `serve` without `--fake-hid` during development, and never
+run the setup tool's `install` or `uninstall` from tests.
+
+Other documents:
+
+- [IPC v2](docs/ipc-v2.md): the pipe protocol between the parts.
+- [Hardware matrix](docs/hardware-matrix.md) and
+  [hardware-validation runbook](docs/hardware-validation-runbook.md).
+- [Runtime profiling](docs/runtime-profiling.md).
+- [Releasing](docs/releasing.md).
+- [Implementation plan](docs/implementation-plan.md).
+- [Protocol sources](docs/protocol-sources.md) and
+  [licensing](docs/licensing.md).
 
 ## License
 
-GPL-3.0-or-later. See [LICENSE](LICENSE) and
-[third-party notices](THIRD_PARTY_NOTICES.md).
+LogiControl is free software under the GNU General Public License, version
+3 or later (GPL-3.0-or-later). See [LICENSE](LICENSE) and the full text in
+[COPYING](COPYING). Third-party code and protocol sources are listed in
+[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

@@ -1,53 +1,67 @@
 # Third-party notices
 
+LogiControl is licensed under GPL-3.0-or-later (see `LICENSE` and
+`COPYING`). This file lists code and protocol behavior that come from other
+projects. `docs/protocol-sources.md` gives the full index with the files
+where each provenance is recorded.
+
+The license texts of the Rust crates linked into the release binaries are
+not listed here. They are generated into `THIRD_PARTY_LICENSES.html`, which
+ships in every release zip.
+
 ## DFGT Control
 
-Selected source files were adapted from DFGT Control commit
-`426d7007a1d40e4d2de5c5873959620f9066ec1c`:
+Project: <https://github.com/tears-mysthrala/dfgt-control>, commit
+`426d7007a1d40e4d2de5c5873959620f9066ec1c`. Licensed under the MIT License;
+the license text, with its copyright notice, is reproduced in
+`third_party/dfgt-control/LICENSE`.
 
-- DirectInput effect provider and COM implementation;
-- userspace HID broker;
-- legacy IPC and Logitech report encoders;
-- protocol, COM, broker-range, and control smoke tests.
+Files in this repository adapted from DFGT Control, which keep
+`SPDX-License-Identifier: MIT` and an "Adapted from DFGT Control" line:
 
-DFGT Control is Copyright (c) 2025 mysthrala and contributors and is licensed
-under the MIT License. Its license is reproduced in
-`third_party/dfgt-control/LICENSE` and the imported files retain MIT SPDX and
-source annotations.
+- `crates/logicontrol-ffb/logicontrol_ffb.def`: the provider DLL's export
+  list;
+- `crates/logicontrol-ffb/tests/loader_smoke.rs`: the COM ABI smoke test.
 
-The DFGT Control native agent, UI, profiles, device discovery, and driver-stack
-migration scripts were not imported.
+Behavior translated from DFGT Control, covered by this notice:
 
-The Phase 2 managed DFGT constant and condition report encoders are a translated
-expression of the imported DFGT Control scaling and bit-packing behavior. They
-retain the same MIT provenance through this notice and are checked against the
-shared captured vectors.
+- the constant, spring, damper and friction report scaling and bit packing
+  in `crates/logicontrol-protocol/src/encoder.rs`, checked against the shared
+  golden vectors;
+- the design of the DirectInput effect provider and its COM/OEM
+  registration. LogiControl's first implementation adapted DFGT Control's
+  provider; the Rust provider (`crates/logicontrol-ffb`) and the
+  registration data (`crates/logicontrol-protocol/src/provider_registry.rs`,
+  `crates/logicontrol-setup`) are rewrites of that implementation.
 
-The implementation also reuses or derives behavior from the projects
-listed in `docs/protocol-sources.md`. When source is imported, this file must be
-updated in the same change with the exact upstream project, commit, files,
-copyright notice, license, and nature of the reuse.
+DFGT Control's native agent, UI, profiles, device discovery and driver-stack
+migration scripts were never imported.
 
-In particular, planned Phase 1 reuse of DFGT Control is MIT-licensed and must
-retain its MIT notice. Protocol behavior learned from `new-lg4ff` must retain
-appropriate authorship and GPL-2.0-or-later provenance where the implementation
-is derivative.
+## new-lg4ff
 
-The Phase 2 engine and runtime independently express behavior studied from
-`new-lg4ff/hid-lg4ff.c` at commit
-`2092db19f7b40854e0427a1b2e39eda9f8d0c3cd`, including the software/condition
-slot division, class gains, native friction, inertia mapping, timing, and
-backpressure. The repository is GPL-3.0-or-later; relevant source headers and
-`docs/protocol-sources.md` retain the pinned GPL-2.0-or-later provenance.
+Project: <https://github.com/berarma/new-lg4ff>, commit
+`2092db19f7b40854e0427a1b2e39eda9f8d0c3cd`. `hid-lg4ff.c` is licensed
+GPL-2.0-or-later.
 
-The Phase 3 classic-wheel catalog and protocol independently express the
-DFGT/G27/G25/Driving Force Pro revision matchers, presentation switches,
-steering-range strategies, autocenter, friction capability, and common
-four-slot report behavior studied from the same pinned `new-lg4ff` commit.
-No Linux driver structures were copied; golden vectors and source headers retain
-the provenance of the behavior.
+No code or Linux driver structures were copied. The following behavior was
+studied from that source and independently expressed:
 
-The active Phase 3 constant-force encoder independently expresses the pinned
-`new-lg4ff` direct `0x00` slot encoding for every catalog wheel. The earlier
-DFGT Control `0x08` variable-force encoding is retained only as documented
-Phase 1 provenance and hardware evidence; it is not implemented as a fallback.
+- the Driving Force GT, G27, G25 and Driving Force Pro revision matchers,
+  presentations, mode-switch commands, steering-range strategies,
+  autocenter, friction capability and common four-slot report behavior
+  (`crates/logicontrol-protocol/src/catalog.rs` and `encoder.rs`, whose
+  headers record this provenance);
+- the family-wide direct constant-force command `0x00`;
+- the software/condition slot division, class gains, native friction,
+  inertia mapping, effect timing and output backpressure expressed in
+  `crates/logicontrol-engine` and `crates/logicontrol-runtime`.
+
+## Other references
+
+lg4ff_userspace, OpenG27, WheelEmulator and xinput-ffb-driver were consulted
+as references (see `docs/protocol-sources.md`). No code from them is in this
+repository.
+
+When source is imported, this file must be updated in the same change with
+the exact upstream project, commit, files, copyright notice, license, and
+nature of the reuse.

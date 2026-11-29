@@ -15,23 +15,33 @@ These constraints are absolute:
   changed in a reviewed design document.
 - Keep Logitech-specific control and force-feedback behavior in userspace.
 
-## Intended architecture
+## Architecture
+
+The repository is a Rust Cargo workspace. There is no .NET or C++ code.
 
 ```text
 Game
   -> DirectInput
-  -> LogiControl.Ffb (x86/x64 C++ COM provider)
-  -> versioned local IPC
-  -> LogiControl.Broker (.NET, per-user process)
-  -> LogiControl.Protocol
-  -> LogiControl.Hid / Microsoft hidclass.sys
+  -> logicontrol-ffb (x86/x64 COM DLL inside the game)
+  -> IPC v2 provider pipe
+  -> logicontrol-broker (per-user process)
+       = logicontrol-service + runtime (500 Hz) + engine + devices + store
+  -> logicontrol-protocol encoders
+  -> logicontrol-hid / Microsoft hidclass.sys
   -> physical wheel
+
+logicontrol-ui -> logicontrol-client -> IPC v2 control pipe -> broker
 ```
 
-The native provider contains only COM/DirectInput ABI translation,
+IPC v2 has two pipes per user, one per role: the provider pipe (binary
+payloads, used by the DLL) and the control pipe (JSON payloads, used by the UI
+and the broker's command-line client). `docs/ipc-v2.md` is normative.
+
+The provider DLL contains only COM/DirectInput ABI translation,
 validation/deep serialization, and IPC. The broker owns effect state, mixing,
-time, profiles, safety policy, device lifecycle, and HID output. The Phase 1
-device agent, native legacy broker, and legacy wire protocol have been removed.
+time, profiles, safety policy, device lifecycle, and HID output. The UI never
+opens a HID device. `docs/architecture.md` describes the threads, lifecycles
+and every StopAll path.
 
 ## Device identity and mode switching
 
@@ -57,6 +67,8 @@ device agent, native legacy broker, and legacy wire protocol have been removed.
   sample counts, and payload lengths at the trust boundary.
 - Do not weaken named-pipe ACLs or allow remote clients.
 
+`docs/safety-testing.md` explains how these rules are enforced.
+
 ## Current hardware availability
 
 Until the project maintainer explicitly says otherwise, no physical wheel is
@@ -76,36 +88,116 @@ available for further development or validation.
   deterministically. Small hardware-specific corrections may be made in a
   later validation pass when the wheel becomes available again.
 
+The Rust stack as a whole has not run on a physical wheel. The recorded DFGT
+evidence was produced by the earlier .NET/C++ implementation.
+
 ## Repository boundaries
 
-- `src/LogiControl.Protocol`: OS/UI-independent wheel definitions and encoders.
-- `src/LogiControl.Hid`: Windows HID, SetupAPI, and ConfigMgr interop.
-- `src/LogiControl.Broker`: authoritative Phase 2 runtime.
-- `src/LogiControl.UI`: optional WPF broker client; it never writes HID.
-- `native/LogiControl.Ffb`: x86/x64 DirectInput COM adapter.
-- `tests`: pure unit/integration tests; physical tests live under explicit tools.
+| Crate | Role |
+|---|---|
+| `logicontrol-common` | `Micros`, `Clock`, `CancelToken`, IDs, `DiagnosticSink`; no I/O |
+| `logicontrol-protocol` | Wheel catalog, report encoders, effect model and validator, effect codec, IPC v2 frames and messages, control records (feature `control`), provider registry data; deterministic, no I/O |
+| `logicontrol-hid` | HID traits, Win32 backend (feature `win32`), fakes (feature `testing`), calibration tracker, input parsing |
+| `logicontrol-engine` | Effect engine and session coordinator; pure, time passed in |
+| `logicontrol-runtime` | 500 Hz tick core and its thread, HID output pump, steering mailbox, telemetry |
+| `logicontrol-devices` | Device lifecycle state machine and its threaded driver |
+| `logicontrol-store` | Profile store (`profiles.v2.json`), diagnostic ring buffer and `broker.log` |
+| `logicontrol-ipc` | Named-pipe framing, secure listener, blocking client |
+| `logicontrol-client` | `ControlApi` and its control-pipe implementation |
+| `logicontrol-service` | Request dispatch, control service, input monitor, soft-stop feed, `host` wiring |
+| `logicontrol-broker` | Broker executable and command-line client |
+| `logicontrol-ffb` | DirectInput effect-driver COM DLL (`cdylib`, x86 and x64) |
+| `logicontrol-ui` | Slint control panel; a broker client that never writes HID |
+| `logicontrol-setup` | Provider registration tool and library |
+| `logicontrol-e2e` | Placeholder for end-to-end tests against fake HID (no tests yet) |
+
+Other folders: `fixtures/legacy` holds data captured from the .NET/C++
+implementation; `tools/build`, `tools/release` hold the check and packaging
+scripts; `docs/hardware-captures` holds raw logs of the recorded DFGT run.
+
+Dependency rules:
+
+- Only `logicontrol-broker` may enable `logicontrol-hid/win32`.
+  `tools/build/check.ps1` fails the build if any other manifest does, and if
+  any test, example or benchmark names the Win32 backend.
+- The provider DLL depends only on `logicontrol-common`,
+  `logicontrol-protocol` (default features: no serde, no `control`),
+  `logicontrol-ipc`, `windows` and `windows-core`. These four workspace crates
+  must build and pass their tests on `i686-pc-windows-msvc` as well.
+- Keep cores pure. Logic that depends on time or I/O is a state machine that
+  takes `now: Micros` and events and returns actions (`RuntimeCore::step`,
+  `DeviceMachine::handle`, the `Coordinator` methods). A thin driver owns the
+  thread, the clock and the handles.
+- Use consumer-defined traits. A crate that needs something from a crate it
+  does not depend on declares a small trait (`devices` declares `OutputLink`
+  and `WheelConfigResolver`; `engine` declares `SettingsPolicy`).
+  `logicontrol-service` implements them and wires everything together.
+- `logicontrol-ui` and `logicontrol-setup` do not depend on `logicontrol-hid`.
 
 Keep protocol code deterministic and testable with fake time and fake
-transports. Keep Windows handles behind safe-handle or disposable owners. Avoid
-placing device/model branches in the DirectInput DLL.
+transports. Keep Windows handles behind RAII owners. Avoid placing
+device/model branches in the DirectInput DLL; model differences live in the
+catalog's strategies.
+
+## How we write Rust here
+
+- Write idiomatic Rust. Model state with enums and ownership and make invalid
+  states unrepresentable. Do not transliterate C# or C++.
+- Use std and ecosystem facilities instead of hand-rolling them: COM objects
+  use the `windows` crate's `#[implement]` macro, formats use serde, Win32
+  calls use the `windows` crate's bindings. Ask before replacing a standard
+  facility with bespoke code.
+- No async runtime anywhere: threads and channels only. `deny.toml` bans
+  `tokio`, `async-std` and `smol`.
+- Bound everything at trust boundaries. Every length, count, duration and
+  magnitude that crosses one is checked against a named constant.
+- `unsafe` only where Win32 or COM requires it, and every block carries a
+  `// SAFETY:` comment. No `unwrap`/`expect` on values derived from input,
+  I/O or other processes. No `todo!()` or `unimplemented!()`.
+- No panics across FFI. Every COM method and export in `logicontrol-ffb`
+  catches unwinding and returns an HRESULT.
+- Tests are deterministic: they run on fake time and do not depend on test
+  order, wall-clock time, the network or machine state. A test that sleeps on
+  real time is a last resort and uses loose bounds. A flaky test is a bug.
+- Every HID-output owner has a test for each of its StopAll paths.
+- `fixtures/legacy/` is the reference for the report encoders and the engine
+  arithmetic. HID report bytes and numeric results that reach the wheel keep
+  the legacy behavior unless that behavior is the bug; when a fix changes a
+  fixture comparison, keep the comparison and record the deviation in the
+  test.
+- There is no compatibility with data written by the .NET broker.
+- Public items have doc comments that state units and invariants.
 
 ## Build and verification
 
-Managed code targets .NET 10 and treats warnings as errors.
+The toolchain comes from `rust-toolchain.toml` (stable, with both Windows
+targets). Building needs Visual Studio Build Tools with the C++ workload.
 
 ```powershell
-dotnet build .\LogiControl.slnx -c Release
-dotnet test .\LogiControl.slnx -c Release
+.\tools\build\check.ps1            # fmt, hardware guard, clippy -D warnings, tests, x64 and x86
+.\tools\build\check.ps1 -SkipX86   # x64 half only
+.\tools\build\check.ps1 -Package logicontrol-engine -SkipX86   # one crate
 ```
 
-After the Visual Studio C++ workload and CMake are installed:
+The crates linked into the provider DLL (`logicontrol-common`,
+`logicontrol-protocol`, `logicontrol-ipc`, `logicontrol-ffb`) must also pass
+on x86; for them, run `-Package` without `-SkipX86`.
+
+The script sets `LOGICONTROL_FORBID_HID=1`. Set it yourself for every other
+cargo command:
 
 ```powershell
-cmake --preset windows-x64
-cmake --build --preset windows-x64-release
-cmake --preset windows-x86
-cmake --build --preset windows-x86-release
+$env:LOGICONTROL_FORBID_HID = '1'
 ```
+
+- Never run the broker's `serve` without `--fake-hid`, and give it a unique
+  `--instance` and a temporary `--data-dir`.
+- Never use the production pipe names in tests; use a unique
+  `LOGICONTROL_IPC_INSTANCE`.
+- Never run `logicontrol-setup install`, `repair` or `uninstall` (or their
+  aliases `register` and `unregister`) from tests or automation. Setup tests
+  use the in-memory registry. `status` and `plan` are read-only.
+- Never write under the real `%LOCALAPPDATA%\LogiControl`.
 
 Do not mark hardware behavior as supported based only on unit tests or another
 project's README. Record physical results in `docs/hardware-matrix.md`.
@@ -113,7 +205,8 @@ project's README. Record physical results in `docs/hardware-matrix.md`.
 ## Licensing and provenance
 
 The project is licensed GPL-3.0-or-later. Add SPDX identifiers to new source
-files.
+files (`// SPDX-License-Identifier: GPL-3.0-or-later`; `#` in TOML and
+PowerShell).
 
 - Preserve MIT notices for directly reused DFGT Control, OpenG27,
   WheelEmulator, or other permissively licensed code.
@@ -124,6 +217,8 @@ files.
   license grant is clarified. Do not copy it into this tree.
 - Update `THIRD_PARTY_NOTICES.md` and `docs/protocol-sources.md` in the same
   change that introduces borrowed code or protocol behavior.
+- A new crate dependency must have a license allowed by `deny.toml` and
+  `about.toml`; check GPLv3 compatibility before adding a license to both.
 
 ## Change expectations
 
@@ -134,5 +229,5 @@ files.
   layouts such as `DIEFFECT` directly.
 - Installation changes must be backup-first and uninstall only manifest-owned
   files and registry entries.
-- Update the implementation plan when a phase boundary or major architectural
-  decision changes.
+- Update `docs/implementation-plan.md` when a phase boundary or major
+  architectural decision changes.
