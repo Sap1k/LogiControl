@@ -31,6 +31,7 @@ windows = { workspace = true, features = [
 
 [dev-dependencies]
 logicontrol-hid = { workspace = true, features = ["testing"] }
+logicontrol-ipc = { workspace = true, features = ["testing"] }
 logicontrol-client = { workspace = true }
 tempfile = { workspace = true }
 
