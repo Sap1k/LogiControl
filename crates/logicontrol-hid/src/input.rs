@@ -136,16 +136,40 @@ fn button_groups(descriptor: &InputDescriptor) -> Vec<(u16, u16)> {
     groups
 }
 
+/// The Button usage page: the only page whose usages are button numbers.
+pub const BUTTON_USAGE_PAGE: u16 = 0x09;
+
+/// The distinct usages one button capability declares, in order (an
+/// inverted range is read between its two ends).
+fn declared_usages(capability: &ButtonCapability) -> impl Iterator<Item = u16> {
+    let (first, last) = if capability.usage_first <= capability.usage_last {
+        (capability.usage_first, capability.usage_last)
+    } else {
+        (capability.usage_last, capability.usage_first)
+    };
+    first..=last
+}
+
 /// Parses one input report.
 ///
 /// Values are read in capability order, one per usage of each range, until
 /// [`MAX_INPUT_VALUES`] have been collected; absent usages are skipped.
+///
 /// Pressed buttons are read once per (usage page, link collection) with a
-/// buffer for every declared usage, so no press is dropped; they are
-/// de-duplicated, sorted ascending, and then capped at
+/// buffer for every declared usage, so no press is dropped. Only usages on
+/// the Button page ([`BUTTON_USAGE_PAGE`]) are button numbers (one-based, the
+/// HID usage); usage 0 ("no button", what a zero-filled usage buffer holds)
+/// is never one. They are de-duplicated, sorted ascending, and then capped at
 /// [`MAX_PRESSED_BUTTONS`] (the lowest usages are kept). A group whose read
-/// fails is skipped. Button "numbers" are the HID usages, exactly as the
-/// legacy reader reported them (usages from different pages share one list).
+/// fails is skipped.
+///
+/// hidparse also reports every other variable 1-bit field as a button
+/// capability, for example the vendor-defined (page 0xFF00) status bits in
+/// Logitech wheel descriptors. The legacy reader merged those usages into the
+/// button list, so a set vendor bit with usage 1 showed as button 1 pressed.
+/// They are reported as values instead, one per declared usage, with raw
+/// value 1 when set and 0 otherwise (logical range 0..=1), after the
+/// descriptor's own values and within [`MAX_INPUT_VALUES`].
 pub fn parse_input_report<R: ReportFieldReader + ?Sized>(
     sequence: u64,
     sampled_at: SystemTime,
@@ -175,8 +199,33 @@ pub fn parse_input_report<R: ReportFieldReader + ?Sized>(
     let mut pressed = BTreeSet::new();
     for (usage_page, link_collection) in button_groups(descriptor) {
         let capacity = button_group_capacity(descriptor, usage_page, link_collection);
-        if let Some(usages) = reader.pressed_usages(usage_page, link_collection, capacity) {
-            pressed.extend(usages);
+        let Some(usages) = reader.pressed_usages(usage_page, link_collection, capacity) else {
+            continue;
+        };
+        if usage_page == BUTTON_USAGE_PAGE {
+            pressed.extend(usages.into_iter().filter(|&usage| usage != 0));
+            continue;
+        }
+        let set: BTreeSet<u16> = usages.into_iter().collect();
+        let mut seen = BTreeSet::new();
+        let declared = descriptor
+            .buttons
+            .iter()
+            .filter(|cap| cap.usage_page == usage_page && cap.link_collection == link_collection)
+            .flat_map(declared_usages);
+        for usage in declared {
+            if values.len() >= MAX_INPUT_VALUES {
+                break;
+            }
+            if seen.insert(usage) {
+                values.push(HidInputValue {
+                    usage_page,
+                    usage,
+                    raw_value: i32::from(set.contains(&usage)),
+                    logical_minimum: 0,
+                    logical_maximum: 1,
+                });
+            }
         }
     }
 
@@ -390,22 +439,191 @@ mod tests {
                     usage_last: 200,
                 },
                 ButtonCapability {
-                    usage_page: 0x0A,
-                    link_collection: 0,
+                    usage_page: 0x09,
+                    link_collection: 1,
                     usage_first: 1,
                     usage_last: 200,
                 },
             ],
         };
         let mut reader = MapReader::default();
-        // 300 reported usages, 200 distinct.
+        // 300 reported usages in two collections, 200 distinct.
         reader
             .buttons
             .insert((0x09, 0), (101..=200).chain(1..=100).collect());
-        reader.buttons.insert((0x0A, 0), (50..=149).collect());
+        reader.buttons.insert((0x09, 1), (50..=149).collect());
         let report = parse_input_report(1, SystemTime::UNIX_EPOCH, &descriptor, &mut reader);
         assert_eq!(report.pressed_buttons, (1..=128).collect::<Vec<u16>>());
     }
+    /// What `HidP_GetUsageValue` / `HidP_GetUsages` return for one report of
+    /// a bit-packed descriptor: each field is (usage page, link collection,
+    /// first usage, last usage, bit offset, bit size, report count).
+    /// Variable 1-bit fields are what hidparse turns into button capabilities,
+    /// whatever their usage page; a field with one usage and a report count
+    /// above one repeats that usage for every bit.
+    struct BitReport {
+        fields: Vec<(u16, u16, u16, u16, usize, usize, usize)>,
+        bytes: Vec<u8>,
+    }
+
+    impl BitReport {
+        fn bits(&self, offset: usize, size: usize) -> u32 {
+            (0..size).fold(0, |value, bit| {
+                let at = offset + bit;
+                let set = self
+                    .bytes
+                    .get(at / 8)
+                    .is_some_and(|b| b >> (at % 8) & 1 == 1);
+                value | (u32::from(set) << bit)
+            })
+        }
+    }
+
+    impl ReportFieldReader for BitReport {
+        fn usage_value(&mut self, page: u16, link: u16, usage: u16) -> Option<u32> {
+            self.fields
+                .iter()
+                .find(|f| f.0 == page && f.1 == link && f.5 > 1 && (f.2..=f.3).contains(&usage))
+                .map(|f| self.bits(f.4, f.5))
+        }
+
+        fn pressed_usages(&mut self, page: u16, link: u16, _capacity: usize) -> Option<Vec<u16>> {
+            let mut pressed = Vec::new();
+            for f in self
+                .fields
+                .iter()
+                .filter(|f| f.0 == page && f.1 == link && f.5 == 1)
+            {
+                for index in 0..f.6 {
+                    if self.bits(f.4 + index, 1) == 1 {
+                        let usage = (f.2 + index as u16).min(f.3);
+                        pressed.push(usage);
+                    }
+                }
+            }
+            Some(pressed)
+        }
+    }
+
+    /// The Driving Force GT's native input report (unnumbered, report ID byte
+    /// first as Windows delivers it): hat switch in the low nibble of the
+    /// first data byte (8 = centred, outside the logical 0..=7 range), 21
+    /// Button-page buttons, then 1-bit vendor-defined (page 0xFF00, usage 1)
+    /// status bits as Logitech descriptors declare them, then the 14-bit
+    /// steering axis and the pedals. The vendor bits are set here, as they can
+    /// be on hardware; no button is pressed.
+    fn dfgt_like(pressed: &[u16]) -> (InputDescriptor, BitReport) {
+        let link = 1;
+        let descriptor = InputDescriptor {
+            values: vec![
+                ValueCapability {
+                    usage_page: 0x01,
+                    link_collection: link,
+                    usage_first: 0x39,
+                    usage_last: 0x39,
+                    bit_size: 4,
+                    logical_minimum: 0,
+                    logical_maximum: 7,
+                },
+                ValueCapability {
+                    usage_page: 0x01,
+                    link_collection: link,
+                    usage_first: 0x30,
+                    usage_last: 0x30,
+                    bit_size: 14,
+                    logical_minimum: 0,
+                    logical_maximum: 16_383,
+                },
+            ],
+            buttons: vec![
+                ButtonCapability {
+                    usage_page: 0x09,
+                    link_collection: link,
+                    usage_first: 1,
+                    usage_last: 21,
+                },
+                ButtonCapability {
+                    usage_page: 0xFF00,
+                    link_collection: link,
+                    usage_first: 1,
+                    usage_last: 1,
+                },
+            ],
+        };
+        // Data bits start after the report ID byte.
+        let base = 8;
+        let fields = vec![
+            (0x01, link, 0x39, 0x39, base, 4, 1),
+            (0x09, link, 1, 21, base + 4, 1, 21),
+            (0xFF00, link, 1, 1, base + 25, 1, 3),
+            (0x01, link, 0x30, 0x30, base + 28, 14, 1),
+        ];
+        let mut bytes = vec![0u8; 9];
+        bytes[1] = 0x08; // hat centred
+        let mut set = |bit: usize| bytes[bit / 8] |= 1 << (bit % 8);
+        for vendor in 0..3 {
+            set(base + 25 + vendor);
+        }
+        for &button in pressed {
+            set(base + 4 + usize::from(button) - 1);
+        }
+        // Steering at 8192 (centre).
+        for bit in 0..14 {
+            if 8_192u32 >> bit & 1 == 1 {
+                set(base + 28 + bit);
+            }
+        }
+        (descriptor, BitReport { fields, bytes })
+    }
+
+    #[test]
+    fn dfgt_vendor_status_bits_are_not_reported_as_button_one() {
+        // The physical Driving Force GT showed button 1 as always pressed:
+        // the vendor-defined 1-bit fields (page 0xFF00, usage 1) are button
+        // capabilities to hidparse, and their usage 1 was merged into the
+        // Button-page list.
+        let (descriptor, mut reader) = dfgt_like(&[]);
+        let report = parse_input_report(1, SystemTime::UNIX_EPOCH, &descriptor, &mut reader);
+        assert_eq!(report.pressed_buttons, Vec::<u16>::new());
+        // The hat stays a value and reads as centred.
+        let hat = report.values.iter().find(|v| v.usage == 0x39).unwrap();
+        assert_eq!(hat.raw_value, 8);
+        let steering = report.values.iter().find(|v| v.usage == 0x30).unwrap();
+        assert_eq!(steering.raw_value, 8_192);
+        // The vendor bits remain visible as diagnostic 0/1 values.
+        let vendor = report
+            .values
+            .iter()
+            .find(|v| v.usage_page == 0xFF00)
+            .unwrap();
+        assert_eq!(
+            (vendor.usage, vendor.raw_value, vendor.logical_maximum),
+            (1, 1, 1)
+        );
+    }
+
+    #[test]
+    fn dfgt_buttons_keep_their_one_based_numbers() {
+        let (descriptor, mut reader) = dfgt_like(&[1, 7, 21]);
+        let report = parse_input_report(1, SystemTime::UNIX_EPOCH, &descriptor, &mut reader);
+        assert_eq!(report.pressed_buttons, vec![1, 7, 21]);
+        let (descriptor, mut reader) = dfgt_like(&[2]);
+        let report = parse_input_report(1, SystemTime::UNIX_EPOCH, &descriptor, &mut reader);
+        assert_eq!(report.pressed_buttons, vec![2]);
+    }
+
+    #[test]
+    fn usage_zero_from_a_zero_filled_buffer_is_not_a_button() {
+        let descriptor = InputDescriptor {
+            values: vec![],
+            buttons: vec![button(1, 4)],
+        };
+        let mut reader = MapReader::default();
+        reader.buttons.insert((0x09, 0), vec![0, 3, 0]);
+        let report = parse_input_report(1, SystemTime::UNIX_EPOCH, &descriptor, &mut reader);
+        assert_eq!(report.pressed_buttons, vec![3]);
+    }
+
     #[test]
     fn button_capacity_matches_legacy_arithmetic() {
         assert_eq!(button_capacity(&button(1, 1)), 1);
