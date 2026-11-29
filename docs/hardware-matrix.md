@@ -112,6 +112,14 @@ with a recorded run (date, commit, wheel, result) added under a new
   unplugged mid-write, the stuck write is canceled.
 - The extra StopAll on detach and when a pump is dropped is harmless on the
   wheel (no click or jolt).
+- Attach writes range and autocenter twice (device initialization, then
+  the runtime's policy when it takes the output, then the ready barrier),
+  as the .NET implementation did: harmless on the wheel (no visible jump of
+  the rim or the centering spring).
+- The output stage writes the slot-0 force report again after every render,
+  even when it is identical to the last one: check that this costs nothing
+  on the wheel (no audible or felt artefacts) and record USB load or write
+  latency in `telemetry` during a long effect.
 - Emergency Stop during output: force stops at once and stays off; record
   the report sequence if a USB capture is available.
 - Fault path after a real device-gone error: unplug during a constant
@@ -165,11 +173,19 @@ with a recorded run (date, commit, wheel, result) added under a new
   thread remains.
 - A game that exits without releasing its effects: the broker ends the
   session and sends StopAll.
-- Broker restart mid-game: calls fail with `DIERR_NOTDOWNLOADED` or
-  `DIERR_INPUTLOST`, the game downloads its effects again, force returns.
+- Broker restart mid-game: calls fail with `DIERR_INPUTLOST` while the
+  broker is away; afterwards the DLL's old effect handles (which it owns and
+  never reuses) fail with `DIERR_NOTDOWNLOADED`. Record whether real games
+  then download their effects again and force returns, and how long it
+  takes.
 - Heartbeat and the 350 ms lease against the real broker: no spurious lease
-  expiry during normal play; a hung game (suspend it in a debugger or with
-  Resource Monitor) loses force within about 350 ms.
+  expiry during normal play; a game process suspended as a whole (in a
+  debugger or with Resource Monitor) loses force within about 350 ms.
+- A game whose main thread hangs while the DLL's heartbeat thread keeps
+  running keeps its last force applied: the lease only catches a frozen
+  process. Observe with a real game (for example by breaking only the
+  game's main thread in a debugger) and record how the wheel behaves and
+  that Emergency Stop clears it.
 - The 1 s connect negative cache: with the broker stopped, games do not
   stutter; after starting the broker, force returns within about a second.
 - Games that pass a DirectX 5-sized `DIEFFECT`: the DLL rejects it with
@@ -220,16 +236,36 @@ with a recorded run (date, commit, wheel, result) added under a new
 
 ### Control panel on a real desktop
 
-The items marked (pending) depend on UI work that is not in this tree yet.
+The control panel's Windows integration is covered by tests with fakes
+only. Steps for each item are in the runbook (step 13).
 
-- Tray icon and close-to-tray (pending).
-- Single instance (pending).
-- File dialogs for executables, import and export (pending).
-- The Windows consent prompt for provider install, repair and uninstall,
-  and the messages shown afterwards (pending).
-- Launch at sign-in (pending).
-- Per-monitor DPI changes when the window moves between monitors.
-- Live theme change (system light/dark) while the window is open.
+- Tray: the icon appears (its presence is trusted as Slint reports it;
+  nothing else checks it), the tooltip and menu status follow the broker
+  state, a left click opens the window, every menu item works, closing the
+  window hides it to the tray, the icon survives an Explorer restart, and
+  `--tray` starts hidden. A lost broker connection while hidden shows in the
+  tooltip and menu status (there is no balloon notification).
+- Single instance: a second start brings the first window forward and
+  exits.
+- Window placement is restored after restart, including on a monitor that
+  has since been removed; a held force test stops on Alt-Tab.
+- Dialogs: browse for an executable, import (a file over 4 MiB is refused),
+  export, support bundle.
+- Provider flow with the real tool: declined consent prompt (calm message,
+  nothing changed), accepted install, a moved LogiControl folder reported as
+  needing repair and fixed by Repair, another provider replaced with
+  Replace and restored by Uninstall, and no `logicontrol-setup-*.json`
+  result file left in `%TEMP%`.
+- Launch at sign-in: the `LogiControl` value under
+  `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` holds the panel's
+  path with `--tray`, it starts hidden at sign-in, and turning the setting
+  off removes the value.
+- The soft-stop switch: the broker started afterwards reports soft stop
+  enabled (`LogiControl.Broker.exe info`); the restart offer appears only
+  for a broker the panel started.
+- High contrast is picked up within a few seconds; per-monitor DPI changes
+  when the window moves between monitors; live theme change (system
+  light/dark) while the window is open.
 - Screen reader labels on every control.
 
 ### CI and release

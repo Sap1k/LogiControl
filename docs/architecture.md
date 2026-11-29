@@ -20,14 +20,14 @@ repeat it.
 | LogiControl.Broker.exe CLI  |     |  store (profiles.v2.json, log) |
 +-----------------------------+     +--------------------------------+
 
-LogiControl.Setup.exe: run on demand, elevated, writes the provider registration.
+LogiControl.Setup.exe: started elevated by the UI (or by hand), writes the provider registration.
 ```
 
 | Process | Built from | Role |
 |---|---|---|
 | Game with the provider DLL | `logicontrol-ffb` (`LogiControl.Ffb.x64.dll`, `LogiControl.Ffb.x86.dll`) | DirectInput loads it as the wheel's effect driver. It translates `IDirectInputEffectDriver` calls into provider-pipe requests. |
 | Broker | `logicontrol-broker` (`LogiControl.Broker.exe`) | The only process that opens the wheel. Owns effects, mixing, timing, profiles, safety policy, device lifecycle and HID output. One per user; a second one exits with code 3. |
-| Control panel | `logicontrol-ui` (`LogiControl.exe`) | A control-pipe client. Never opens a HID device. |
+| Control panel | `logicontrol-ui` (`LogiControl.exe`) | A control-pipe client. Launches the broker when none runs and the setup tool (elevated) on request. Never opens a HID device. |
 | Command-line client | `logicontrol-broker` subcommands | Control-pipe client for `status`, `devices`, `settings`, `emergency-stop` and so on. |
 | Setup | `logicontrol-setup` (`LogiControl.Setup.exe`) | Registers and unregisters the provider DLL. Not running otherwise. |
 
@@ -53,6 +53,15 @@ the thread it runs on.
    heartbeat thread (`logicontrol-ffb-heartbeat`) sends a heartbeat whenever
    no other request was sent for 100 ms. A failed connect is remembered for
    1 s, during which calls fail at once without waiting for the pipe.
+
+   The effect handle the game receives belongs to the DLL, not the broker:
+   one counter per COM driver object issues 1, 2, 3, ... and never reuses a
+   number, and each broker session maps those handles to its own. After a
+   reconnect (for example a broker restart) the map is empty, so an old
+   handle fails with `DIERR_NOTDOWNLOADED` without anything being sent and
+   can never address an effect downloaded later; DirectInput then downloads
+   the effect again. (E2E test
+   `stale_handle_after_reconnect_never_addresses_a_new_effect`.)
 3. **Receive.** In the broker, the provider accept thread hands the
    connection to its own connection thread (`logicontrol-service`
    `provider.rs`). The thread decodes the frame, checks the values the
@@ -159,8 +168,13 @@ The rules the machine enforces:
   container ID, USB location path or parent instance. Ambiguous evidence
   leaves the wheel read-only.
 - Attaching writes StopAll, autocenter off, the range report(s) and the
-  autocenter parameters, then waits for an output barrier before the wheel
-  is reported ready.
+  autocenter parameters, hands the transport to the runtime (whose policy
+  publishes range and autocenter again), then waits for a ready barrier
+  before the wheel is reported ready. Range and autocenter therefore reach
+  the wheel twice on attach, as they did in the .NET implementation.
+- A settings change sends no report from the device layer: the runtime
+  republishes range and autocenter to an attached wheel itself (test
+  `a_settings_change_sends_no_report_from_the_device_layer`).
 - With one supported wheel present, it is used automatically. With several,
   the user must select one (`SelectWheel`); a selection is sticky across
   removal. Changing the selection detaches the old wheel (StopAll last)
@@ -182,8 +196,12 @@ The four catalog wheels and their switch plans are in
   request renews the lease, and the DLL sends a heartbeat after 100 ms
   without another request. When
   the lease expires, the coordinator resets that session's effects,
-  publishes StopAll and releases ownership. This covers a hung game; a game
-  that crashes or exits closes the pipe, which ends the session at once.
+  publishes StopAll and releases ownership. This covers a game process that
+  stops entirely (or whose DLL heartbeat thread stops); a game that crashes
+  or exits closes the pipe, which ends the session at once. It does not
+  cover a game whose own thread hangs while the DLL's heartbeat thread keeps
+  running: the lease stays renewed and the last force stays applied until
+  the game recovers, exits, or Emergency Stop is used.
 - A provider's `StopAll` or `Reset` device command affects only its own
   effects; a non-owner's command does not touch the wheel.
 
@@ -217,7 +235,9 @@ applications list.
 The control pipe carries JSON requests (see [IPC v2](ipc-v2.md)).
 `logicontrol-client` wraps them in the `ControlApi` trait;
 `PipeControlClient` is the pipe implementation used by the broker's
-command-line client.
+command-line client and by the control panel. It connects lazily on the
+first request and, after a transport failure, makes exactly one connect
+attempt on the next request (no retry loops).
 
 The UI (`logicontrol-ui`) is built around one state value and one reducer:
 
@@ -235,12 +255,57 @@ The UI (`logicontrol-ui`) is built around one state value and one reducer:
   monitor runs, force-test renewal every 100 ms.
 - `fake`: an in-memory broker used by tests and by `--mock`.
 
-State of the UI in this tree: the window, reducer, workers, mock broker,
-support-bundle builder and preference model exist and are tested. The
-connection to a running broker, broker launching, the tray icon,
-file dialogs, persistence of preferences and launch at sign-in are not yet
-implemented: without `--mock` the window shows the "broker stopped" state,
-and the corresponding actions report "not available in this build".
+- `host`: performs every effect that is not a request or a timer, each
+  concern behind a small seam so tests use fakes and temp directories.
+  `RealHost` wires the Windows implementations together; slow work runs on
+  background threads and comes back as events.
+
+What the host does (`crates/logicontrol-ui/src/host`):
+
+- **Broker process** (`broker.rs`). On start the panel connects to a
+  running broker or launches one hidden: `LogiControl.Broker.exe` from its
+  own folder (then cargo's `logicontrol-broker.exe`;
+  `LOGICONTROL_BROKER_PATH` overrides), with `serve` plus `--fake-hid`,
+  `--enable-soft-stop` and `--instance` as configured. Exit code 3 from the
+  launched broker means another broker already runs, and the panel uses
+  that one. A launch failure (path, exit code, the tail of its stderr) is
+  its own state with Retry. On Exit the panel asks the broker to shut down
+  when it started it, or always if the user chose that in Settings; it
+  waits up to 5 s and terminates only a broker it started.
+- **Window and tray.** The notification-area icon is Slint's
+  `SystemTrayIcon` (`ui/tray.slint`), with a tooltip and a menu: open,
+  status, active profile, start or stop the broker, Emergency Stop (or its
+  reset), Exit. Closing the window hides it to the tray; if Slint reports
+  that it could not create the icon, closing minimizes instead and the
+  window explains why. Nothing else checks that the icon exists. There is
+  no balloon notification: when the broker connection is lost while the
+  window is hidden, the tooltip and the menu's status line show it.
+  `--tray` starts hidden.
+- **Single instance** (`shell.rs`): a per-user named mutex
+  (`Local\LogiControl.UI.<SID>[.<instance>]`); a second launch signals the
+  first to show its window and exits.
+- **Preferences and window placement** (`prefs_store.rs`, `placement.rs`):
+  `ui.v1.json` in `%LOCALAPPDATA%\LogiControl`; the saved placement is
+  clamped to the current monitors' work areas.
+- **Window events** (`window.rs`): activation, move and minimize are
+  observed through Slint's winit accessor; deactivation stops a held force
+  test.
+- **Files and shell** (`files.rs`, `shell.rs`): the standard open and save
+  dialogs, bounded import reads (4 MiB), executable version resources and
+  icons (extracted off the UI thread), clipboard, links, high-contrast
+  detection.
+- **Launch at sign-in** (`signin.rs`): the value `LogiControl` under
+  `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`, holding the panel's
+  own path with `--tray`.
+- **Soft stop switch.** Settings → "Enable experimental soft stop" is a
+  preference; it adds `--enable-soft-stop` the next time the panel launches
+  the broker, and offers to restart a broker the panel started. A broker
+  started by someone else keeps its own options.
+- **Provider setup** (`setup.rs`): see the next section.
+
+`--mock` replaces the broker with `fake::FakeBroker` and the host with a
+demo host; it touches no broker, registry or file. `--version` and `--help`
+are answered before anything else (no window, no single-instance check).
 
 ## Provider registration
 
@@ -276,10 +341,19 @@ The tool is backup-first and manifest-owned:
 - All registry access goes through the `Registry` trait; the tests use
   `MemoryRegistry` and never touch the real registry.
 
-The control panel is meant to use the read-only `status` in-process and to
-launch `LogiControl.Setup.exe` elevated for install, repair and uninstall,
-reading its `--result-file`. That integration is not in this tree yet (see
-the previous section).
+The control panel shows the provider's state on a card (on Overview, at the
+top while the provider is not installed, and in Settings). It reads the
+status in process with `logicontrol_setup::system_status`, which only reads
+the registry and the state directory. For Install, Repair, Replace (install
+with `--replace-existing-provider`) and Uninstall it asks for confirmation,
+then starts `LogiControl.Setup.exe` (or cargo's `logicontrol-setup.exe`)
+from its own folder through `ShellExecuteExW` with the `runas` verb, so
+Windows shows its consent prompt. It passes `--quiet` and `--result-file`
+with a new `%TEMP%\logicontrol-setup-<uuid>.json`, waits up to five
+minutes, reads the result document and deletes it. A declined prompt is
+reported as "nothing was changed". Tests drive this procedure with a fake
+runner (`crates/logicontrol-ui/tests/provider_flow.rs`); nothing is run
+elevated by a test.
 
 ## Trust boundaries
 
@@ -302,23 +376,50 @@ tests run against the fake transport's ordered output log.
 
 | Path | Mechanism | Proven by |
 |---|---|---|
-| Normal shutdown | Ordered shutdown: StopAll and drain, detach (runtime StopAll barrier, then the pump's final StopAll), close | `logicontrol-service` `normal_shutdown_writes_stop_all_last_and_closes_the_transport`, `shutdown_while_idle_still_ends_with_stop_all`; `logicontrol-devices` `shutdown_from_attached_writes_stop_all_last_and_closes_everything` |
+| Normal shutdown | Ordered shutdown: StopAll and drain, detach (runtime StopAll barrier, then the pump's final StopAll), close | `logicontrol-service` `normal_shutdown_writes_stop_all_last_and_closes_the_transport`, `shutdown_while_idle_still_ends_with_stop_all`; `logicontrol-devices` `shutdown_from_attached_writes_stop_all_last_and_closes_everything`; e2e `broker_shutdown_and_restart_under_a_playing_game` |
 | Control `Shutdown` | StopAll barrier drained, reply, then the ordered shutdown | `control_shutdown_drains_and_stops_the_host`; broker `serve_and_every_client_command` |
 | Console close, Ctrl+C, Ctrl+Break, logoff, system shutdown | Console handler and hidden session window signal the main thread, which runs the ordered shutdown (terminating events wait up to 4.5 s) | broker `ctrl_break_shuts_down_cleanly`, `window_close_shuts_down_cleanly`; unit tests `terminating_events_wait_for_the_shutdown_to_finish`, `window_messages_map_to_triggers` |
-| IPC loss, client crash | The connection ends; a guard closes the session on the runtime thread, which resets its effects and publishes StopAll if it owned the wheel | `provider_disconnect_mid_effect_stops_the_wheel`; engine `close_session_resets_effects_and_requests_barrier_only_for_the_owner` |
-| Client hang | The 350 ms owner lease expires: reset, StopAll, release | `provider_hang_expires_the_lease`; engine `lease_expiry_resets_owner_requests_barrier_and_releases_ownership` |
-| Invalid input | Rejected before the engine; never changes output; three protocol errors close the connection (and so end the session) | `invalid_input_never_changes_output_and_three_violations_close`, `oversize_frame_is_refused_without_reading_it`; `logicontrol-ffb` `marshaller.rs` tests |
-| Device removal | Effects reset, StopAll attempted, transport closed; the wheel is attached again when it returns | `device_removal_resets_effects_and_reattach_works`; devices `removal_while_attached_resets_effects_and_recovery_reattaches` |
-| Output fault (write error, timeout, full queue) | The pump stops, attempts one StopAll, drops the transport and reports the fault; the device layer faults and rescans | `output_write_fault_resets_and_recovers_on_rescan`; runtime `hid_write_failure_attempts_stop_all_closes_transport_and_signals_fault`, `write_timeout_faults_the_pump`, `full_queue_faults_safe_instead_of_dropping_a_barrier` |
+| IPC loss, client crash | The connection ends; a guard closes the session on the runtime thread, which resets its effects and publishes StopAll if it owned the wheel | `provider_disconnect_mid_effect_stops_the_wheel`; engine `close_session_resets_effects_and_requests_barrier_only_for_the_owner`; e2e `game_process_crash_without_goodbye_stops_the_wheel` (a separate game process killed with `TerminateProcess`), `game_releases_the_driver_mid_effect`, `directinput_unbinding_mid_effect_stops_the_wheel` |
+| Client hang (the DLL's heartbeat stops) | The 350 ms owner lease expires: reset, StopAll, release | `provider_hang_expires_the_lease`; engine `lease_expiry_resets_owner_requests_barrier_and_releases_ownership`; e2e `hung_game_loses_its_lease`, `dll_heartbeat_holds_the_lease_in_real_time` |
+| Invalid input | Rejected before the engine; never changes output; three protocol errors close the connection (and so end the session) | `invalid_input_never_changes_output_and_three_violations_close`, `oversize_frame_is_refused_without_reading_it`; `logicontrol-ffb` `marshaller.rs` tests; e2e `invalid_input_is_refused_and_never_changes_output` |
+| Device removal | Effects reset, StopAll attempted, transport closed; the wheel is attached again when it returns | `device_removal_resets_effects_and_reattach_works`; devices `removal_while_attached_resets_effects_and_recovery_reattaches`; e2e `wheel_unplugged_and_replugged_while_playing` |
+| Output fault (write error, timeout, full queue) | The pump stops, attempts one StopAll, drops the transport and reports the fault; the device layer faults and rescans | `output_write_fault_resets_and_recovers_on_rescan`; runtime `hid_write_failure_attempts_stop_all_closes_transport_and_signals_fault`, `write_timeout_faults_the_pump`, `full_queue_faults_safe_instead_of_dropping_a_barrier`; e2e `output_write_fault_mid_effect_recovers_on_rescan` |
 | Internal failure, panic | A panic on the runtime thread takes the fail-safe StopAll path and faults the runtime (new provider sessions refused, control still works); a pump thread panic is an output fault; a panic in `serve` still runs the ordered shutdown and exits with code 1 | `runtime_fault_stops_output_refuses_sessions_and_keeps_control`; runtime `mixer_panic_takes_the_fault_path`, `pump_thread_panic_reaches_the_runtime_as_an_output_fault`, `writer_thread_panic_faults_safe`; broker `a_panic_runs_the_ordered_shutdown_and_exits_1` |
 | Dropping the output | Dropping a pump writes a final StopAll; a stuck write is canceled after a grace period | runtime `drop_writes_a_final_stop_all_and_closes_the_transport`, `drop_cancels_a_stuck_write_after_the_grace_period`, `dropping_the_last_handle_shuts_down_with_stop_all` |
-| Emergency Stop | A latch: output held at zero, every effect stopped, idle autocenter off, provider Hello and StartEffect refused until a confirmed reset | `emergency_stop_latches_until_confirmed_reset`; runtime `emergency_stop_disables_idle_autocenter_until_manual_reset`; devices `reattach_while_emergency_stop_is_latched_never_enables_idle_autocenter` |
-| Force test end | Stop request, lease expiry (350 ms), the owning connection closing, a provider connecting, removal, Emergency Stop, shutdown; each ends with StopAll | `force_test_start_renew_and_stop`, `force_test_lease_expires_on_the_clock`, `force_test_ends_when_its_connection_closes`, `force_test_ends_when_a_provider_connects`, `force_test_ends_on_wheel_removal`, `force_test_ends_on_emergency_stop`; engine `force_test_ends_with_barrier_on_every_end_condition` |
+| Emergency Stop | A latch: output held at zero, every effect stopped, idle autocenter off, provider Hello and StartEffect refused until a confirmed reset | `emergency_stop_latches_until_confirmed_reset`; runtime `emergency_stop_disables_idle_autocenter_until_manual_reset`; devices `reattach_while_emergency_stop_is_latched_never_enables_idle_autocenter`; e2e `emergency_stop_from_the_control_client` |
+| Force test end | Stop request, lease expiry (350 ms), the owning connection closing, a provider connecting, removal, Emergency Stop, shutdown; each ends with StopAll | `force_test_start_renew_and_stop`, `force_test_lease_expires_on_the_clock`, `force_test_ends_when_its_connection_closes`, `force_test_ends_when_a_provider_connects`, `force_test_ends_on_wheel_removal`, `force_test_ends_on_emergency_stop`; engine `force_test_ends_with_barrier_on_every_end_condition`; e2e `running_force_test_ends_when_a_game_connects` |
 
 Test names without a crate are in `crates/logicontrol-service/tests`
 (`stop_all.rs`, `control.rs`). Broker tests are in
 `crates/logicontrol-broker/tests/process.rs`; they start the real executable
-with `--fake-hid` on a unique instance.
+with `--fake-hid` on a unique instance. End-to-end ("e2e") tests are in
+`crates/logicontrol-e2e/tests` (described below).
+
+## End-to-end tests
+
+`logicontrol-e2e` holds 45 tests that run the whole chain except DirectInput
+and the wheel: the real provider DLL, loaded with `LoadLibraryW` and driven
+through its COM vtables the way DirectInput drives it, against the real
+broker service hosted in-process on fake HID. Expected HID bytes are
+computed from the protocol encoder, the effect engine and the legacy golden
+vectors, and compared with the fake transport's ordered output log. The
+suite runs on x64 and x86 (`tools/build/check.ps1` includes the crate in its
+x86 set, so the 32-bit DLL is exercised too).
+
+| File | Covers |
+|---|---|
+| `happy_path.rs` | Each wheel model native and arriving in compatibility mode; an unknown `C294` revision stays read-only and the game is refused |
+| `effects.rs` | Every effect type, envelopes, start delay, durations and iterations, pause/continue, actuators, StopAll and Reset, solo start |
+| `sessions.rs` | Two games and ownership, profiles by executable, Driving Force Pro ranges, the force test against games |
+| `safety.rs` | The StopAll paths in the table above, broker restart, stale effect handles |
+| `soft_stop.rs` | Soft stop on and off |
+| `lifecycle.rs` | Twenty full cycles without leaking threads or handles; the DLL stays unloadable |
+
+Each test takes one process-wide lock (the DLL reads
+`LOGICONTROL_IPC_INSTANCE` from the shared environment), uses its own
+unique instance, broker, fake HID and temporary data directory, and refuses
+to run unless `LOGICONTROL_FORBID_HID=1` is set. Nothing touches the
+registry, real DirectInput or a device.
 
 Other failure rules:
 

@@ -60,17 +60,20 @@ All automated-test-only; nothing below has run on a physical wheel.
   (for example: per-slot coalescing of condition changes, a non-owner's
   StopAll no longer touching the wheel, effects started during pause
   beginning on continue).
-- The control panel's state model, reducer, workers, pages and mock broker.
+- The control panel: state model, reducer, workers, pages, mock broker, and
+  its Windows integration (real broker connection and launch, tray icon,
+  single instance, preferences and window placement, file dialogs, launch
+  at sign-in, provider installation through the elevated setup tool, the
+  soft-stop switch).
+- End-to-end tests (`logicontrol-e2e`): the real provider DLL driven through
+  COM against the real service on fake HID, on x64 and x86.
+- The provider DLL owns its effect handles, so a stale handle after a
+  broker restart can never address a new effect.
 - `tools/build/check.ps1`, the CI and release workflows, packaging with
   generated license texts.
 
 ## In progress
 
-- The control panel's connection to the real broker, broker launching, the
-  tray icon, file dialogs, persistence, launch at sign-in, and provider
-  installation from the app (launching `LogiControl.Setup.exe` elevated and
-  reading its result file).
-- End-to-end tests in `logicontrol-e2e` (the crate has no tests yet).
 - The first run of the GitHub workflows.
 
 ## Next

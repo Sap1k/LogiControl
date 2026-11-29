@@ -63,12 +63,17 @@ gh attestation verify LogiControl-0.3.0-windows-x64.zip --repo Sap1k/LogiControl
 1. Unzip the archive to a folder you keep, for example
    `C:\Tools\LogiControl`. Do not run it from inside the zip.
 2. Close Logitech Gaming Software or any other tool that drives the wheel.
-3. Start `LogiControl.exe`. It starts the broker in the background.
-4. Install the force-feedback provider when the app offers it. Windows asks
-   for administrator permission. The installer registers LogiControl's
-   DLLs in the registry as the DirectInput force-feedback driver for the
-   four wheels, after backing up whatever was registered there before. You
-   can undo it from **Settings** at any time.
+3. Start `LogiControl.exe`. It starts the broker in the background (or
+   connects to one that is already running) and puts its icon in the
+   notification area.
+4. On the Overview page, choose **Install** on the force-feedback provider
+   card. Windows asks for administrator permission; if you decline, nothing
+   is changed. The installer registers LogiControl's DLLs in the registry as
+   the DirectInput force-feedback driver for the four wheels, after backing
+   up whatever was registered there before. If another provider is
+   registered, the card explains it and offers **Replace** instead; the old
+   entries are put back when you uninstall. You can undo the installation
+   from **Settings** at any time.
 
    Without the app, the same is done from an administrator PowerShell in
    the LogiControl folder:
@@ -83,12 +88,20 @@ gh attestation verify LogiControl-0.3.0-windows-x64.zip --repo Sap1k/LogiControl
    reconnect once.
 6. Start a game that uses DirectInput force feedback.
 
+Closing the window keeps LogiControl running in the notification area.
+Click the icon to open it again; choose **Exit** in its menu to quit. Only
+one copy runs at a time: starting it again opens the existing window.
+**Settings** has **Launch at sign-in**, which starts LogiControl hidden in
+the notification area when you sign in.
+
 ### Settings and data
 
 - Your wheel settings and game profiles are stored in
   `%LOCALAPPDATA%\LogiControl\profiles.v2.json`. The broker is the only
   program that writes this file. Profiles from the earlier .NET version
   (`profiles.v1.json`) are not read or converted.
+- The control panel's own preferences and window position are in
+  `%LOCALAPPDATA%\LogiControl\ui.v1.json`.
 - The broker's log is in `%LOCALAPPDATA%\LogiControl\logs\broker.log`.
 - The provider installer keeps its record and backup in
   `C:\Program Files\LogiControl\Setup`.
@@ -97,7 +110,8 @@ gh attestation verify LogiControl-0.3.0-windows-x64.zip --repo Sap1k/LogiControl
 
 Emergency Stop cuts all force immediately and keeps it off: games cannot
 drive the wheel again until you reset it and confirm that the wheel is
-safe. It is always available in the control panel. From a terminal:
+safe. The **Emergency stop** button is in the header of every page of the
+control panel, and in the notification-area menu. From a terminal:
 
 ```powershell
 .\LogiControl.Broker.exe emergency-stop
@@ -106,10 +120,19 @@ safe. It is always available in the control panel. From a terminal:
 
 Unplugging the wheel's power supply also stops all force.
 
+### Soft stop (experimental)
+
+**Settings → Enable experimental soft stop** makes the broker push the rim
+back when it is turned past the configured steering range. It is off by
+default because it has never been tried on a physical wheel. The setting
+applies the next time LogiControl starts the broker; if LogiControl started
+the running broker, it offers to restart it.
+
 ### Uninstall
 
-1. In the control panel, uninstall the provider from **Settings**, or run
-   this in an administrator PowerShell in the LogiControl folder:
+1. In the control panel, choose **Uninstall** on the provider card in
+   **Settings**, or run this in an administrator PowerShell in the
+   LogiControl folder:
 
    ```powershell
    .\LogiControl.Setup.exe uninstall
@@ -117,11 +140,14 @@ Unplugging the wheel's power supply also stops all force.
 
    This removes only the registry entries LogiControl wrote and puts back
    what was there before.
-2. Exit LogiControl, which also stops the broker. If the broker is still
-   running, stop it with `.\LogiControl.Broker.exe shutdown`.
-3. Delete the LogiControl folder.
-4. Optionally delete `%LOCALAPPDATA%\LogiControl` (your profiles and logs)
-   and `C:\Program Files\LogiControl` (the installer's backup).
+2. Turn off **Launch at sign-in** in **Settings** if you turned it on.
+3. Choose **Exit** in the notification-area menu. This stops the broker if
+   LogiControl started it (or always, if you changed that in **Settings**).
+   If a broker is still running, stop it with
+   `.\LogiControl.Broker.exe shutdown`.
+4. Delete the LogiControl folder.
+5. Optionally delete `%LOCALAPPDATA%\LogiControl` (your profiles, logs and
+   preferences) and `C:\Program Files\LogiControl` (the installer's backup).
 
 ### Reporting problems
 
@@ -129,12 +155,14 @@ Open an issue at <https://github.com/Sap1k/LogiControl/issues>. Include:
 
 - your wheel model, Windows version and the game;
 - what you did, what you expected and what happened;
-- a support bundle from the control panel's **Diagnostics** page. It
-  replaces your user name, file paths and device identifiers with
-  placeholders.
+- a support bundle: **Diagnostics → Export support bundle…** in the
+  control panel. Unless you tick "Include private executable and device
+  paths", it replaces your user name, file paths and device identifiers
+  with placeholders.
 
-If no bundle can be made, attach the output of these commands instead.
-They are not redacted, so check them for personal information first:
+If the control panel cannot reach the broker, attach the output of these
+commands instead. They are not redacted, so check them for personal
+information first:
 
 ```powershell
 .\LogiControl.Broker.exe status
@@ -176,7 +204,14 @@ Run the control panel against a simulated broker:
 ```powershell
 cargo run -p logicontrol-ui -- --mock
 cargo run -p logicontrol-ui -- --mock --scenario dfp --page wheel --theme dark
+cargo run -p logicontrol-ui -- --help
 ```
+
+`--mock` touches nothing real: no broker, no registry, no files. Without
+it, the control panel is the real application: `--fake-hid` makes the
+broker it launches use the simulated wheel, and `LOGICONTROL_IPC_INSTANCE`
+selects a private pipe name, but the panel and that broker still use your
+real `%LOCALAPPDATA%\LogiControl` for preferences, profiles and logs.
 
 Run the broker with a simulated Driving Force GT on a private pipe name and
 data folder, and talk to it from a second terminal:

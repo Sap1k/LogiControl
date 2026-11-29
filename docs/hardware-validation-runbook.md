@@ -16,10 +16,9 @@ For each step: do it, compare with "Expect", write the result into
 stop when "Stop if" applies. The items in the matrix's deferred list say what
 to record in detail.
 
-Steps marked **(UI pending)** need control-panel features that are not in
-the tree this document was written against (connection to the real broker,
-provider installation from the app). Where a command-line alternative
-exists, it is given.
+The control panel steps were checked only with `--mock` and with the
+panel's automated tests; its connection to a real broker, the tray and the
+provider flow have never been seen working on a desktop with a wheel.
 
 ## 0. Prepare
 
@@ -138,19 +137,27 @@ Record: the outputs.
 Stop if: write failures are counted, or the wheel shown is not the one
 under test.
 
-## 4. Control panel attach (UI pending)
+## 4. Control panel attach
 
-Start `LogiControl.exe`. It should connect to the running broker.
+With the broker from step 2 still running, start `LogiControl.exe` from the
+package folder. It connects to the running broker instead of launching a
+second one.
 
 Expect: the Overview page shows the same wheel, state and settings as
-`status`. The Wheel page shows the wheel with automatic selection.
+`status`. The Wheel page shows the wheel with automatic selection. The
+notification-area icon appears; its tooltip names the wheel's state.
+Settings shows the broker as running; because the panel did not start this
+broker, exiting the panel will leave it running (the default "only if
+LogiControl started it").
 
-Record: whether it connects, and screenshots of Overview and Wheel.
+Record: whether it connects, screenshots of Overview and Wheel, the tray
+tooltip text.
 
 Stop if: the panel shows a different wheel or state than the broker
-reports.
+reports, or `LogiControl.Broker.exe info` reports a process ID other than
+the broker started in step 2.
 
-## 5. Input test (UI pending)
+## 5. Input test
 
 Open the Input Test page. Turn the wheel, press each pedal, each button and
 the hat switch. Open `joy.cpl` alongside for comparison.
@@ -164,15 +171,18 @@ generic axes), any control that does not show.
 Stop if: input is missing or wrong in a way that would make the steering
 position unreliable (this also blocks step 13).
 
-## 6. Low-force direction test (UI pending)
+## 6. Low-force direction test
 
 On the Input Test page, hold "left" for about a second, release; then
-"right". There is no command-line equivalent.
+"right". There is no command-line equivalent. Then hold "left" again and
+press Alt+Tab while holding.
 
 Expect: the rim turns gently left, then right, at 30 % after a 150 ms ramp,
-and stops at once on release. `status` afterwards shows no active effects.
+and stops at once on release. Alt+Tab (window deactivation) stops it too.
+`status` afterwards shows no active effects.
 
-Record: direction correct for each button, ramp felt, stop on release.
+Record: direction correct for each button, ramp felt, stop on release and
+on Alt+Tab.
 
 Stop if: the direction is wrong, the force is strong, or it does not stop
 on release. Use Emergency Stop (next step) if it does not stop.
@@ -188,9 +198,10 @@ on release. Use Emergency Stop (next step) if it does not stop.
 
 Expect: `emergency-stop` reports the latch; `status` shows "LATCHED"; the
 reset without `--confirm` is refused (exit code 2) and changes nothing; with
-`--confirm` it reports the reset. If the UI is available, repeat from the
-Emergency Stop button, and try the force test while latched (it must be
-refused).
+`--confirm` it reports the reset. Repeat from the control panel: the
+**Emergency stop** button in the page header, then from the tray menu.
+While latched, the header button becomes **Reset Emergency Stop**, the
+force test is refused, and the reset asks for confirmation.
 
 Record: the outputs; whether the wheel reacted (it should not, with no
 force active).
@@ -206,27 +217,37 @@ Check what is registered now, and what would be written:
 .\LogiControl.Setup.exe plan
 ```
 
-Install from the app (UI pending: Windows asks for permission) or from an
-elevated PowerShell in the package folder:
+Compare with the provider card on the control panel's Overview page; it
+should say the same.
+
+Install from the card: choose **Install** (or **Replace** if the card
+reports another registration, for example one left by the old development
+script), confirm, and first **decline** the Windows permission prompt.
+Then do it again and accept.
+
+The command-line equivalent, from an elevated PowerShell in the package
+folder, is:
 
 ```powershell
 .\LogiControl.Setup.exe install
 ```
 
-If `status` reported a registration made by the old development script,
-`install` refuses with exit code 4 and explains; re-run with
-`--replace-existing-provider` (the old entries are backed up and put back
-on uninstall).
+It refuses with exit code 4 when another registration is in the way; re-run
+with `--replace-existing-provider` (the old entries are backed up and put
+back on uninstall).
 
-Expect: exit code 0; `status` then reports the provider installed for both
-architectures and every wheel mode; the manifest and backup are in
-`C:\Program Files\LogiControl\Setup`.
+Expect: declining shows a calm "nothing was changed" message and
+`LogiControl.Setup.exe status` is unchanged. Accepting installs; the card
+then reports the provider installed, and `status` agrees for both
+architectures and every wheel mode. The manifest and backup are in
+`C:\Program Files\LogiControl\Setup`. No `logicontrol-setup-*.json` file is
+left in `%TEMP%`.
 
-Record: the outputs of `status` before and after, and of `install`
-(`--json` if anything is unexpected).
+Record: the outputs of `status` before and after, the card's messages,
+whether a result file was left behind.
 
-Stop if: any exit code other than 0 or 4, or `status` does not report
-"installed" afterwards.
+Stop if: the card and `status` disagree, the decline changed anything, or
+`status` does not report the provider installed afterwards.
 
 ## 9. A 64-bit DirectInput game
 
@@ -286,18 +307,81 @@ With a game running and force active:
 Wait until the broker has exited, then start it again as in step 2.
 
 Expect: force stops when the broker shuts down; the game keeps running.
-After the restart, the game's next DirectInput calls download its effects
-again and force returns within a few seconds.
+While the broker is away, the DLL returns `DIERR_INPUTLOST`; after the
+restart its old effect handles return `DIERR_NOTDOWNLOADED`. Watch whether the game downloads its effects again and force returns within a few seconds; that is what this step finds out.
 
 Record: the game's behaviour while the broker was down (stutter, errors),
-time until force returned.
+whether and when force returned.
 
-Stop if: the game crashes or force does not return.
+Stop if: the game crashes. If force does not return, record it and go on.
 
-## 13. Soft stop (optional, last)
+## 13. Control panel on the desktop
 
-Only if steps 1 to 12 passed and step 5 showed a reliable steering axis.
-Stop the broker (`shutdown`) and start it with the soft stop enabled:
+No force is needed for this step; keep the wheel connected and idle. Close
+the broker terminal's broker first (`shutdown`) so that the panel starts its
+own.
+
+1. **Tray.** Start `LogiControl.exe`. Check the icon, the tooltip, a left
+   click (opens the window), each menu item (Open, status line, profile
+   line when a game owns the wheel, Start/Stop broker, Emergency stop or
+   its reset, Exit). Close the window: it hides to the tray. Restart
+   Explorer (Task Manager → Windows Explorer → Restart) and check the icon
+   comes back. Stop the broker from the terminal while the window is
+   hidden: the tooltip and the menu's status line show the lost connection
+   (there is no balloon notification). Exit, then start
+   `LogiControl.exe --tray`: it starts hidden.
+2. **Single instance.** With the panel running (window hidden), start
+   `LogiControl.exe` again: the existing window comes forward and no second
+   icon appears.
+3. **Window placement.** Move and resize the window, exit, start again: the
+   placement is restored. If a second monitor is available, exit with the
+   window on it, disconnect that monitor, start again: the window appears on
+   a remaining monitor.
+4. **Dialogs.** On Profiles, browse for a game executable (its icon and
+   name appear). Import a profile file; try a file larger than 4 MiB (it is
+   refused). Export a profile. On Diagnostics, export a support bundle and
+   check the zip's text for redaction with and without "Include private
+   executable and device paths".
+5. **Provider flow with the real tool.** Starting from an installed
+   provider (step 8):
+   - move the whole LogiControl folder elsewhere and start it from there:
+     the card reports that the provider needs repair; **Repair** fixes it;
+   - if another provider registration can be created (for example with
+     the old development script on a test machine), check that the card
+     names it and offers **Replace**; replace it, then **Uninstall** from
+     Settings and confirm with `LogiControl.Setup.exe status` that the other
+     provider's entries are back;
+   - after each action, no `logicontrol-setup-*.json` remains in `%TEMP%`.
+6. **Launch at sign-in.** Turn it on in Settings and check the value:
+
+   ```powershell
+   Get-ItemProperty HKCU:\Software\Microsoft\Windows\CurrentVersion\Run -Name LogiControl
+   ```
+
+   It holds the panel's path followed by `--tray`. Sign out and in: the
+   panel starts hidden. Turn it off: the value is gone.
+7. **Soft-stop switch.** Turn on Settings → "Enable experimental soft stop"
+   while the panel's own broker runs: it offers to restart the broker.
+   Accept, then `LogiControl.Broker.exe info` shows `Soft stop: enabled
+   (experimental)`. Turn it off again the same way. (Do not test the force
+   here; that is step 14.)
+8. **Accessibility and scaling.** Turn on a high-contrast theme: the panel
+   follows within a few seconds. Change the display scaling and move the
+   window between monitors with different scaling. Switch Windows between
+   light and dark mode with the window open. Go through the pages with
+   Narrator and note controls without a useful label.
+
+Record: each numbered item, pass or fail, with screenshots where useful.
+
+Stop if: Exit leaves a broker the panel started running, or anything in
+the provider flow changes the registry differently from what
+`LogiControl.Setup.exe status` reports afterwards.
+
+## 14. Soft stop (optional, last)
+
+Only if steps 1 to 13 passed and step 5 showed a reliable steering axis.
+Stop the broker (`shutdown`, or exit the panel) and start it with the soft
+stop enabled:
 
 ```powershell
 .\LogiControl.Broker.exe serve --verbose --data-dir C:\LogiControlTest\data --enable-soft-stop
@@ -317,7 +401,7 @@ steady when the rim is still, feel at boundary 1500 and at the default
 Stop if: the push goes the wrong way, pulses, or does not release. Use
 Emergency Stop and restart the broker without the flag.
 
-## 14. Finish
+## 15. Finish
 
 ```powershell
 .\LogiControl.Broker.exe shutdown --reason "end of session"

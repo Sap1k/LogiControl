@@ -57,15 +57,35 @@ the tests. It fails when:
 - The broker process tests (`crates/logicontrol-broker/tests/process.rs`)
   start the real executable, always with `--fake-hid`, a unique instance and
   a temporary data directory.
+- The end-to-end suite (`crates/logicontrol-e2e`) loads the real provider
+  DLL and drives it through COM against the real broker service on fake
+  HID. Every test takes a process-wide lock, uses its own unique instance
+  and temporary data directory, and refuses to run unless
+  `LOGICONTROL_FORBID_HID=1` is set. It never touches the registry or real
+  DirectInput.
+- The control panel's tests use the in-memory fake broker, or host the real
+  service in-process on fake HID with a unique instance and a temporary
+  data directory (`crates/logicontrol-ui/tests/real_broker.rs`). Its host
+  pieces (broker process, setup runner, sign-in `Run` value, preferences)
+  sit behind seams that tests replace with fakes and temp directories.
+  `--mock` touches nothing real.
 - `bench-runtime` uses the real runtime with a discarding output sink and
   never enumerates HID.
+
+The control panel without `--mock` is the real application: it launches a
+broker (with real HID unless `--fake-hid` is given) and uses the real
+`%LOCALAPPDATA%\LogiControl`. Do not run it that way from tests or
+automation.
 
 ### The setup tool's in-memory registry
 
 Every registry operation of `logicontrol-setup` goes through its `Registry`
 trait. The tests use `registry::memory::MemoryRegistry`. CI never runs
 `install`, `repair` or `uninstall`. Only `status` and `plan`, which are
-read-only, may be run against the real registry.
+read-only, may be run against the real registry. The control panel's
+provider flow is tested with a fake elevated runner
+(`crates/logicontrol-ui/tests/provider_flow.rs`); no test starts the setup
+tool elevated.
 
 ### What a green run proves
 
@@ -95,7 +115,8 @@ the client, enforces its limits:
 The UI also stops the test itself on release, direction change, navigation,
 window deactivation, hide, close, exit, wheel change, Emergency Stop,
 disconnect, any error reply, a provider session appearing, and unanswered
-renewals (tests in `crates/logicontrol-ui/tests/force_test.rs`). Those are
+renewals (tests in `crates/logicontrol-ui/tests/force_test.rs`; window
+deactivation through the real window hook in `ui_host.rs`). Those are
 conveniences; the broker's lease is the authoritative stop.
 
 ## Emergency Stop latch
@@ -110,8 +131,10 @@ Emergency Stop is a latch, not a momentary StopAll:
   confirmation does (`reset-emergency-stop --confirm` on the command line; a
   confirmation dialog in the UI). A deliberate broker restart also starts
   unlatched.
-- In the UI, Emergency Stop goes through the separate safety worker and
-  pre-empts queued force-test requests.
+- In the control panel, the **Emergency stop** button is in the header of
+  every page and in the notification-area menu. It goes through the
+  separate safety worker and its own connection, and pre-empts queued
+  force-test requests.
 
 ## Manual hardware runs
 

@@ -109,7 +109,7 @@ evidence was produced by the earlier .NET/C++ implementation.
 | `logicontrol-ffb` | DirectInput effect-driver COM DLL (`cdylib`, x86 and x64) |
 | `logicontrol-ui` | Slint control panel; a broker client that never writes HID |
 | `logicontrol-setup` | Provider registration tool and library |
-| `logicontrol-e2e` | Placeholder for end-to-end tests against fake HID (no tests yet) |
+| `logicontrol-e2e` | End-to-end tests: the real provider DLL driven through COM against the real service on fake HID |
 
 Other folders: `fixtures/legacy` holds data captured from the .NET/C++
 implementation; `tools/build`, `tools/release` hold the check and packaging
@@ -122,8 +122,10 @@ Dependency rules:
   any test, example or benchmark names the Win32 backend.
 - The provider DLL depends only on `logicontrol-common`,
   `logicontrol-protocol` (default features: no serde, no `control`),
-  `logicontrol-ipc`, `windows` and `windows-core`. These four workspace crates
-  must build and pass their tests on `i686-pc-windows-msvc` as well.
+  `logicontrol-ipc`, `windows` and `windows-core`. These three crates,
+  `logicontrol-ffb` itself and `logicontrol-e2e` (which loads the 32-bit
+  DLL) must build and pass their tests on `i686-pc-windows-msvc` as well
+  (the x86 set in `tools/build/check.ps1`).
 - Keep cores pure. Logic that depends on time or I/O is a state machine that
   takes `now: Micros` and events and returns actions (`RuntimeCore::step`,
   `DeviceMachine::handle`, the `Coordinator` methods). A thin driver owns the
@@ -180,8 +182,9 @@ targets). Building needs Visual Studio Build Tools with the C++ workload.
 ```
 
 The crates linked into the provider DLL (`logicontrol-common`,
-`logicontrol-protocol`, `logicontrol-ipc`, `logicontrol-ffb`) must also pass
-on x86; for them, run `-Package` without `-SkipX86`.
+`logicontrol-protocol`, `logicontrol-ipc`, `logicontrol-ffb`) and
+`logicontrol-e2e` must also pass on x86; for them, run `-Package` without
+`-SkipX86`.
 
 The script sets `LOGICONTROL_FORBID_HID=1`. Set it yourself for every other
 cargo command:
