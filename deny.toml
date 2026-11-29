@@ -94,10 +94,10 @@ highlight = "all"
 workspace-default-features = "allow"
 external-default-features = "allow"
 deny = [
-    # docs/rust-rewrite.md: no async runtime anywhere; threads and channels only.
-    { crate = "tokio", reason = "no async runtimes (docs/rust-rewrite.md)" },
-    { crate = "async-std", reason = "no async runtimes (docs/rust-rewrite.md)" },
-    { crate = "smol", reason = "no async runtimes (docs/rust-rewrite.md)" },
+    # AGENTS.md, "How we write Rust here": no async runtime anywhere; threads and channels only.
+    { crate = "tokio", reason = "no async runtimes (AGENTS.md)" },
+    { crate = "async-std", reason = "no async runtimes (AGENTS.md)" },
+    { crate = "smol", reason = "no async runtimes (AGENTS.md)" },
 ]
 
 [sources]

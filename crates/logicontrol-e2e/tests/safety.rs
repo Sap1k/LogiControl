@@ -747,7 +747,6 @@ fn invalid_input_is_refused_and_never_changes_output() {
 /// (`crates/logicontrol-ffb/src/pipe.rs`, `Session::owns` / `PipeBackend::owned`),
 /// so the stale handle is accepted and overwrites the other effect.
 #[test]
-#[ignore = "defect: a stale effect handle aliases a new effect after a reconnect (logicontrol-ffb pipe.rs)"]
 fn stale_handle_after_reconnect_never_addresses_a_new_effect() {
     let _serial = serial();
     let (mut broker, path) = started();

@@ -267,7 +267,8 @@ Semantics:
 
 Result codes map to DirectInput results in the DLL as the legacy provider did
 (`SessionLost` and `DeviceNotReady` -> `DIERR_INPUTLOST`, `DeviceFull` ->
-`DIERR_DEVICEFULL`, `OtherApplicationHasPriority` ->
+`DIERR_DEVICEFULL`, `NotFound` -> `DIERR_NOTDOWNLOADED`,
+`OtherApplicationHasPriority` ->
 `DIERR_OTHERAPPHASPRIO`, `InvalidArgument` -> `DIERR_INVALIDPARAM`,
 `Unsupported` -> `DIERR_UNSUPPORTED`, anything else -> `DIERR_INPUTLOST` or
 `E_FAIL`; the exact table is pinned by `fixtures/legacy/provider_mapping.json`).

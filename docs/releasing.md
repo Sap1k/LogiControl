@@ -17,7 +17,8 @@ folder of the same name:
 | `LogiControl.Setup.exe` | `logicontrol-setup` (x64) |
 | `LogiControl.Ffb.x64.dll` | `logicontrol_ffb.dll`, `x86_64-pc-windows-msvc` |
 | `LogiControl.Ffb.x86.dll` | `logicontrol_ffb.dll`, `i686-pc-windows-msvc` (for 32-bit games) |
-| `LICENSE` | GPL-3.0 text |
+| `LICENSE` | short licence notice |
+| `COPYING` | full GPL-3.0 text |
 | `README.md` | repository README |
 | `THIRD_PARTY_NOTICES.md` | hand-maintained provenance notices |
 | `third_party/dfgt-control/LICENSE` | MIT licence referenced by the notices |
@@ -181,12 +182,6 @@ schedule only take effect once these files are on the default branch.
   shipped for x64 and x86 processes. No ARM64 build.
 - **No installer.** The zip is unpacked by hand and `LogiControl.Setup.exe`
   registers the provider. CI never runs registration or writes the registry.
-- **Full GPL text.** The repository `LICENSE` is a short notice that links to
-  the GPL-3.0 text. GPLv3 asks distributors to give recipients a copy of the
-  licence itself; until a full-text file (for example `COPYING`) is added to
-  the repository and to `Get-PackageDocuments` in
-  `tools/release/LogiControl.Release.psm1`, the full text reaches users only
-  through `THIRD_PARTY_LICENSES.html` (as Slint's licence).
 - **Floating toolchain.** `rust-toolchain.toml` uses the `stable` channel, so a
   new Rust release can introduce new clippy warnings; the weekly run surfaces
   that.

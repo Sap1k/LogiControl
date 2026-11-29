@@ -45,7 +45,7 @@ function Invoke-Step {
 
 # Crates that must also build and pass their tests as 32-bit code, because they
 # are linked into the x86 DirectInput provider DLL.
-$x86Packages = @('logicontrol-common', 'logicontrol-protocol', 'logicontrol-ipc', 'logicontrol-ffb')
+$x86Packages = @('logicontrol-common', 'logicontrol-protocol', 'logicontrol-ipc', 'logicontrol-ffb', 'logicontrol-e2e')
 
 Invoke-Step 'cargo fmt --check' { cargo fmt --all --check }
 
@@ -79,9 +79,9 @@ if (-not $SkipX64) {
 }
 
 if (-not $SkipX86) {
-    [string[]] $x86Scope = $x86Packages |
+    [string[]] $x86Scope = @($x86Packages |
         Where-Object { $Package.Count -eq 0 -or $Package -contains $_ } |
-        ForEach-Object { '-p'; $_ }
+        ForEach-Object { '-p'; $_ })
     if ($x86Scope.Count -gt 0) {
         Invoke-Step 'cargo clippy (x86)' {
             cargo clippy @x86Scope --all-targets --locked --target i686-pc-windows-msvc -- -D warnings
