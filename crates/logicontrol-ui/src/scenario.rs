@@ -16,8 +16,8 @@ use crate::document;
 use crate::fake::{FakeBroker, FakeWheel, demo};
 use crate::prefs::{Preferences, ThemeMode};
 use crate::provider::{
-    ArchitectureLine, ProviderInfo, ProviderState, SetupAction, SetupExit, SetupOutcome,
-    SetupReport, WheelLine,
+    ArchitectureLine, ChangeAction, ChangeGroup, KeyLocation, ProviderInfo, ProviderState,
+    SetupAction, SetupChange, SetupConflict, SetupExit, SetupOutcome, SetupReport, WheelLine,
 };
 use crate::reduce::{HostEvent, PickOutcome, Startup, UiEvent};
 use crate::state::{LaunchFailure, Page};
@@ -54,8 +54,19 @@ pub enum Scenario {
     ProviderRepair,
     /// Another provider is registered for the wheels: Replace.
     ProviderForeign,
-    /// The provider status could not be read: Retry.
+    /// The provider status could not be read: Retry, with the details open.
     ProviderUnknown,
+    /// First run with the install confirmation open and "What will change"
+    /// expanded.
+    InstallConfirmDetails,
+    /// Another provider registered, the Replace confirmation open and expanded.
+    ReplaceConfirm,
+    /// An install finished; the details view is open with the written group
+    /// expanded.
+    SetupResult,
+    /// An install failed part-way; the details view is open with the
+    /// technical log expanded.
+    SetupFailed,
 }
 
 /// How a launched scenario executes requests.
@@ -71,7 +82,7 @@ pub enum Execution {
 pub const DEMO_NOW: OffsetDateTime = time::macros::datetime!(2026-11-28 14:45:00 UTC);
 
 impl Scenario {
-    pub const ALL: [Scenario; 16] = [
+    pub const ALL: [Scenario; 20] = [
         Scenario::Ready,
         Scenario::DrivingForcePro,
         Scenario::BrokerStopped,
@@ -88,6 +99,10 @@ impl Scenario {
         Scenario::ProviderRepair,
         Scenario::ProviderForeign,
         Scenario::ProviderUnknown,
+        Scenario::InstallConfirmDetails,
+        Scenario::ReplaceConfirm,
+        Scenario::SetupResult,
+        Scenario::SetupFailed,
     ];
 
     pub const fn name(self) -> &'static str {
@@ -108,6 +123,10 @@ impl Scenario {
             Scenario::ProviderRepair => "provider-repair",
             Scenario::ProviderForeign => "provider-foreign",
             Scenario::ProviderUnknown => "provider-unknown",
+            Scenario::InstallConfirmDetails => "install-confirm-details",
+            Scenario::ReplaceConfirm => "replace-confirm",
+            Scenario::SetupResult => "setup-result",
+            Scenario::SetupFailed => "setup-failed",
         }
     }
 
@@ -118,11 +137,16 @@ impl Scenario {
     /// What the simulated provider status reader reports.
     pub fn provider(self) -> ProviderInfo {
         match self {
-            Scenario::FirstRun | Scenario::InstallConfirm | Scenario::SetupDeclined => {
-                demo_provider(ProviderState::NotInstalled)
-            }
+            Scenario::FirstRun
+            | Scenario::InstallConfirm
+            | Scenario::InstallConfirmDetails
+            | Scenario::SetupDeclined
+            | Scenario::SetupResult
+            | Scenario::SetupFailed => demo_provider(ProviderState::NotInstalled),
             Scenario::ProviderRepair => demo_provider(ProviderState::NeedsRepair),
-            Scenario::ProviderForeign => demo_provider(ProviderState::ForeignProvider),
+            Scenario::ProviderForeign | Scenario::ReplaceConfirm => {
+                demo_provider(ProviderState::ForeignProvider)
+            }
             Scenario::ProviderUnknown => demo_provider(ProviderState::Unknown),
             _ => demo_provider(ProviderState::Installed),
         }
@@ -132,14 +156,8 @@ impl Scenario {
     pub fn setup_outcome(self) -> SetupOutcome {
         match self {
             Scenario::SetupDeclined => SetupOutcome::Declined,
-            _ => SetupOutcome::Finished(SetupReport {
-                exit: SetupExit::Success,
-                summary: "Registered the LogiControl force-feedback provider.".into(),
-                messages: vec![
-                    "64-bit and 32-bit games can now use the provider.".into(),
-                    "Games that are already running pick it up after they restart.".into(),
-                ],
-            }),
+            Scenario::SetupFailed => SetupOutcome::Finished(demo_failed_report()),
+            _ => SetupOutcome::Finished(demo_install_report()),
         }
     }
 
@@ -315,16 +333,35 @@ fn script(app: &App, scenario: Scenario, page: Page) {
         }
         Scenario::ConfirmDialog => app.dispatch(UiEvent::ResetEmergencyStopRequested),
         Scenario::InstallConfirm => app.dispatch(UiEvent::ProviderAction(SetupAction::Install)),
-        Scenario::SetupDeclined => {
+        Scenario::InstallConfirmDetails => {
+            app.dispatch(UiEvent::ProviderAction(SetupAction::Install));
+            app.dispatch(UiEvent::ConfirmDetailsExpanded(true));
+        }
+        Scenario::ReplaceConfirm => {
+            app.dispatch(UiEvent::ProviderAction(SetupAction::Replace));
+            app.dispatch(UiEvent::ConfirmDetailsExpanded(true));
+        }
+        Scenario::SetupDeclined | Scenario::SetupResult | Scenario::SetupFailed => {
             app.dispatch(UiEvent::ProviderAction(SetupAction::Install));
             let token = app.state().confirm.as_ref().map(|c| c.token.clone());
             if let Some(token) = token {
                 app.dispatch(UiEvent::ConfirmAccepted(token));
             }
+            match scenario {
+                Scenario::SetupResult => {
+                    app.dispatch(UiEvent::ProviderDetailsOpen(true));
+                    app.dispatch(UiEvent::ProviderGroupToggled(
+                        ChangeGroup::Written.key().into(),
+                    ));
+                }
+                Scenario::SetupFailed => {
+                    app.dispatch(UiEvent::ProviderDetailsOpen(true));
+                    app.dispatch(UiEvent::ProviderLogExpanded(true));
+                }
+                _ => {}
+            }
         }
-        Scenario::ProviderRepair | Scenario::ProviderUnknown => {
-            app.dispatch(UiEvent::ProviderDetailsExpanded(true));
-        }
+        Scenario::ProviderUnknown => app.dispatch(UiEvent::ProviderDetailsOpen(true)),
         _ => {}
     }
 }
@@ -405,6 +442,116 @@ pub fn demo_provider(state: ProviderState) -> ProviderInfo {
         wheels,
         foreign,
     }
+}
+
+const DEMO_FOLDER: &str = r"C:\Users\Example\Downloads\LogiControl";
+const DEMO_STATE: &str = r"C:\ProgramData\LogiControl\Setup";
+
+fn demo_change(action: ChangeAction, key: KeyLocation, name: Option<&str>) -> SetupChange {
+    SetupChange {
+        action,
+        key,
+        name: name.map(str::to_owned),
+        reason: None,
+    }
+}
+
+/// The changes a real install writes: the COM server in both registry
+/// views, then the force-feedback entries of every wheel mode in HKLM and
+/// HKCU.
+fn demo_install_changes() -> Vec<SetupChange> {
+    use logicontrol_protocol::provider_registry::{PROVIDER_CLSID_STRING, SUPPORTED_PRODUCT_IDS};
+    use logicontrol_setup::value::{Hive, View};
+    let mut changes = Vec::new();
+    for view in [View::Bits64, View::Bits32] {
+        let server = KeyLocation::new(
+            Hive::LocalMachine,
+            view,
+            format!(r"SOFTWARE\Classes\CLSID\{PROVIDER_CLSID_STRING}\InprocServer32"),
+        );
+        changes.push(demo_change(ChangeAction::CreatedKey, server.clone(), None));
+        changes.push(demo_change(
+            ChangeAction::WroteValue,
+            server.clone(),
+            Some(""),
+        ));
+        changes.push(demo_change(
+            ChangeAction::WroteValue,
+            server,
+            Some("ThreadingModel"),
+        ));
+    }
+    for hive in [Hive::LocalMachine, Hive::CurrentUser] {
+        for pid in SUPPORTED_PRODUCT_IDS {
+            let key = KeyLocation::new(
+                hive,
+                View::Bits64,
+                format!(
+                    r"SYSTEM\CurrentControlSet\Control\MediaProperties\PrivateProperties\Joystick\OEM\VID_046D&PID_{pid:04X}\OEMForceFeedback"
+                ),
+            );
+            changes.push(demo_change(
+                ChangeAction::WroteValue,
+                key.clone(),
+                Some("CLSID"),
+            ));
+            changes.push(demo_change(
+                ChangeAction::WroteValue,
+                key,
+                Some("Attributes"),
+            ));
+        }
+    }
+    changes
+}
+
+/// A successful install as `logicontrol-setup --result-file` reports it.
+pub fn demo_install_report() -> SetupReport {
+    let mut report = SetupReport::new(
+        SetupExit::Success,
+        format!(
+            r"The LogiControl force-feedback provider is installed for 64-bit games ({DEMO_FOLDER}\LogiControl.Ffb.x64.dll) and 32-bit games ({DEMO_FOLDER}\LogiControl.Ffb.x86.dll)."
+        ),
+        vec![
+            "It is registered for the Driving Force GT, G27, G25, Driving Force Pro wheel modes, for all users and for this user account.".into(),
+            "20 registry values were written and 2 new registry keys were created.".into(),
+            format!(
+                r"The earlier state of every entry is saved in {DEMO_STATE}\backup-20261128T144500Z.json; uninstall uses it to put things back as they were."
+            ),
+        ],
+    );
+    report.changes = demo_install_changes();
+    report.backup = Some(format!(r"{DEMO_STATE}\backup-20261128T144500Z.json"));
+    report.manifest = Some(format!(r"{DEMO_STATE}\manifest.json"));
+    report.x64_dll = Some(format!(r"{DEMO_FOLDER}\LogiControl.Ffb.x64.dll"));
+    report.x86_dll = Some(format!(r"{DEMO_FOLDER}\LogiControl.Ffb.x86.dll"));
+    report
+}
+
+/// An install that failed part-way and could not undo everything.
+pub fn demo_failed_report() -> SetupReport {
+    let mut report = SetupReport::new(
+        SetupExit::RollbackFailed,
+        "Installation failed part-way and its changes could not all be undone; the registry may be partly changed.",
+        vec![
+            r"The step that failed: writing HKCU\SYSTEM\CurrentControlSet\Control\MediaProperties\PrivateProperties\Joystick\OEM\VID_046D&PID_C29A\OEMForceFeedback CLSID: Access is denied. (os error 5).".into(),
+            r"Could not undo: deleting HKLM\SOFTWARE\Classes\CLSID\{32FC17A4-0050-419A-BB41-59B228B5CFF4}\InprocServer32 (32-bit view): Access is denied. (os error 5).".into(),
+            format!(
+                r"The earlier state is saved in {DEMO_STATE}\backup-20261128T144500Z.json and the attempted changes are listed in {DEMO_STATE}\manifest.json. Running uninstall removes what was written and puts the saved state back."
+            ),
+        ],
+    );
+    report.errors = vec![
+        "RegSetValueExW failed with 0x80070005 (Access is denied.)".into(),
+        "RegDeleteKeyExW failed with 0x80070005 (Access is denied.)".into(),
+    ];
+    report.conflicts = vec![SetupConflict {
+        stale: true,
+        explanation: r"An old LogiControl entry points at C:\Tools\LogiControl\LogiControl.Ffb.x64.dll, which no longer exists.".into(),
+    }];
+    report.backup = Some(format!(r"{DEMO_STATE}\backup-20261128T144500Z.json"));
+    report.manifest = Some(format!(r"{DEMO_STATE}\manifest.json"));
+    report
 }
 
 #[cfg(test)]

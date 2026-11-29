@@ -9,6 +9,10 @@ export component AxisBar inherits VerticalLayout {
     in property <float> normalized;
     in property <string> percent-text;
 
+    // Drawn fill: interpolates between input reports (see SteeringGauge).
+    property <float> shown: clamp(root.normalized, 0, 1);
+    animate shown { duration: Theme.motion-sample; easing: linear; }
+
     spacing: Theme.space-xs;
     accessible-role: progress-indicator;
     accessible-label: name;
@@ -26,6 +30,8 @@ export component AxisBar inherits VerticalLayout {
         Text {
             text: root.percent-text;
             horizontal-stretch: 0;
+            // Fixed width so the name does not shift as digits change.
+            min-width: 56px;
             font-size: Theme.body.size;
             color: Theme.text-secondary;
             horizontal-alignment: right;
@@ -39,7 +45,7 @@ export component AxisBar inherits VerticalLayout {
         border-color: Theme.text-primary;
         Rectangle {
             x: 0;
-            width: parent.width * clamp(root.normalized, 0, 1);
+            width: parent.width * root.shown;
             border-radius: 4px;
             background: Theme.accent;
         }

@@ -7,10 +7,11 @@ import { ProviderCard } from "../components/provider-card.slint";
 import { PageScaffold } from "../components/page-scaffold.slint";
 import { PageHeader } from "../components/page-header.slint";
 import { Card } from "../components/card.slint";
-import { SettingRow, DetailLine } from "../components/setting-row.slint";
+import { SettingRow } from "../components/setting-row.slint";
 import { StatusBadge } from "../components/status-badge.slint";
 import { InfoBar } from "../components/info-bar.slint";
 import { Icon, KindGlyphs, SecondaryText, StrongText, CaptionText } from "../components/primitives.slint";
+import { LabelCell, ValueCell } from "../components/table.slint";
 
 component StatValue inherits VerticalLayout {
     in property <string> label;
@@ -90,13 +91,20 @@ export component OverviewPage inherits PageScaffold {
                 text: OverviewState.launch-failure.error-text;
                 dismissible: false;
             }
-            DetailLine {
-                label: @tr("Broker executable");
-                value: OverviewState.launch-failure.executable-path;
-            }
-            if OverviewState.launch-failure.exit-code != "" : DetailLine {
-                label: @tr("Exit code");
-                value: OverviewState.launch-failure.exit-code;
+            GridLayout {
+                spacing-horizontal: Theme.space-xl;
+                spacing-vertical: Theme.space-s;
+                Row {
+                    LabelCell { text: @tr("Broker executable"); }
+                    ValueCell {
+                        text: OverviewState.launch-failure.executable-path;
+                        path: true;
+                    }
+                }
+                Row {
+                    LabelCell { text: OverviewState.launch-failure.exit-code != "" ? @tr("Exit code") : ""; }
+                    ValueCell { text: OverviewState.launch-failure.exit-code; }
+                }
             }
             HorizontalLayout {
                 alignment: start;

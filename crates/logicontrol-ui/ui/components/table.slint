@@ -1,0 +1,149 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+// Aligned label/value lists and tables.
+//
+// Every list here is a GridLayout, so all rows share their column widths:
+// a label column sized to the widest label and a value column that takes
+// the rest. Long values wrap (paths wrap anywhere, so they never overflow);
+// copyable values have a copy button with the full text. Numeric values are
+// right-aligned (Segoe UI digits are tabular, so they line up).
+//
+//   DefinitionList    [DetailRow] (health details, runtime counters)
+//   LineList          [ProviderLine] with an optional status badge or copy
+//                     button per row (provider status, files, conflicts)
+//   HeaderCell/Cell   cell styles for ad-hoc GridLayout tables with a header
+//                     row (raw input values, diagnostic events)
+//   Bullet            one item of a short bulleted list
+
+import { Theme, Icons } from "../theme.slint";
+import { AppState, DetailRow, ProviderLine, MessageKind } from "../state.slint";
+import { Icon, IconButton } from "primitives.slint";
+import { StatusBadge } from "status-badge.slint";
+
+// Label column cell.
+export component LabelCell inherits Text {
+    font-size: Theme.body.size;
+    color: Theme.text-secondary;
+    vertical-alignment: top;
+    horizontal-stretch: 0;
+    overflow: elide;
+}
+
+// Value column cell. `path` wraps anywhere (paths have no spaces to break at).
+export component ValueCell inherits Text {
+    in property <bool> path;
+    font-size: Theme.body.size;
+    color: Theme.text-primary;
+    vertical-alignment: top;
+    horizontal-stretch: 1;
+    wrap: root.path ? TextWrap.char-wrap : TextWrap.word-wrap;
+}
+
+export component DefinitionList inherits GridLayout {
+    in property <[DetailRow]> rows;
+    // Values are numbers: right-aligned in a column that only grows as
+    // wide as needed.
+    in property <bool> numeric;
+    spacing-horizontal: Theme.space-xl;
+    spacing-vertical: Theme.space-s;
+
+    for row in root.rows : Row {
+        LabelCell {
+            text: row.label;
+            accessible-role: AccessibleRole.text;
+        }
+        ValueCell {
+            text: row.value;
+            horizontal-alignment: root.numeric ? right : left;
+            horizontal-stretch: root.numeric ? 0 : 1;
+            min-width: root.numeric ? 96px : 0px;
+            accessible-role: AccessibleRole.text;
+            accessible-label: row.label + ": " + row.value;
+        }
+        // Keeps numeric values next to their labels on wide cards.
+        Rectangle { horizontal-stretch: root.numeric ? 1 : 0; }
+    }
+}
+
+// Label/value rows from ProviderLines.
+//   status: the value is a Ready / Not set up badge (`ok` picks the kind).
+//   copyable: a copy button copies the full value.
+export component LineList inherits GridLayout {
+    in property <[ProviderLine]> lines;
+    in property <bool> status;
+    in property <bool> copyable;
+    in property <bool> paths;
+    in property <string> copy-label: @tr("Copy");
+    spacing-horizontal: Theme.space-xl;
+    spacing-vertical: Theme.space-s;
+
+    for line in root.lines : Row {
+        LabelCell {
+            text: line.label;
+            vertical-alignment: root.status ? center : top;
+        }
+        HorizontalLayout {
+            horizontal-stretch: 1;
+            alignment: root.status ? start : stretch;
+            if root.status : StatusBadge {
+                kind: line.ok ? MessageKind.success : MessageKind.warning;
+                text: line.value;
+            }
+            if !root.status : ValueCell {
+                text: line.value;
+                path: root.paths;
+                accessible-role: AccessibleRole.text;
+                accessible-label: line.label + ": " + line.value;
+            }
+        }
+        if root.copyable : IconButton {
+            glyph: Icons.copy;
+            label: root.copy-label + " " + line.label;
+            size: 28px;
+            glyph-size: 14px;
+            clicked => { AppState.copy-text(line.value); }
+        }
+    }
+}
+
+// Header cell of a GridLayout table.
+export component HeaderCell inherits Text {
+    font-size: Theme.caption.size;
+    font-weight: 600;
+    color: Theme.text-secondary;
+    vertical-alignment: center;
+    overflow: elide;
+}
+
+// Body cell of a GridLayout table. `numeric` right-aligns.
+export component Cell inherits Text {
+    in property <bool> numeric;
+    font-size: Theme.caption.size;
+    color: Theme.text-primary;
+    vertical-alignment: center;
+    horizontal-alignment: root.numeric ? right : left;
+    overflow: elide;
+}
+
+// One item of a bulleted list.
+export component Bullet inherits HorizontalLayout {
+    in property <string> text;
+    spacing: Theme.space-s;
+    Text {
+        text: "•";
+        width: 10px;
+        font-size: Theme.body.size;
+        color: Theme.text-secondary;
+        vertical-alignment: top;
+    }
+    Text {
+        text: root.text;
+        horizontal-stretch: 1;
+        font-size: Theme.body.size;
+        color: Theme.text-primary;
+        wrap: word-wrap;
+        vertical-alignment: top;
+        accessible-role: AccessibleRole.text;
+        accessible-label: root.text;
+    }
+}

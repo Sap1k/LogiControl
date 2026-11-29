@@ -113,7 +113,11 @@ export struct ConfirmRequest {
     // Identifies what is being confirmed; echoed back in the callbacks.
     token: string,
     title: string,
+    // At most two short sentences.
     message: string,
+    // Optional bulleted list behind a "What will change" expander (empty:
+    // no expander). Its open state is AppState.confirm-details-expanded.
+    details: [string],
     accept-label: string,
     // Optional third button between accept and cancel ("Discard" in the
     // unsaved-changes prompt); hidden when empty. Clicking it calls
@@ -124,7 +128,7 @@ export struct ConfirmRequest {
     destructive: bool,
 }
 
-// A label/value row (technical details, counters).
+// A label/value row (technical details, counters). Keyed by label.
 export struct DetailRow {
     label: string,
     value: string,
@@ -170,6 +174,9 @@ export global AppState {
     callback confirm-accepted(token: string);
     callback confirm-alternate(token: string);
     callback confirm-cancelled(token: string);
+    // The "What will change" expander of the open confirmation.
+    in-out property <bool> confirm-details-expanded;
+    callback confirm-details-expanded-changed(expanded: bool);
 
     // A request is in flight; shows a thin progress line under the header.
     in property <bool> busy;
@@ -210,14 +217,37 @@ export enum ProviderStatus {
     unknown,
 }
 
-// A label/value line (per architecture, per wheel) or, with an empty label,
-// a sentence (reasons, setup messages). Keyed.
+// A label/value line (per architecture, per wheel, a file path) or, with an
+// empty label, a sentence (reasons). Keyed.
 export struct ProviderLine {
     key: string,
     label: string,
     value: string,
     // Shown with a success glyph instead of a neutral one.
     ok: bool,
+}
+
+// One group of registry changes from the last setup run ("Written: 24
+// entries"). Its items are the ChangeItemRows with the same `key` as
+// their `group`, listed while `expanded`.
+export struct ChangeGroupRow {
+    key: string,
+    title: string,
+    // Formatted count, e.g. "24 entries".
+    count-text: string,
+    expanded: bool,
+}
+
+// One registry change: where, which value, and why it was left alone.
+export struct ChangeItemRow {
+    key: string,
+    group: string,
+    // e.g. "HKLM\SOFTWARE\Classes\CLSID\{...}\InprocServer32 (64-bit view)".
+    location: string,
+    // Value name ("(Default)", "CLSID"); empty for a whole key.
+    name: string,
+    // Why it was left alone; empty otherwise.
+    note: string,
 }
 
 export global ProviderState {
@@ -228,7 +258,7 @@ export global ProviderState {
     // The card is shown first on the Overview (not installed, repair,
     // foreign, unknown); when installed it is a quiet row further down.
     in property <bool> leads;
-    // Details on demand: 64-bit and 32-bit games, then each wheel model.
+    // Current status: 64-bit and 32-bit games, then each wheel model.
     in property <[ProviderLine]> lines;
     // Why repair is needed, what is registered, or the read error.
     in property <[ProviderLine]> reasons;
@@ -240,11 +270,37 @@ export global ProviderState {
     in property <bool> can-replace;
     in property <bool> can-uninstall;
     in property <bool> can-retry;
-    // What the last setup run reported (details expander); empty title = none.
-    in property <string> result-title;
-    in property <[ProviderLine]> result-lines;
-    in-out property <bool> details-expanded;
-    callback details-expanded-changed(expanded: bool);
+
+    // Details view (a dialog). Rust opens it in response to
+    // `details-requested` (provider card or the setup info bar) and closes
+    // it on `details-closed`.
+    in property <bool> details-open;
+    callback details-requested();
+    callback details-closed();
+    // The last setup run: e.g. "Install" and its one-line outcome.
+    in property <bool> has-result;
+    in property <string> result-action;
+    in property <string> result-text;
+    in property <MessageKind> result-kind: MessageKind.info;
+    // What to do next, if anything ("Try Repair.").
+    in property <string> result-next-step;
+    // Registry changes of the last run, grouped; group-toggled(key) opens or
+    // closes a group's item list.
+    in property <[ChangeGroupRow]> change-groups;
+    in property <[ChangeItemRow]> change-items;
+    // Shown under the groups when the tool reported more than are listed.
+    in property <string> changes-note;
+    callback group-toggled(key: string);
+    // Backup, installation record and provider files (copyable paths).
+    in property <[ProviderLine]> files;
+    // Registrations that were replaced or were in the way.
+    in property <[ProviderLine]> conflicts;
+    // The tool's own messages and errors, one per line (monospace,
+    // selectable). Empty: no technical log section.
+    in property <string> log-text;
+    in-out property <bool> log-expanded;
+    callback log-expanded-changed(expanded: bool);
+
     // Each opens a confirmation first (Rust side).
     callback install();
     callback repair();
@@ -589,6 +645,9 @@ export global InputTestState {
     in property <string> steering-range-text;
     in property <[AxisRow]> axes;
     in property <[ButtonTile]> buttons;
+    // The latest report's pressed-button usages, e.g. "1, 7" or "None"
+    // (raw values section; tells a stuck button from a display problem).
+    in property <string> pressed-text;
     in property <string> observed-range;
     in-out property <bool> raw-expanded;
     callback raw-expanded-changed(expanded: bool);

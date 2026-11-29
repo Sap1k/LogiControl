@@ -15,11 +15,13 @@ import {
     WheelRow, TuningValues, TuningLimits, EditorStatus, ProfileRow,
     ProfileEditor, RecentAppRow, ImportEntryRow, ImportPreview, AxisRow,
     ButtonTile, EventRow, ParsedNumber, ProviderState, ProviderStatus, ProviderLine,
+    ChangeGroupRow, ChangeItemRow,
 } from "state.slint";
 import { AppTray } from "tray.slint";
 import { NavRail } from "components/nav-rail.slint";
 import { InfoBar } from "components/info-bar.slint";
 import { ConfirmDialog } from "components/confirm-dialog.slint";
+import { ProviderDetailsDialog } from "components/provider-details.slint";
 import { Icon, DangerButton, KindGlyphs } from "components/primitives.slint";
 import { OverviewPage } from "pages/overview.slint";
 import { WheelPage } from "pages/wheel.slint";
@@ -38,6 +40,7 @@ export {
     WheelRow, TuningValues, TuningLimits, EditorStatus, ProfileRow,
     ProfileEditor, RecentAppRow, ImportEntryRow, ImportPreview, AxisRow,
     ButtonTile, EventRow, ParsedNumber, ProviderState, ProviderStatus, ProviderLine,
+    ChangeGroupRow, ChangeItemRow,
     AppTray,
 }
 
@@ -184,9 +187,14 @@ export component MainWindow inherits Window {
 
     if ProfilesState.import-preview.open : ImportPreviewDialog { }
 
+    if ProviderState.details-open : ProviderDetailsDialog { }
+
     if AppState.confirm.open : ConfirmDialog {
         title: AppState.confirm.title;
         message: AppState.confirm.message;
+        details: AppState.confirm.details;
+        details-expanded <=> AppState.confirm-details-expanded;
+        details-toggled(e) => { AppState.confirm-details-expanded-changed(e); }
         accept-label: AppState.confirm.accept-label;
         cancel-label: AppState.confirm.cancel-label;
         alternate-label: AppState.confirm.alternate-label;

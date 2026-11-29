@@ -2,12 +2,23 @@
 
 // Scrollable page body with consistent padding and a maximum content width
 // (centered when the window is wide).
+//
+// A page fades in and rises by Theme.motion-offset when it is shown (pages
+// are created when navigated to). The entrance never blocks input: the page
+// is interactive from its first frame.
 
 import { ScrollView } from "std-widgets.slint";
-import { Theme } from "../theme.slint";
+import { Theme, Easing } from "../theme.slint";
 
 export component PageScaffold inherits ScrollView {
     horizontal-scrollbar-policy: ScrollBarPolicy.always-off;
+
+    property <bool> entered;
+    init => { root.entered = true; }
+    opacity: root.entered ? 1 : 0;
+    y: root.entered ? 0px : Theme.motion-offset;
+    animate opacity { duration: Theme.motion-slow; easing: Easing.entrance; }
+    animate y { duration: Theme.motion-slow; easing: Easing.entrance; }
 
     HorizontalLayout {
         padding-left: Theme.page-padding;

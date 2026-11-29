@@ -14,13 +14,7 @@ import { HoldButton } from "../components/hold-button.slint";
 import { InlineError } from "../components/inline-error.slint";
 import { StatusBadge } from "../components/status-badge.slint";
 import { Icon, SecondaryText, StrongText, CaptionText, Expander, Divider } from "../components/primitives.slint";
-
-component RawCell inherits Text {
-    font-size: Theme.caption.size;
-    color: Theme.text-primary;
-    overflow: elide;
-    vertical-alignment: center;
-}
+import { HeaderCell, Cell, LabelCell, ValueCell } from "../components/table.slint";
 
 export component InputTestPage inherits PageScaffold {
     PageHeader {
@@ -92,7 +86,10 @@ export component InputTestPage inherits PageScaffold {
                 }
             }
             SecondaryText {
-                text: @tr("Hold a button to apply a ramped force, capped at 30%. Let go immediately if the wheel behaves unexpectedly. The force stops when you release the button, switch windows or pages, or after 350 ms without renewal. Testing is unavailable while a game is connected.");
+                text: @tr("Hold a button to apply a gentle force, capped at 30%. Let go if the wheel behaves unexpectedly.");
+            }
+            CaptionText {
+                text: @tr("The force also stops when you switch windows or pages, and after 350 ms without a renewal. Testing is unavailable while a game is connected.");
             }
             HorizontalLayout {
                 spacing: Theme.space-m;
@@ -154,34 +151,48 @@ export component InputTestPage inherits PageScaffold {
 
         // ---- Raw values --------------------------------------------------------------------
         Card {
-            content-padding: Theme.space-m;
             Expander {
                 title: @tr("Raw values");
                 subtitle: @tr("HID usages and logical ranges reported by the wheel.");
                 expanded <=> InputTestState.raw-expanded;
                 toggled(e) => { InputTestState.raw-expanded-changed(e); }
                 VerticalLayout {
-                    spacing: Theme.space-xs;
+                    spacing: Theme.space-m;
                     padding-top: Theme.space-xs;
+                    // The pressed-button usages exactly as reported, so a
+                    // stuck button can be told apart from a display fault.
                     HorizontalLayout {
-                        spacing: Theme.space-m;
-                        RawCell { text: @tr("Control"); horizontal-stretch: 2; font-weight: 600; color: Theme.text-secondary; }
-                        RawCell { text: @tr("Usage"); horizontal-stretch: 2; font-weight: 600; color: Theme.text-secondary; }
-                        RawCell { text: @tr("Raw"); horizontal-stretch: 1; font-weight: 600; color: Theme.text-secondary; }
-                        RawCell { text: @tr("Minimum"); horizontal-stretch: 1; font-weight: 600; color: Theme.text-secondary; }
-                        RawCell { text: @tr("Maximum"); horizontal-stretch: 1; font-weight: 600; color: Theme.text-secondary; }
-                        RawCell { text: @tr("Position"); horizontal-stretch: 1; font-weight: 600; color: Theme.text-secondary; }
+                        spacing: Theme.space-xl;
+                        LabelCell { text: @tr("Pressed button usages"); }
+                        ValueCell {
+                            text: InputTestState.pressed-text;
+                            font-family: Theme.mono-font;
+                            accessible-role: AccessibleRole.text;
+                            accessible-label: @tr("Pressed button usages: {}", InputTestState.pressed-text);
+                        }
                     }
-                    Divider { }
-                    for axis in InputTestState.axes : HorizontalLayout {
-                        spacing: Theme.space-m;
-                        min-height: 24px;
-                        RawCell { text: axis.name; horizontal-stretch: 2; }
-                        RawCell { text: axis.usage; horizontal-stretch: 2; }
-                        RawCell { text: axis.raw; horizontal-stretch: 1; }
-                        RawCell { text: axis.logical-min; horizontal-stretch: 1; }
-                        RawCell { text: axis.logical-max; horizontal-stretch: 1; }
-                        RawCell { text: axis.percent-text; horizontal-stretch: 1; }
+                    GridLayout {
+                        spacing-horizontal: Theme.space-l;
+                        spacing-vertical: Theme.space-xs;
+                        Row {
+                            HeaderCell { text: @tr("Control"); horizontal-stretch: 2; }
+                            HeaderCell { text: @tr("Usage"); horizontal-stretch: 3; }
+                            HeaderCell { text: @tr("Raw"); horizontal-alignment: right; min-width: 56px; }
+                            HeaderCell { text: @tr("Minimum"); horizontal-alignment: right; min-width: 56px; }
+                            HeaderCell { text: @tr("Maximum"); horizontal-alignment: right; min-width: 56px; }
+                            HeaderCell { text: @tr("Position"); horizontal-alignment: right; min-width: 56px; }
+                        }
+                        Row {
+                            Divider { colspan: 6; }
+                        }
+                        for axis in InputTestState.axes : Row {
+                            Cell { text: axis.name; horizontal-stretch: 2; }
+                            Cell { text: axis.usage; horizontal-stretch: 3; }
+                            Cell { text: axis.raw; numeric: true; font-family: Theme.mono-font; }
+                            Cell { text: axis.logical-min; numeric: true; font-family: Theme.mono-font; }
+                            Cell { text: axis.logical-max; numeric: true; font-family: Theme.mono-font; }
+                            Cell { text: axis.percent-text; numeric: true; font-family: Theme.mono-font; }
+                        }
                     }
                 }
             }

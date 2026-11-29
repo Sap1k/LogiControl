@@ -4,16 +4,21 @@
 // and a centered dialog surface (Windows 11 ContentDialog layout: title,
 // body, button bar at the bottom on a tinted footer).
 //
-// `Dialog` is the frame (children are the body, the button bar is given by
-// the caller through `accept-label` etc.). `ConfirmDialog` is the generic
-// confirmation driven by AppState.confirm.
+// `DialogFrame` is the frame: the children are the body, the button bar is
+// given by the caller through `accept-label` etc. The surface is never
+// taller than the window minus a margin; when the body does not fit, it
+// scrolls between the fixed title and the fixed button bar, so the buttons
+// stay reachable at the minimum window size and with large text.
+// `ConfirmDialog` is the generic confirmation driven by AppState.confirm.
 //
 // Escape cancels. The dialog never closes itself: it emits accepted() or
-// cancelled() and Rust sets `open: false`.
+// cancelled() and Rust sets `open: false`. It fades in (and the surface
+// rises by Theme.motion-offset) when it appears; it closes at once.
 
-import { Button } from "std-widgets.slint";
-import { Theme } from "../theme.slint";
-import { DangerButton } from "primitives.slint";
+import { Button, ScrollView } from "std-widgets.slint";
+import { Theme, Easing } from "../theme.slint";
+import { DangerButton, Expander, BodyText } from "primitives.slint";
+import { Bullet } from "table.slint";
 
 export component DialogFrame inherits Rectangle {
     in property <string> title;
@@ -29,8 +34,13 @@ export component DialogFrame inherits Rectangle {
     callback alternate;
     callback cancelled;
 
+    property <length> margin: Theme.space-xl;
+    property <bool> entered;
+
     background: Theme.overlay-scrim;
     accessible-role: none;
+    opacity: root.entered ? 1 : 0;
+    animate opacity { duration: Theme.motion-normal; easing: Easing.entrance; }
 
     // Swallow pointer input so the page underneath cannot be used.
     TouchArea {
@@ -47,13 +57,20 @@ export component DialogFrame inherits Rectangle {
         }
     }
 
-    init => { focus.focus(); }
+    init => {
+        root.entered = true;
+        focus.focus();
+    }
 
     surface := Rectangle {
-        width: min(root.dialog-width, root.width - 48px);
-        height: min(self.preferred-height, root.height - 48px);
+        // Natural height of the whole dialog, and the most it may use.
+        property <length> natural: title-area.preferred-height + body.preferred-height + 1px + footer.preferred-height;
+        property <length> limit: max(0px, root.height - 2 * root.margin);
+        width: min(root.dialog-width, root.width - 2 * root.margin);
+        height: min(self.natural, self.limit);
         x: (root.width - self.width) / 2;
-        y: (root.height - self.height) / 2;
+        y: (root.height - self.height) / 2 + (root.entered ? 0px : Theme.motion-offset);
+        animate y { duration: Theme.motion-slow; easing: Easing.entrance; }
         background: Theme.dialog-background;
         border-radius: Theme.radius-m;
         border-width: 1px;
@@ -66,22 +83,37 @@ export component DialogFrame inherits Rectangle {
         accessible-label: root.title;
 
         VerticalLayout {
-            VerticalLayout {
+            title-area := VerticalLayout {
                 padding: Theme.space-xl;
-                spacing: Theme.space-m;
-                vertical-stretch: 1;
+                padding-bottom: Theme.space-m;
                 Text {
                     text: root.title;
                     font-size: Theme.subtitle.size;
                     font-weight: Theme.subtitle.weight;
                     color: Theme.text-primary;
                     wrap: word-wrap;
+                    accessible-role: AccessibleRole.text;
                 }
-                @children
             }
+            ScrollView {
+                vertical-stretch: 1;
+                horizontal-scrollbar-policy: ScrollBarPolicy.always-off;
+                body := VerticalLayout {
+                    padding-left: Theme.space-xl;
+                    padding-right: Theme.space-xl;
+                    padding-bottom: Theme.space-xl;
+                    spacing: Theme.space-m;
+                    alignment: start;
+                    @children
+                }
+            }
+            // Divider between the (possibly scrolled) body and the buttons.
             Rectangle {
+                height: 1px;
+                background: Theme.divider;
+            }
+            footer := Rectangle {
                 background: Theme.card-background;
-                border-width: 0px;
                 HorizontalLayout {
                     padding: Theme.space-xl;
                     padding-top: Theme.space-l;
@@ -106,7 +138,7 @@ export component DialogFrame inherits Rectangle {
                         min-width: 120px;
                         clicked => { root.alternate(); }
                     }
-                    Button {
+                    if root.cancel-label != "" : Button {
                         text: root.cancel-label;
                         min-width: 120px;
                         clicked => { root.cancelled(); }
@@ -119,10 +151,24 @@ export component DialogFrame inherits Rectangle {
 
 export component ConfirmDialog inherits DialogFrame {
     in property <string> message;
-    Text {
+    // "What will change" bullets; no expander when empty.
+    in property <[string]> details;
+    in-out property <bool> details-expanded;
+    callback details-toggled(expanded: bool);
+
+    BodyText {
         text: root.message;
-        font-size: Theme.body.size;
-        color: Theme.text-primary;
-        wrap: word-wrap;
+        accessible-role: AccessibleRole.text;
+        accessible-label: root.message;
+    }
+    if root.details.length > 0 : Expander {
+        title: @tr("What will change");
+        expanded <=> root.details-expanded;
+        toggled(e) => { root.details-toggled(e); }
+        VerticalLayout {
+            spacing: Theme.space-s;
+            padding-bottom: Theme.space-xs;
+            for line in root.details : Bullet { text: line; }
+        }
     }
 }

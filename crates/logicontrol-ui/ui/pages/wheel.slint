@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { Button } from "std-widgets.slint";
-import { Theme, Icons } from "../theme.slint";
+import { Theme, Icons, Easing } from "../theme.slint";
 import { AppState, WheelState, WheelRow, ContentState, MessageKind, TuningTarget, TuningActions } from "../state.slint";
 import { PageScaffold } from "../components/page-scaffold.slint";
 import { PageHeader } from "../components/page-header.slint";
@@ -12,6 +12,7 @@ import { InfoBar } from "../components/info-bar.slint";
 import { EmptyState } from "../components/empty-state.slint";
 import { TuningEditor } from "../components/tuning-editor.slint";
 import { Icon, IconButton, SecondaryText, StrongText, Expander, Divider, KindGlyphs } from "../components/primitives.slint";
+import { LabelCell, ValueCell } from "../components/table.slint";
 
 component WheelListItem inherits Rectangle {
     in property <WheelRow> wheel;
@@ -21,6 +22,7 @@ component WheelListItem inherits Rectangle {
     min-height: 60px;
     border-radius: Theme.radius-s;
     background: editing ? Theme.subtle-fill : touch.has-hover ? Theme.subtle-fill-pressed : transparent;
+    animate background { duration: Theme.motion-fast; easing: Easing.standard; }
     border-width: focus.has-focus ? 2px : (Theme.high-contrast && editing ? 1px : 0px);
     border-color: Theme.text-primary;
     accessible-role: list-item;
@@ -36,6 +38,7 @@ component WheelListItem inherits Rectangle {
         height: root.editing ? 20px : 0px;
         border-radius: 1.5px;
         background: Theme.accent;
+        animate height { duration: Theme.motion-normal; easing: Easing.standard; }
     }
 
     HorizontalLayout {
@@ -181,31 +184,67 @@ export component WheelPage inherits PageScaffold {
                 title: @tr("Technical details");
                 expanded <=> WheelState.details-expanded;
                 toggled(e) => { WheelState.details-expanded-changed(e); }
-                VerticalLayout {
-                    spacing: Theme.space-s;
+                // One grid: every label shares the label column.
+                GridLayout {
+                    spacing-horizontal: Theme.space-xl;
+                    spacing-vertical: Theme.space-s;
                     padding-top: Theme.space-xs;
-                    DetailLine { label: @tr("Model"); value: root.edited.model-name; }
-                    DetailLine { label: @tr("Presented product ID"); value: root.edited.presented-pid; }
-                    DetailLine { label: @tr("Revision"); value: root.edited.revision; }
-                    DetailLine { label: @tr("Driver service"); value: root.edited.driver-service; }
-                    DetailLine { label: @tr("Driver provider"); value: root.edited.driver-provider; }
-                    DetailLine { label: @tr("Driver INF"); value: root.edited.driver-inf; }
-                    DetailLine { label: @tr("Input report"); value: root.edited.input-report; }
-                    DetailLine { label: @tr("Output report"); value: root.edited.output-report; }
-                    DetailLine { label: @tr("Feature report"); value: root.edited.feature-report; }
-                    HorizontalLayout {
-                        spacing: Theme.space-s;
-                        DetailLine {
-                            label: @tr("Device path");
-                            value: root.edited.device-path;
-                        }
-                        VerticalLayout {
-                            alignment: start;
-                            IconButton {
-                                glyph: Icons.copy;
-                                label: @tr("Copy device path");
-                                enabled: root.edited.device-path != "";
-                                clicked => { AppState.copy-text(root.edited.device-path); }
+                    Row {
+                        LabelCell { text: @tr("Model"); }
+                        ValueCell { text: root.edited.model-name; }
+                    }
+                    Row {
+                        LabelCell { text: @tr("Presented product ID"); }
+                        ValueCell { text: root.edited.presented-pid; }
+                    }
+                    Row {
+                        LabelCell { text: @tr("Revision"); }
+                        ValueCell { text: root.edited.revision; }
+                    }
+                    Row {
+                        LabelCell { text: @tr("Driver service"); }
+                        ValueCell { text: root.edited.driver-service; }
+                    }
+                    Row {
+                        LabelCell { text: @tr("Driver provider"); }
+                        ValueCell { text: root.edited.driver-provider; }
+                    }
+                    Row {
+                        LabelCell { text: @tr("Driver INF"); }
+                        ValueCell { text: root.edited.driver-inf; }
+                    }
+                    Row {
+                        LabelCell { text: @tr("Input report"); }
+                        ValueCell { text: root.edited.input-report; }
+                    }
+                    Row {
+                        LabelCell { text: @tr("Output report"); }
+                        ValueCell { text: root.edited.output-report; }
+                    }
+                    Row {
+                        LabelCell { text: @tr("Feature report"); }
+                        ValueCell { text: root.edited.feature-report; }
+                    }
+                    Row {
+                        LabelCell { text: @tr("Device path"); }
+                        HorizontalLayout {
+                            spacing: Theme.space-s;
+                            ValueCell {
+                                text: root.edited.device-path;
+                                path: true;
+                                font-family: Theme.mono-font;
+                                font-size: Theme.caption.size;
+                            }
+                            VerticalLayout {
+                                alignment: start;
+                                IconButton {
+                                    glyph: Icons.copy;
+                                    label: @tr("Copy device path");
+                                    size: 28px;
+                                    glyph-size: 14px;
+                                    enabled: root.edited.device-path != "";
+                                    clicked => { AppState.copy-text(root.edited.device-path); }
+                                }
                             }
                         }
                     }

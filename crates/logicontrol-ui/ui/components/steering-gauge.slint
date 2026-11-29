@@ -17,6 +17,11 @@ export component SteeringGauge inherits VerticalLayout {
     in property <length> size: 176px;
     in property <bool> active: true;
 
+    // Drawn angle: follows `degrees` with a short linear interpolation, so the
+    // spoke moves smoothly between input reports instead of jumping.
+    property <float> shown-degrees: root.degrees;
+    animate shown-degrees { duration: Theme.motion-sample; easing: linear; }
+
     spacing: Theme.space-s;
     alignment: start;
 
@@ -37,7 +42,7 @@ export component SteeringGauge inherits VerticalLayout {
             }
             // Spokes (left, right and bottom, rotating with the wheel).
             for offset in [90, 270, 180] : Path {
-                property <angle> a: (root.degrees + offset) * 1deg;
+                property <angle> a: (root.shown-degrees + offset) * 1deg;
                 width: 100%;
                 height: 100%;
                 viewbox-width: 100;
@@ -49,7 +54,7 @@ export component SteeringGauge inherits VerticalLayout {
             }
             // Top-dead-centre marker spoke in the accent colour.
             Path {
-                property <angle> a: root.degrees * 1deg;
+                property <angle> a: root.shown-degrees * 1deg;
                 width: 100%;
                 height: 100%;
                 viewbox-width: 100;

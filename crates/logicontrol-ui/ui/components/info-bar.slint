@@ -2,9 +2,10 @@
 
 // Windows 11 InfoBar: severity icon, bold title, message, optional action
 // and a close button. Used in the header message area and inside cards.
+// It fades in when it appears; dismissing removes it at once.
 
 import { Button } from "std-widgets.slint";
-import { Theme, Icons } from "../theme.slint";
+import { Theme, Icons, Easing } from "../theme.slint";
 import { MessageKind } from "../state.slint";
 import { Icon, IconButton, KindGlyphs } from "primitives.slint";
 
@@ -17,12 +18,17 @@ export component InfoBar inherits Rectangle {
     callback dismissed;
     callback action;
 
+    property <bool> entered;
+    init => { root.entered = true; }
+    opacity: root.entered ? 1 : 0;
+    animate opacity { duration: Theme.motion-normal; easing: Easing.entrance; }
+
     background: KindGlyphs.background(kind);
     border-radius: Theme.radius-s;
     border-width: 1px;
     border-color: Theme.high-contrast ? Theme.text-primary : Theme.card-border;
     accessible-role: AccessibleRole.text;
-    accessible-label: title + " " + text;
+    accessible-label: root.title == "" ? root.text : root.title + " " + root.text;
 
     HorizontalLayout {
         padding-left: Theme.space-l;
@@ -48,7 +54,7 @@ export component InfoBar inherits Rectangle {
                 font-size: Theme.body-strong.size;
                 font-weight: Theme.body-strong.weight;
                 color: Theme.text-primary;
-                vertical-alignment: top;
+                vertical-alignment: center;
                 horizontal-stretch: 0;
             }
             Text {
@@ -56,7 +62,7 @@ export component InfoBar inherits Rectangle {
                 font-size: Theme.body.size;
                 color: Theme.text-primary;
                 wrap: word-wrap;
-                vertical-alignment: top;
+                vertical-alignment: center;
                 horizontal-stretch: 1;
             }
         }
@@ -70,8 +76,7 @@ export component InfoBar inherits Rectangle {
         }
 
         if root.dismissible : VerticalLayout {
-            alignment: start;
-            padding-top: 2px;
+            alignment: center;
             IconButton {
                 glyph: Icons.close;
                 label: @tr("Dismiss");

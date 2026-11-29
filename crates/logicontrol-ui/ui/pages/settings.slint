@@ -10,7 +10,7 @@ import { SettingRow } from "../components/setting-row.slint";
 import { Segmented } from "../components/segmented.slint";
 import { InlineError } from "../components/inline-error.slint";
 import { StatusBadge } from "../components/status-badge.slint";
-import { SecondaryText, CaptionText, Hyperlink, Divider } from "../components/primitives.slint";
+import { SecondaryText, CaptionText, Hyperlink, Divider, Expander } from "../components/primitives.slint";
 import { ProviderCard } from "../components/provider-card.slint";
 
 export component SettingsPage inherits PageScaffold {
@@ -105,8 +105,14 @@ export component SettingsPage inherits PageScaffold {
         }
         Divider { }
         SecondaryText {
-            text: @tr("This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any later version. It is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.");
-            font-size: Theme.caption.size;
+            text: @tr("LogiControl is free software under the GNU GPL, version 3 or later. It comes with no warranty.");
+        }
+        Expander {
+            title: @tr("License notice");
+            SecondaryText {
+                text: @tr("This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any later version. It is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.");
+                font-size: Theme.caption.size;
+            }
         }
         HorizontalLayout {
             spacing: Theme.space-xl;

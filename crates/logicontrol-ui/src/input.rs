@@ -27,10 +27,27 @@ pub fn axis_key(usage_page: u16, usage: u16) -> String {
     format!("{usage_page:04X}:{usage:04X}")
 }
 
-/// Whether an axis is shown as a 0..100 % bar. A hat switch reports a
-/// direction code, not a position, so it is listed only in the raw table.
+/// Whether an axis is shown as a 0..100 % bar: Generic Desktop and
+/// Simulation Controls axes. A hat switch reports a direction code, not a
+/// position, and other pages (vendor-defined status bits, which the broker
+/// reports as 0/1 values) are not controls, so they are listed only in the
+/// raw table.
 pub fn is_bar_axis(usage_page: u16, usage: u16) -> bool {
-    (usage_page, usage) != HAT_SWITCH
+    matches!(usage_page, 0x01 | 0x02) && (usage_page, usage) != HAT_SWITCH
+}
+
+/// The raw pressed-button usages of a report, for the raw values section
+/// (diagnoses a button that reads as pressed on hardware), e.g. "1, 7".
+pub fn pressed_list(pressed: &[u16]) -> String {
+    if pressed.is_empty() {
+        strings::NONE_PRESSED.to_owned()
+    } else {
+        pressed
+            .iter()
+            .map(u16::to_string)
+            .collect::<Vec<_>>()
+            .join(", ")
+    }
 }
 
 /// User-facing axis name. Simulation-controls usages (page 0x02) map to their
@@ -280,6 +297,10 @@ mod tests {
         assert_eq!(axis_name(0xFF00, 1), "Usage FF00:0001");
         assert!(!is_bar_axis(1, 0x39));
         assert!(is_bar_axis(1, 0x31));
+        assert!(is_bar_axis(2, 0xC4));
+        assert!(!is_bar_axis(0xFF00, 1), "vendor status bits are not bars");
+        assert_eq!(pressed_list(&[]), strings::NONE_PRESSED);
+        assert_eq!(pressed_list(&[1, 7, 21]), "1, 7, 21");
         assert_eq!(usage_text(1, 0x30), "Generic Desktop / X (0x01:0x30)");
     }
 

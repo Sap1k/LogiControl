@@ -5,7 +5,7 @@
 //! Only [`crate::reduce::reduce`] changes it. [`crate::present`] turns it into
 //! the values of the Slint globals.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use logicontrol_client::ClientError;
 use logicontrol_common::ConfigurationId;
@@ -20,7 +20,7 @@ use uuid::Uuid;
 
 use crate::input::Observations;
 use crate::prefs::Preferences;
-use crate::provider::{ProviderInfo, SetupAction, SetupOutcome};
+use crate::provider::{ChangeGroup, ProviderInfo, SetupAction, SetupOutcome};
 
 /// Identifies one request sent to a worker. Unique for the lifetime of the
 /// state; a completion whose ID is no longer pending is stale and dropped.
@@ -409,6 +409,8 @@ pub enum MessageAction {
     RetryLaunch,
     StartBroker,
     OpenDiagnostics,
+    /// Opens the force-feedback provider details (after a setup run).
+    SetupDetails,
 }
 
 /// What to do once unsaved changes are resolved.
@@ -463,6 +465,9 @@ pub enum ConfirmSubject {
 pub struct Confirmation {
     pub token: String,
     pub subject: ConfirmSubject,
+    /// The "What will change" section of the dialog is open. Starts closed
+    /// for every new confirmation.
+    pub details_expanded: bool,
 }
 
 /// Diagnostics page data.
@@ -520,10 +525,14 @@ pub struct ProviderFlow {
     pub reread: bool,
     /// The setup action in flight, if any; no other action starts meanwhile.
     pub running: Option<SetupAction>,
-    /// The last finished action and how it ended (details expander).
+    /// The last finished action and how it ended (details view).
     pub last: Option<(SetupAction, SetupOutcome)>,
-    /// "Details" expander of the provider card.
-    pub details_expanded: bool,
+    /// The provider details view is open.
+    pub details_open: bool,
+    /// Change groups of the last setup run whose item lists are open.
+    pub open_groups: BTreeSet<ChangeGroup>,
+    /// The "Technical log" section of the details view is open.
+    pub log_expanded: bool,
 }
 
 /// Launch-at-sign-in setting as reported by the host.

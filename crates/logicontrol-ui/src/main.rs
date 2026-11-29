@@ -118,12 +118,15 @@ fn run(options: &Options) -> Result<(), Box<dyn std::error::Error>> {
     app.set_icon_source(Box::new(shell::IconWorker::spawn()?));
     window::install(&ui, &app, preferences.window);
 
-    // Window icon and high contrast (re-checked every few seconds).
+    // Window icon, high contrast and "Show animations" (re-checked every few
+    // seconds).
     let scale = ui.window().scale_factor();
     ui.global::<AppState>()
         .set_app_icon(image(shell::app_icon((32.0 * scale).round() as u32)));
     ui.global::<Theme>()
         .set_high_contrast(shell::high_contrast());
+    ui.global::<Theme>()
+        .set_reduce_motion(!shell::client_area_animation());
     let contrast_timer = slint::Timer::default();
     {
         let weak = ui.as_weak();
@@ -132,10 +135,14 @@ fn run(options: &Options) -> Result<(), Box<dyn std::error::Error>> {
             Duration::from_secs(3),
             move || {
                 if let Some(ui) = weak.upgrade() {
-                    let on = shell::high_contrast();
                     let theme = ui.global::<Theme>();
+                    let on = shell::high_contrast();
                     if theme.get_high_contrast() != on {
                         theme.set_high_contrast(on);
+                    }
+                    let reduce = !shell::client_area_animation();
+                    if theme.get_reduce_motion() != reduce {
+                        theme.set_reduce_motion(reduce);
                     }
                 }
             },

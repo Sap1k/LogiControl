@@ -199,6 +199,26 @@ pub fn high_contrast() -> bool {
     ok.is_ok() && info.dwFlags.contains(HCF_HIGHCONTRASTON)
 }
 
+/// Whether Windows "Show animations in Windows" is on
+/// (`SPI_GETCLIENTAREAANIMATION`). Reads as on when the query fails.
+pub fn client_area_animation() -> bool {
+    use windows::Win32::UI::WindowsAndMessaging::{
+        SPI_GETCLIENTAREAANIMATION, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SystemParametersInfoW,
+    };
+    use windows::core::BOOL;
+    let mut enabled = BOOL(1);
+    // SAFETY: SPI_GETCLIENTAREAANIMATION writes one BOOL to the pointer.
+    let ok = unsafe {
+        SystemParametersInfoW(
+            SPI_GETCLIENTAREAANIMATION,
+            0,
+            Some(&mut enabled as *mut BOOL as *mut c_void),
+            SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
+        )
+    };
+    ok.is_err() || enabled.as_bool()
+}
+
 // ============================================================================
 // Icons
 // ============================================================================

@@ -11,7 +11,7 @@ use logicontrol_ui::present;
 use logicontrol_ui::provider::{ProviderState, SetupAction, SetupExit, SetupOutcome, SetupReport};
 use logicontrol_ui::reduce::{Effect, HostEvent, UiEvent};
 use logicontrol_ui::scenario::demo_provider;
-use logicontrol_ui::state::{ConfirmSubject, Connection, MessageKind};
+use logicontrol_ui::state::{ConfirmSubject, Connection, MessageAction, MessageKind};
 use logicontrol_ui::{ProviderStatus, strings};
 
 fn with_provider(state: ProviderState) -> Harness {
@@ -30,11 +30,11 @@ fn accept(h: &mut Harness) -> Vec<Effect> {
 }
 
 fn finished(exit: SetupExit) -> SetupOutcome {
-    SetupOutcome::Finished(SetupReport {
+    SetupOutcome::Finished(SetupReport::new(
         exit,
-        summary: "Tool summary.".into(),
-        messages: vec!["First message.".into(), "Second message.".into()],
-    })
+        "Tool summary.",
+        vec!["First message.".into(), "Second message.".into()],
+    ))
 }
 
 #[test]
@@ -113,10 +113,18 @@ fn install_asks_first_then_runs_and_refreshes_after() {
         !fx.iter().any(|e| matches!(e, Effect::RunSetup(_))),
         "asks first"
     );
-    let confirm = present::present(&h.state).app.confirm;
-    assert_eq!(confirm.title, strings::CONFIRM_INSTALL_TITLE);
-    assert!(confirm.message.contains("Windows will ask for permission"));
-    assert!(confirm.message.contains("restart"));
+    let app = present::present(&h.state).app;
+    assert_eq!(app.confirm.title, strings::CONFIRM_INSTALL_TITLE);
+    assert!(
+        app.confirm
+            .message
+            .contains("Windows will ask for permission")
+    );
+    assert!(
+        app.confirm_details.iter().any(|d| d.contains("restart")),
+        "the running-games note is behind What will change"
+    );
+    assert!(!app.confirm_details_expanded, "starts collapsed");
     let fx = accept(&mut h);
     assert!(fx.contains(&Effect::RunSetup(SetupAction::Install)));
     assert_eq!(h.state.provider.running, Some(SetupAction::Install));
@@ -139,13 +147,23 @@ fn install_asks_first_then_runs_and_refreshes_after() {
         !message.text.contains("Tool summary."),
         "tool text is not the headline"
     );
+    assert_eq!(message.text, "Force feedback is set up.");
+    assert_eq!(message.action, Some(MessageAction::SetupDetails));
     let v = present::provider(&h.state);
-    assert_eq!(
-        v.result_lines.len(),
-        3,
-        "summary and messages in the details"
+    assert!(v.has_result);
+    assert_eq!(v.result_text, "Force feedback is set up.");
+    assert_eq!(v.result_action, "Install");
+    assert!(
+        v.log_text.contains("Tool summary.") && v.log_text.contains("First message."),
+        "the tool's own text is only in the technical log"
     );
-    assert_eq!(v.result_lines[1].value, "First message.");
+    assert!(!v.log_expanded, "the technical log starts collapsed");
+    assert!(!v.details_open);
+    // The info bar's Details action opens the details view.
+    h.send(UiEvent::MessageAction("setup".into()));
+    assert!(present::provider(&h.state).details_open);
+    h.send(UiEvent::ProviderDetailsOpen(false));
+    assert!(!present::provider(&h.state).details_open);
 }
 
 #[test]
@@ -162,14 +180,24 @@ fn cancelling_a_confirmation_runs_nothing() {
 fn replace_names_what_is_registered_and_is_destructive() {
     let mut h = with_provider(ProviderState::ForeignProvider);
     h.send(UiEvent::ProviderAction(SetupAction::Replace));
-    let confirm = present::present(&h.state).app.confirm;
-    assert_eq!(confirm.title, strings::CONFIRM_REPLACE_TITLE);
+    let app = present::present(&h.state).app;
+    assert_eq!(app.confirm.title, strings::CONFIRM_REPLACE_TITLE);
     assert!(
-        confirm.message.contains("CLSID"),
+        app.confirm_details.iter().any(|d| d.contains("CLSID")),
         "names the registered provider"
     );
-    assert!(confirm.message.contains("puts them back"));
-    assert!(confirm.destructive);
+    assert!(
+        app.confirm_details
+            .iter()
+            .any(|d| d.contains("puts them back"))
+    );
+    assert!(
+        app.confirm_details
+            .iter()
+            .any(|d| d.contains("Another provider is")),
+        "explains what another provider is"
+    );
+    assert!(app.confirm.destructive);
     assert!(accept(&mut h).contains(&Effect::RunSetup(SetupAction::Replace)));
 }
 
@@ -186,10 +214,10 @@ fn repair_and_uninstall_confirmations() {
 
     let mut h = with_provider(ProviderState::Installed);
     h.send(UiEvent::ProviderAction(SetupAction::Uninstall));
-    let confirm = present::present(&h.state).app.confirm;
-    assert_eq!(confirm.title, strings::CONFIRM_UNINSTALL_TITLE);
-    assert!(confirm.message.contains("puts back"));
-    assert!(confirm.destructive);
+    let app = present::present(&h.state).app;
+    assert_eq!(app.confirm.title, strings::CONFIRM_UNINSTALL_TITLE);
+    assert!(app.confirm_details.iter().any(|d| d.contains("puts back")));
+    assert!(app.confirm.destructive);
     assert!(accept(&mut h).contains(&Effect::RunSetup(SetupAction::Uninstall)));
 }
 
@@ -254,6 +282,149 @@ fn every_outcome_has_a_plain_headline() {
         details.iter().any(|d| d.contains("0xC0000005")),
         "codes only in details"
     );
+}
+
+#[test]
+fn confirmation_body_is_short_and_detail_is_collapsible() {
+    for (state, action) in [
+        (ProviderState::NotInstalled, SetupAction::Install),
+        (ProviderState::NeedsRepair, SetupAction::Repair),
+        (ProviderState::ForeignProvider, SetupAction::Replace),
+        (ProviderState::Installed, SetupAction::Uninstall),
+    ] {
+        let mut h = with_provider(state);
+        h.send(UiEvent::ProviderAction(action));
+        let app = present::present(&h.state).app;
+        let sentences = app.confirm.message.matches(". ").count() + 1;
+        assert!(sentences <= 2, "{action:?}: {}", app.confirm.message);
+        assert!(app.confirm.message.len() <= 140, "{action:?}");
+        assert!(!app.confirm_details.is_empty(), "{action:?}");
+        h.send(UiEvent::ConfirmDetailsExpanded(true));
+        assert!(present::present(&h.state).app.confirm_details_expanded);
+        // A new confirmation starts collapsed again.
+        let token = h.confirm_token().unwrap();
+        h.send(UiEvent::ConfirmCancelled(token));
+        h.send(UiEvent::ProviderAction(action));
+        assert!(!present::present(&h.state).app.confirm_details_expanded);
+    }
+    // Other confirmations have no detail section.
+    let mut h = demo_harness();
+    h.send(UiEvent::StopBroker);
+    if h.state.confirm.is_some() {
+        assert!(present::present(&h.state).app.confirm_details.is_empty());
+    }
+}
+
+#[test]
+fn details_group_the_structured_result_and_open_on_demand() {
+    let mut h = with_provider(ProviderState::NotInstalled);
+    h.send(UiEvent::ProviderAction(SetupAction::Install));
+    accept(&mut h);
+    h.send(UiEvent::SetupFinished(SetupOutcome::Finished(
+        logicontrol_ui::scenario::demo_install_report(),
+    )));
+    let v = present::provider(&h.state);
+    assert_eq!(v.result_text, "Force feedback is set up.");
+    // One counted group; its items are listed only once it is opened.
+    assert_eq!(v.change_groups.len(), 1);
+    assert_eq!(v.change_groups[0].key, "written");
+    assert_eq!(v.change_groups[0].count_text, "22 entries");
+    assert!(!v.change_groups[0].expanded);
+    assert!(v.change_items.is_empty());
+    // Backup, record and both provider files, as copyable paths.
+    let labels: Vec<_> = v.files.iter().map(|f| f.label.to_string()).collect();
+    assert_eq!(
+        labels,
+        [
+            strings::SETUP_LABEL_BACKUP,
+            strings::SETUP_LABEL_RECORD,
+            strings::SETUP_LABEL_DLL_64,
+            strings::SETUP_LABEL_DLL_32
+        ]
+    );
+    h.send(UiEvent::ProviderGroupToggled("written".into()));
+    let v = present::provider(&h.state);
+    assert!(v.change_groups[0].expanded);
+    assert_eq!(v.change_items.len(), 22);
+    assert!(v.change_items.iter().all(|i| i.group == "written"));
+    assert!(
+        v.change_items
+            .iter()
+            .any(|i| i.location.contains("InprocServer32") && i.name == "(Default)"),
+        "the default value is named"
+    );
+    h.send(UiEvent::ProviderGroupToggled("written".into()));
+    assert!(present::provider(&h.state).change_items.is_empty());
+    // Unknown group keys are ignored.
+    h.send(UiEvent::ProviderGroupToggled("nope".into()));
+    assert!(h.state.provider.open_groups.is_empty());
+}
+
+#[test]
+fn a_failed_run_names_one_reason_and_keeps_the_log() {
+    let mut h = with_provider(ProviderState::NotInstalled);
+    h.send(UiEvent::ProviderAction(SetupAction::Install));
+    accept(&mut h);
+    h.send(UiEvent::SetupFinished(SetupOutcome::Finished(
+        logicontrol_ui::scenario::demo_failed_report(),
+    )));
+    let message = h.state.messages.iter().find(|m| m.key == "setup").unwrap();
+    assert_eq!(message.kind, MessageKind::Error);
+    assert!(message.text.starts_with("Setup could not finish: "));
+    assert!(!message.text.contains('\n'));
+    let v = present::provider(&h.state);
+    assert_eq!(v.result_next_step, "Try Repair.");
+    assert!(v.log_text.contains("Access is denied"));
+    assert!(v.log_text.contains("Error: RegSetValueExW"));
+    assert_eq!(v.conflicts.len(), 1);
+    assert_eq!(v.conflicts[0].label, strings::SETUP_IN_THE_WAY);
+    h.send(UiEvent::ProviderLogExpanded(true));
+    assert!(present::provider(&h.state).log_expanded);
+    // A new run resets the open sections.
+    h.send(UiEvent::ProviderStatusRead(demo_provider(
+        ProviderState::NotInstalled,
+    )));
+    h.send(UiEvent::ProviderAction(SetupAction::Install));
+    accept(&mut h);
+    h.send(UiEvent::SetupFinished(finished(SetupExit::Success)));
+    assert!(!present::provider(&h.state).log_expanded);
+}
+
+#[test]
+fn outcome_lines_follow_the_three_shapes() {
+    let set_up = strings::setup_headline(SetupAction::Install, &finished(SetupExit::Success)).1;
+    assert_eq!(set_up, "Force feedback is set up.");
+    for outcome in [
+        SetupOutcome::Declined,
+        finished(SetupExit::NotElevated),
+        finished(SetupExit::Conflict),
+    ] {
+        let text = strings::setup_headline(SetupAction::Install, &outcome).1;
+        assert!(text.starts_with("Nothing was changed"), "{text}");
+    }
+    for outcome in [
+        finished(SetupExit::RolledBack),
+        finished(SetupExit::RollbackFailed),
+        finished(SetupExit::ValidationError),
+        finished(SetupExit::StateError),
+        finished(SetupExit::Failure),
+        SetupOutcome::LaunchFailed("x".into()),
+        SetupOutcome::NoResult {
+            exit_code: None,
+            error: "y".into(),
+        },
+    ] {
+        let text = strings::setup_headline(SetupAction::Install, &outcome).1;
+        assert!(text.starts_with("Setup could not finish: "), "{text}");
+        assert_eq!(text.matches('.').count(), 1, "one reason: {text}");
+    }
+    // A declined prompt has no details to open.
+    let mut h = with_provider(ProviderState::NotInstalled);
+    h.send(UiEvent::ProviderAction(SetupAction::Install));
+    accept(&mut h);
+    h.send(UiEvent::SetupFinished(SetupOutcome::Declined));
+    let message = h.state.messages.iter().find(|m| m.key == "setup").unwrap();
+    assert_eq!(message.action, None);
 }
 
 #[test]

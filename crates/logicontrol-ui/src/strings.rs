@@ -13,7 +13,7 @@ use logicontrol_protocol::ipc::ErrorKind;
 use logicontrol_protocol::model::{DeviceLifecycleState, WheelModel};
 
 use crate::document::ImportFileError;
-use crate::provider::{SetupAction, SetupExit, SetupOutcome};
+use crate::provider::{ChangeGroup, SetupAction, SetupExit, SetupOutcome};
 use crate::reduce::Feature;
 use crate::state::MessageKind;
 
@@ -194,6 +194,8 @@ pub const EXECUTABLE_TAKEN: &str =
 pub const INPUT_HINT: &str =
     "Move each control through its full travel. Observations reset when this page closes.";
 pub const NO_SAMPLES: &str = "No samples yet";
+/// Raw values section: no button usage is pressed in the latest report.
+pub const NONE_PRESSED: &str = "None";
 pub const FORCE_DISABLED_GAME: &str = "Testing is unavailable while a game is connected.";
 pub const FORCE_DISABLED_ESTOP: &str = "Testing is unavailable while Emergency Stop is latched.";
 pub const FORCE_HOLDING_LEFT: &str = "Applying force to the left";
@@ -693,11 +695,12 @@ pub const PROVIDER_INSTALLED_TITLE: &str = "Force feedback is set up for games";
 pub const PROVIDER_INSTALLED_DETAIL: &str =
     "Games use LogiControl's force-feedback provider for your wheel.";
 pub const PROVIDER_REPAIR_TITLE: &str = "The force-feedback provider needs repair";
-pub const PROVIDER_REPAIR_DETAIL: &str = "Something changed since it was set up, for example the LogiControl folder was moved. Repair sets it up again from this folder.";
+pub const PROVIDER_REPAIR_DETAIL: &str =
+    "Something changed since it was set up. Repair sets it up again from this folder.";
 pub const PROVIDER_FOREIGN_TITLE: &str = "Another force-feedback provider is in use";
-pub const PROVIDER_FOREIGN_DETAIL: &str = "Your wheels currently use a different force-feedback provider. LogiControl can replace it. The current one is backed up and put back when you uninstall.";
+pub const PROVIDER_FOREIGN_DETAIL: &str = "Your wheels use another force-feedback provider. LogiControl can replace it and put it back later.";
 pub const PROVIDER_UNKNOWN_TITLE: &str = "LogiControl could not check the force-feedback provider";
-pub const PROVIDER_UNKNOWN_DETAIL: &str = "The details below say why. Try again in a moment.";
+pub const PROVIDER_UNKNOWN_DETAIL: &str = "Select Details to see why, or try again in a moment.";
 pub const PROVIDER_RUNNING: &str =
     "Setup is running. Answer the Windows permission prompt to continue.";
 pub const PROVIDER_BITS_64: &str = "64-bit games";
@@ -712,105 +715,150 @@ pub fn provider_wheel(model: &str, product_id: &str) -> String {
     format!("{model} ({product_id})")
 }
 
+// Setup confirmations: a short title, at most two short sentences, and the
+// detail behind "What will change".
 pub const CONFIRM_INSTALL_TITLE: &str = "Install the force-feedback provider";
-pub const CONFIRM_INSTALL_MESSAGE: &str = "LogiControl will register its force-feedback provider so games can drive your wheel. Windows will ask for permission. Games that are already running pick up the change after they restart.";
+pub const CONFIRM_INSTALL_MESSAGE: &str = "Games will send force feedback to your wheel through LogiControl. Windows will ask for permission.";
 pub const CONFIRM_INSTALL_ACCEPT: &str = "Install";
 pub const CONFIRM_REPAIR_TITLE: &str = "Repair the force-feedback provider";
-pub const CONFIRM_REPAIR_MESSAGE: &str = "LogiControl will set up its force-feedback provider again from this folder. Windows will ask for permission. Games that are already running pick up the change after they restart.";
+pub const CONFIRM_REPAIR_MESSAGE: &str = "LogiControl will set up its force-feedback provider again from this folder. Windows will ask for permission.";
 pub const CONFIRM_REPAIR_ACCEPT: &str = "Repair";
 pub const CONFIRM_REPLACE_TITLE: &str = "Replace the other provider";
+pub const CONFIRM_REPLACE_MESSAGE: &str = "LogiControl will take over force feedback from the provider your wheels use now. Windows will ask for permission.";
 pub const CONFIRM_REPLACE_ACCEPT: &str = "Replace";
 pub const CONFIRM_UNINSTALL_TITLE: &str = "Uninstall the force-feedback provider";
-pub const CONFIRM_UNINSTALL_MESSAGE: &str = "This removes LogiControl's force-feedback provider from Windows and puts back any provider it replaced. Games no longer get force feedback through LogiControl. Windows will ask for permission. Games that are already running pick up the change after they restart.";
+pub const CONFIRM_UNINSTALL_MESSAGE: &str =
+    "Games will no longer get force feedback through LogiControl. Windows will ask for permission.";
 pub const CONFIRM_UNINSTALL_ACCEPT: &str = "Uninstall";
 
-/// Replace confirmation: names what is registered now.
-pub fn confirm_replace(foreign: &[String]) -> String {
-    let what = if foreign.is_empty() {
-        "Your wheels currently use another force-feedback provider.".to_owned()
-    } else {
-        foreign.join(" ")
+const RESTART_NOTE: &str = "Games that are already running pick up the change after they restart.";
+
+/// The "What will change" list of a setup confirmation. `foreign` are the
+/// status reader's explanations of the registrations Replace takes over.
+pub fn confirm_setup_details(action: SetupAction, foreign: &[String]) -> Vec<String> {
+    let mut lines: Vec<String> = match action {
+        SetupAction::Install => vec![
+            "Registers LogiControl's force-feedback provider for 64-bit and 32-bit games.".into(),
+            "Covers the Driving Force Pro, G25, Driving Force GT and G27.".into(),
+            "Saves the current entries first, so Uninstall can put them back.".into(),
+        ],
+        SetupAction::Repair => vec![
+            "Registers the provider again, using the files in this folder.".into(),
+            "Keeps the backup from the first installation.".into(),
+        ],
+        SetupAction::Replace => {
+            let mut lines = vec![
+                "Another provider is force-feedback software from another program, for example Logitech Gaming Software.".to_owned(),
+            ];
+            if foreign.is_empty() {
+                lines.push("Your wheels currently use another force-feedback provider.".into());
+            } else {
+                lines.extend(foreign.iter().cloned());
+            }
+            lines.push("Saves the current entries first. Uninstall puts them back.".into());
+            lines
+        }
+        SetupAction::Uninstall => vec![
+            "Removes LogiControl's entries and puts back any provider it replaced.".into(),
+            "Keeps the backup file from the installation.".into(),
+        ],
     };
-    format!(
-        "{what} LogiControl backs up the current entries and puts them back when you uninstall. Windows will ask for permission. Games that are already running pick up the change after they restart."
-    )
+    lines.push(RESTART_NOTE.into());
+    lines
 }
 
-/// Info-bar headline for a finished setup action. Calm for a declined
-/// permission prompt; never a bare exit code.
+/// One-line outcome of a finished setup action, for the info bar and the top
+/// of the details view: "Force feedback is set up.", "Nothing was changed:
+/// <why>." or "Setup could not finish: <one reason>." Never an exit code.
 pub fn setup_headline(action: SetupAction, outcome: &SetupOutcome) -> (MessageKind, String) {
     use MessageKind as K;
     let (kind, text): (K, &str) = match outcome {
         SetupOutcome::Declined => (
             K::Info,
-            "You declined the Windows permission prompt. Nothing was changed.",
+            "Nothing was changed: the Windows permission prompt was declined.",
         ),
         SetupOutcome::NotFound { .. } => (
             K::Error,
-            "The setup program was not found next to LogiControl. Unzip the complete LogiControl folder, then try again.",
+            "Setup could not finish: the setup program is not next to LogiControl.",
         ),
         SetupOutcome::LaunchFailed(_) => (
             K::Error,
-            "Setup could not be started. The details are on the provider card.",
+            "Setup could not finish: Windows could not start it.",
+        ),
+        SetupOutcome::NoResult {
+            exit_code: None, ..
+        } => (
+            K::Error,
+            "Setup could not finish: it did not end within five minutes.",
         ),
         SetupOutcome::NoResult { .. } => (
             K::Error,
-            "Setup ended without saying what it did. The status shown was checked again.",
+            "Setup could not finish: it ended without a result.",
         ),
         SetupOutcome::Finished(report) => match report.exit {
             SetupExit::Success => match action {
-                SetupAction::Install => (
-                    K::Success,
-                    "The force-feedback provider is installed. Games pick it up the next time they start.",
+                SetupAction::Uninstall if report.changes.is_empty() => (
+                    K::Info,
+                    "Nothing was changed: the provider was not installed.",
                 ),
-                SetupAction::Repair => (
-                    K::Success,
-                    "The force-feedback provider is repaired. Games pick it up the next time they start.",
-                ),
-                SetupAction::Replace => (
-                    K::Success,
-                    "LogiControl's force-feedback provider now drives your wheels. The previous provider was backed up.",
-                ),
-                SetupAction::Uninstall => (
-                    K::Success,
-                    "The force-feedback provider is removed. Anything it had replaced was put back.",
-                ),
+                SetupAction::Uninstall => (K::Success, "The force-feedback provider is removed."),
+                SetupAction::Install | SetupAction::Repair | SetupAction::Replace => {
+                    (K::Success, "Force feedback is set up.")
+                }
             },
             SetupExit::NotElevated => (
                 K::Info,
-                "Setup did not get permission to make changes. Nothing was changed.",
+                "Nothing was changed: setup did not get permission.",
             ),
             SetupExit::Conflict => (
                 K::Warning,
-                "Another force-feedback provider is registered, so nothing was changed. Use Replace to switch to LogiControl's provider.",
+                "Nothing was changed: another force-feedback provider is registered.",
             ),
             SetupExit::ValidationError => (
                 K::Error,
-                "The provider files next to LogiControl are missing or damaged, so nothing was changed. Unzip LogiControl again, then try again.",
+                "Setup could not finish: the provider files next to LogiControl are missing or damaged.",
             ),
             SetupExit::RolledBack => (
                 K::Error,
-                "Windows refused a change, so setup undid everything it had done. Nothing was changed.",
+                "Setup could not finish: Windows refused a change, so setup undid everything.",
             ),
             SetupExit::RollbackFailed => (
                 K::Error,
-                "Setup could not finish and could not undo every change. Try Repair. The details are on the provider card.",
+                "Setup could not finish: a change failed and could not be fully undone.",
             ),
             SetupExit::StateError => (
                 K::Error,
-                "Setup's installation record is missing or damaged, so it changed nothing. The details are on the provider card.",
+                "Setup could not finish: its installation record is missing or damaged.",
             ),
             SetupExit::Failure | SetupExit::UsageError | SetupExit::Other(_) => (
                 K::Error,
-                "Setup did not finish. The details are on the provider card.",
+                "Setup could not finish: it stopped with an unexpected error.",
             ),
         },
     };
     (kind, text.to_owned())
 }
 
-/// Lines for the "details" expander after a setup action: the tool's own
-/// sentences first, then technical detail.
+/// What the user can do next after a setup outcome, or `None` when nothing
+/// is needed. Shown under the outcome in the details view.
+pub fn setup_next_step(outcome: &SetupOutcome) -> Option<&'static str> {
+    Some(match outcome {
+        SetupOutcome::NotFound { .. } => "Unzip the complete LogiControl folder, then try again.",
+        SetupOutcome::Finished(report) => match report.exit {
+            SetupExit::Conflict => "Use Replace to switch to LogiControl's provider.",
+            SetupExit::ValidationError => "Unzip LogiControl again, then try again.",
+            SetupExit::RollbackFailed => "Try Repair.",
+            SetupExit::StateError => {
+                "Check the installation record in the state folder, then try again."
+            }
+            _ => return None,
+        },
+        _ => return None,
+    })
+}
+
+/// The technical log of a setup run: the tool's own sentences, its error
+/// details and the exit code where it is not one of the known outcomes.
 pub fn setup_details(outcome: &SetupOutcome) -> Vec<String> {
     match outcome {
         SetupOutcome::Finished(report) => {
@@ -819,6 +867,7 @@ pub fn setup_details(outcome: &SetupOutcome) -> Vec<String> {
                 lines.push(report.summary.clone());
             }
             lines.extend(report.messages.iter().cloned());
+            lines.extend(report.errors.iter().map(|e| format!("Error: {e}")));
             if let SetupExit::Other(code) = report.exit {
                 lines.push(format!("Exit code {}.", exit_code(code)));
             }
@@ -842,7 +891,63 @@ pub fn setup_details(outcome: &SetupOutcome) -> Vec<String> {
     }
 }
 
-pub const SETUP_DETAILS_TITLE: &str = "What setup reported";
+/// "Install", "Repair"... as the last run's label in the details view.
+pub fn setup_action_name(action: SetupAction) -> &'static str {
+    match action {
+        SetupAction::Install => "Install",
+        SetupAction::Repair => "Repair",
+        SetupAction::Replace => "Replace",
+        SetupAction::Uninstall => "Uninstall",
+    }
+}
+
+pub const DETAILS: &str = "Details";
+pub const SETUP_LABEL_BACKUP: &str = "Backup";
+pub const SETUP_LABEL_RECORD: &str = "Installation record";
+pub const SETUP_LABEL_DLL_64: &str = "64-bit provider file";
+pub const SETUP_LABEL_DLL_32: &str = "32-bit provider file";
+/// The value column of a change to a whole registry key.
+pub const WHOLE_KEY: &str = "(whole key)";
+pub const SETUP_REPLACED: &str = "Replaced";
+pub const SETUP_IN_THE_WAY: &str = "In the way";
+
+/// Title of a change group in the details view.
+pub fn change_group_title(group: ChangeGroup) -> &'static str {
+    match group {
+        ChangeGroup::Written => "Written",
+        ChangeGroup::Removed => "Removed",
+        ChangeGroup::Restored => "Put back from the backup",
+        ChangeGroup::LeftAlone => "Left alone",
+        ChangeGroup::AlreadyGone => "Already gone",
+        ChangeGroup::Other => "Other changes",
+    }
+}
+
+/// "1 entry", "24 entries".
+pub fn entry_count(n: usize) -> String {
+    if n == 1 {
+        "1 entry".to_owned()
+    } else {
+        format!("{} entries", count(n as u64))
+    }
+}
+
+/// Note under the change groups when the tool reported more than were kept.
+pub fn changes_omitted(n: usize) -> String {
+    format!(
+        "{} more changes are not listed. The technical log has the totals.",
+        count(n as u64)
+    )
+}
+
+/// A registry value name as shown in the details view.
+pub fn value_name(name: &str) -> String {
+    if name.is_empty() {
+        "(Default)".to_owned()
+    } else {
+        name.to_owned()
+    }
+}
 
 #[cfg(test)]
 mod tests {

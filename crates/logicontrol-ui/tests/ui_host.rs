@@ -151,6 +151,26 @@ fn install_button_opens_the_confirmation_and_declining_is_calm() {
 }
 
 #[test]
+fn confirmation_keeps_detail_behind_what_will_change() {
+    let (ui, _running) = window(Scenario::InstallConfirm, Page::Overview);
+    assert!(has(&ui, "What will change", AccessibleRole::Button));
+    assert!(!text_containing(&ui, "Saves the current entries first"));
+    let (ui, _running) = window(Scenario::InstallConfirmDetails, Page::Overview);
+    assert!(text_containing(&ui, "Saves the current entries first"));
+}
+
+#[test]
+fn setup_details_dialog_shows_the_structured_result() {
+    let (ui, (app, _fake)) = window(Scenario::SetupResult, Page::Overview);
+    assert!(text_containing(&ui, "Force feedback is set up."));
+    assert!(has(&ui, "Close", AccessibleRole::Button));
+    assert!(text_containing(&ui, "Written, 22 entries"));
+    // The raw tool messages are only in the collapsed technical log.
+    assert!(!app.state().provider.log_expanded);
+    assert!(has(&ui, "Technical log", AccessibleRole::Button));
+}
+
+#[test]
 fn settings_offers_uninstall_and_the_soft_stop_switch() {
     let (ui, _running) = window(Scenario::Ready, Page::Settings);
     assert!(has(&ui, "Uninstall", AccessibleRole::Button));

@@ -23,17 +23,17 @@ use time::macros::format_description;
 use crate::document;
 use crate::input;
 use crate::prefs;
-use crate::provider::{ProviderState, SetupAction};
+use crate::provider::{ChangeGroup, ProviderState, SetupAction};
 use crate::reduce::{self, FieldTarget};
 use crate::state::{
     self as st, AppState, Connection, ForceBlock, ImportPhase, MonitorPhase, SaveStatus,
 };
 use crate::strings;
 use crate::{
-    AxisRow, BrokerStatus, ButtonTile, ConfirmRequest, ContentState, DetailRow, EditorStatus,
-    EventRow, ImportAction, ImportEntryRow, ImportPolicy, ImportPreview, InfoMessage,
-    LaunchFailure, MessageKind, Page, ProfileRow, ProviderLine, ProviderStatus, RecentAppRow,
-    SessionInfo, SeverityFilter, ThemeMode, TuningValues, WheelRow,
+    AxisRow, BrokerStatus, ButtonTile, ChangeGroupRow, ChangeItemRow, ConfirmRequest, ContentState,
+    DetailRow, EditorStatus, EventRow, ImportAction, ImportEntryRow, ImportPolicy, ImportPreview,
+    InfoMessage, LaunchFailure, MessageKind, Page, ProfileRow, ProviderLine, ProviderStatus,
+    RecentAppRow, SessionInfo, SeverityFilter, ThemeMode, TuningValues, WheelRow,
 };
 
 /// Range limits of a tuning editor (converted to `TuningLimits` by the glue).
@@ -56,7 +56,12 @@ pub struct AppView {
     pub emergency_stop_latched: bool,
     pub emergency_stop_available: bool,
     pub messages: Vec<InfoMessage>,
+    /// The confirmation; its `details` model is filled by the glue from
+    /// [`AppView::confirm_details`].
     pub confirm: ConfirmRequest,
+    /// "What will change" bullets of the open confirmation.
+    pub confirm_details: Vec<SharedString>,
+    pub confirm_details_expanded: bool,
     pub busy: bool,
     pub nav_collapsed: bool,
     /// Non-empty while the running broker has soft stop off.
@@ -122,6 +127,8 @@ pub struct InputView {
     pub steering_range_text: SharedString,
     pub axes: Vec<AxisRow>,
     pub buttons: Vec<ButtonTile>,
+    /// The latest report's pressed-button usages as the broker sent them.
+    pub pressed_text: SharedString,
     pub observed_range: SharedString,
     pub raw_expanded: bool,
     pub force_target: SharedString,
@@ -161,9 +168,19 @@ pub struct ProviderView {
     pub can_replace: bool,
     pub can_uninstall: bool,
     pub can_retry: bool,
-    pub result_title: SharedString,
-    pub result_lines: Vec<ProviderLine>,
-    pub details_expanded: bool,
+    pub details_open: bool,
+    pub has_result: bool,
+    pub result_action: SharedString,
+    pub result_text: SharedString,
+    pub result_kind: MessageKind,
+    pub result_next_step: SharedString,
+    pub change_groups: Vec<ChangeGroupRow>,
+    pub change_items: Vec<ChangeItemRow>,
+    pub changes_note: SharedString,
+    pub files: Vec<ProviderLine>,
+    pub conflicts: Vec<ProviderLine>,
+    pub log_text: SharedString,
+    pub log_expanded: bool,
 }
 
 /// Values of the notification-area icon and its menu.
@@ -443,11 +460,14 @@ fn app(s: &AppState) -> AppView {
                     Some(st::MessageAction::RetryLaunch) => strings::RETRY,
                     Some(st::MessageAction::StartBroker) => strings::START_BROKER,
                     Some(st::MessageAction::OpenDiagnostics) => strings::OPEN_DIAGNOSTICS,
+                    Some(st::MessageAction::SetupDetails) => strings::DETAILS,
                     None => "",
                 }),
             })
             .collect(),
         confirm: confirm(s),
+        confirm_details: confirm_details(s).iter().map(ss).collect(),
+        confirm_details_expanded: s.confirm.as_ref().is_some_and(|c| c.details_expanded),
         busy: s.is_busy(),
         nav_collapsed: s.preferences.nav_collapsed,
         soft_stop_note: ss(soft_stop_note(s)),
@@ -539,12 +559,7 @@ fn confirm(s: &AppState) -> ConfirmRequest {
             ),
             SetupAction::Replace => (
                 strings::CONFIRM_REPLACE_TITLE.to_owned(),
-                strings::confirm_replace(
-                    s.provider
-                        .status
-                        .as_ref()
-                        .map_or(&[][..], |p| p.foreign.as_slice()),
-                ),
+                strings::CONFIRM_REPLACE_MESSAGE.to_owned(),
                 strings::CONFIRM_REPLACE_ACCEPT,
                 "",
                 strings::CANCEL,
@@ -565,11 +580,31 @@ fn confirm(s: &AppState) -> ConfirmRequest {
         token: ss(&c.token),
         title: ss(title),
         message: ss(message),
+        details: Default::default(),
         accept_label: ss(accept),
         alternate_label: ss(alternate),
         cancel_label: ss(cancel),
         destructive,
     }
+}
+
+/// The "What will change" bullets of the open confirmation (setup actions
+/// only; empty otherwise).
+pub fn confirm_details(s: &AppState) -> Vec<String> {
+    let mut lines = match s.confirm.as_ref().map(|c| &c.subject) {
+        Some(st::ConfirmSubject::Setup(action)) => strings::confirm_setup_details(
+            *action,
+            s.provider
+                .status
+                .as_ref()
+                .map_or(&[][..], |p| p.foreign.as_slice()),
+        ),
+        _ => Vec::new(),
+    };
+    // Rows are keyed by their text: drop repeats.
+    let mut seen = std::collections::HashSet::new();
+    lines.retain(|l| seen.insert(l.clone()));
+    lines
 }
 
 fn overview(s: &AppState) -> OverviewView {
@@ -1220,6 +1255,7 @@ fn input_view(s: &AppState) -> InputView {
                 pressed: pressed.contains(&n),
             })
             .collect(),
+        pressed_text: ss(input::pressed_list(pressed)),
         observed_range: ss(observed),
         raw_expanded: s.raw_expanded,
         force_target: ss(target.map_or_else(
@@ -1406,11 +1442,7 @@ pub fn provider(s: &AppState) -> ProviderView {
         Some(ProviderState::NeedsRepair) => (
             ProviderStatus::NeedsRepair,
             strings::PROVIDER_REPAIR_TITLE.to_owned(),
-            format!(
-                "{} {}",
-                strings::PROVIDER_REPAIR_DETAIL,
-                strings::PROVIDER_PERMISSION
-            ),
+            strings::PROVIDER_REPAIR_DETAIL.to_owned(),
         ),
         Some(ProviderState::ForeignProvider) => (
             ProviderStatus::Foreign,
@@ -1472,20 +1504,7 @@ pub fn provider(s: &AppState) -> ProviderView {
     };
     let running = p.running.is_some();
     let allowed = |a| !running && reduce::action_allowed(s, a);
-    let (result_title, result_lines) = match &p.last {
-        Some((_, outcome)) => {
-            let details = strings::setup_details(outcome);
-            if details.is_empty() {
-                (String::new(), Vec::new())
-            } else {
-                (
-                    strings::SETUP_DETAILS_TITLE.to_owned(),
-                    sentences("result-", &details),
-                )
-            }
-        }
-        None => (String::new(), Vec::new()),
-    };
+    let result = setup_result(p);
     ProviderView {
         status,
         title: ss(title),
@@ -1512,10 +1531,116 @@ pub fn provider(s: &AppState) -> ProviderView {
         can_replace: allowed(SetupAction::Replace),
         can_uninstall: allowed(SetupAction::Uninstall),
         can_retry: state == Some(ProviderState::Unknown) && !p.reading,
-        result_title: ss(result_title),
-        result_lines,
-        details_expanded: p.details_expanded,
+        details_open: p.details_open,
+        has_result: result.has_result,
+        result_action: result.action,
+        result_text: result.text,
+        result_kind: result.kind,
+        result_next_step: result.next_step,
+        change_groups: result.groups,
+        change_items: result.items,
+        changes_note: result.note,
+        files: result.files,
+        conflicts: result.conflicts,
+        log_text: result.log,
+        log_expanded: p.log_expanded,
     }
+}
+
+/// The last setup run as the details view shows it.
+#[derive(Default)]
+struct SetupResultView {
+    has_result: bool,
+    action: SharedString,
+    text: SharedString,
+    kind: MessageKind,
+    next_step: SharedString,
+    groups: Vec<ChangeGroupRow>,
+    items: Vec<ChangeItemRow>,
+    note: SharedString,
+    files: Vec<ProviderLine>,
+    conflicts: Vec<ProviderLine>,
+    log: SharedString,
+}
+
+/// Builds the details view of the last setup run from the tool's
+/// structured result: outcome, change groups (with items for open groups),
+/// file locations, conflicts, and the raw messages only as the log.
+fn setup_result(p: &st::ProviderFlow) -> SetupResultView {
+    let Some((action, outcome)) = &p.last else {
+        return SetupResultView::default();
+    };
+    let (kind, text) = strings::setup_headline(*action, outcome);
+    let mut view = SetupResultView {
+        has_result: true,
+        action: ss(strings::setup_action_name(*action)),
+        text: ss(text),
+        kind: self::kind(kind),
+        next_step: ss(strings::setup_next_step(outcome).unwrap_or("")),
+        log: ss(strings::setup_details(outcome).join("\n")),
+        ..SetupResultView::default()
+    };
+    let crate::provider::SetupOutcome::Finished(report) = outcome else {
+        return view;
+    };
+    for group in ChangeGroup::ALL {
+        let changes: Vec<_> = report.changes_in(group).collect();
+        if changes.is_empty() {
+            continue;
+        }
+        let expanded = p.open_groups.contains(&group);
+        view.groups.push(ChangeGroupRow {
+            key: ss(group.key()),
+            title: ss(strings::change_group_title(group)),
+            count_text: ss(strings::entry_count(changes.len())),
+            expanded,
+        });
+        if expanded {
+            view.items.extend(changes.iter().enumerate().map(|(i, c)| {
+                ChangeItemRow {
+                    key: ss(format!("{}-{i}", group.key())),
+                    group: ss(group.key()),
+                    location: ss(c.key.to_string()),
+                    name: ss(c
+                        .name
+                        .as_deref()
+                        .map_or_else(|| strings::WHOLE_KEY.to_owned(), strings::value_name)),
+                    note: ss(c.reason.as_deref().unwrap_or("")),
+                }
+            }));
+        }
+    }
+    if report.changes_omitted > 0 {
+        view.note = ss(strings::changes_omitted(report.changes_omitted));
+    }
+    let files = [
+        ("backup", strings::SETUP_LABEL_BACKUP, &report.backup),
+        ("record", strings::SETUP_LABEL_RECORD, &report.manifest),
+        ("dll-64", strings::SETUP_LABEL_DLL_64, &report.x64_dll),
+        ("dll-32", strings::SETUP_LABEL_DLL_32, &report.x86_dll),
+    ];
+    view.files = files
+        .into_iter()
+        .filter_map(|(key, label, value)| {
+            value
+                .as_deref()
+                .filter(|v| !v.is_empty())
+                .map(|v| line(key, label, v, false))
+        })
+        .collect();
+    let label = if report.exit == crate::provider::SetupExit::Success {
+        strings::SETUP_REPLACED
+    } else {
+        strings::SETUP_IN_THE_WAY
+    };
+    view.conflicts = report
+        .conflicts
+        .iter()
+        .filter(|c| !c.explanation.is_empty())
+        .enumerate()
+        .map(|(i, c)| line(format!("conflict-{i}"), label, &c.explanation, false))
+        .collect();
+    view
 }
 
 /// The notification-area icon: tooltip and menu state.

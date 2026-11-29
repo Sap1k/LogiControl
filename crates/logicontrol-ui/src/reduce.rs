@@ -31,7 +31,7 @@ use uuid::Uuid;
 use crate::document;
 use crate::input;
 use crate::prefs::{Preferences, StopBrokerOnExit, ThemeMode, WindowPlacement};
-use crate::provider::{ProviderInfo, ProviderState, SetupAction, SetupOutcome};
+use crate::provider::{ChangeGroup, ProviderInfo, ProviderState, SetupAction, SetupOutcome};
 use crate::state::*;
 use crate::strings;
 
@@ -206,7 +206,12 @@ pub enum UiEvent {
     ProviderAction(SetupAction),
     /// Retry after an unreadable status.
     ProviderRetry,
-    ProviderDetailsExpanded(bool),
+    /// Opens (true) or closes (false) the provider details view.
+    ProviderDetailsOpen(bool),
+    /// Opens or closes the item list of a change group in the details view
+    /// (by [crate::provider::ChangeGroup::key]).
+    ProviderGroupToggled(String),
+    ProviderLogExpanded(bool),
 
     // ---- window ----
     WindowVisibilityChanged(bool),
@@ -227,6 +232,8 @@ pub enum UiEvent {
     /// The third button of a confirmation ("Discard" in the unsaved-changes prompt).
     ConfirmAlternate(String),
     ConfirmCancelled(String),
+    /// The "What will change" section of the open confirmation.
+    ConfirmDetailsExpanded(bool),
     NavCollapsedChanged(bool),
     CopyText(String),
     OpenLink(String),
@@ -466,7 +473,15 @@ fn handle(s: &mut AppState, event: UiEvent, fx: &mut Fx) {
             }
         }
         E::ProviderRetry => read_provider(s, fx),
-        E::ProviderDetailsExpanded(v) => s.provider.details_expanded = v,
+        E::ProviderDetailsOpen(open) => s.provider.details_open = open,
+        E::ProviderGroupToggled(key) => {
+            if let Some(group) = ChangeGroup::from_key(&key)
+                && !s.provider.open_groups.remove(&group)
+            {
+                s.provider.open_groups.insert(group);
+            }
+        }
+        E::ProviderLogExpanded(open) => s.provider.log_expanded = open,
 
         E::WindowVisibilityChanged(visible) => window_visible(s, visible, fx),
         E::WindowActiveChanged(active) => s.window.active = active,
@@ -507,7 +522,13 @@ fn handle(s: &mut AppState, event: UiEvent, fx: &mut Fx) {
                 Some(MessageAction::OpenDiagnostics) => {
                     guard(s, Continuation::Navigate(Page::Diagnostics), fx)
                 }
+                Some(MessageAction::SetupDetails) => s.provider.details_open = true,
                 None => {}
+            }
+        }
+        E::ConfirmDetailsExpanded(open) => {
+            if let Some(c) = &mut s.confirm {
+                c.details_expanded = open;
             }
         }
         E::ConfirmAccepted(token) => confirm_answer(s, &token, Answer::Accept, fx),
@@ -768,8 +789,12 @@ fn setup_finished(s: &mut AppState, outcome: SetupOutcome, fx: &mut Fx) {
         return;
     };
     let (kind, text) = strings::setup_headline(action, &outcome);
-    post(s, "setup", kind, "", &text, None);
+    // A declined prompt changed nothing and has nothing more to show.
+    let details = (outcome != SetupOutcome::Declined).then_some(MessageAction::SetupDetails);
+    post(s, "setup", kind, "", &text, details);
     s.provider.last = Some((action, outcome));
+    s.provider.open_groups.clear();
+    s.provider.log_expanded = false;
     read_provider(s, fx);
 }
 
@@ -833,7 +858,11 @@ fn dismiss(s: &mut AppState, key: &str) {
 fn ask(s: &mut AppState, subject: ConfirmSubject) {
     let token = format!("confirm-{}", s.next_id);
     s.next_id += 1;
-    s.confirm = Some(Confirmation { token, subject });
+    s.confirm = Some(Confirmation {
+        token,
+        subject,
+        details_expanded: false,
+    });
 }
 
 fn pick(s: &mut AppState, purpose: PickPurpose, fx: &mut Fx) {

@@ -8,7 +8,7 @@
 // is shown filled, in bold and with a check glyph, so the state does not
 // rely on colour alone. No wheel handling: scrolling never changes it.
 
-import { Theme, Icons } from "../theme.slint";
+import { Theme, Icons, Easing } from "../theme.slint";
 import { Icon } from "primitives.slint";
 
 export component Segmented inherits Rectangle {
@@ -51,6 +51,7 @@ export component Segmented inherits Rectangle {
                 horizontal-stretch: 1;
                 border-radius: Theme.radius-s - 1px;
                 background: is-selected ? (root.enabled ? Theme.accent : Theme.text-disabled) : touch.has-hover && root.enabled ? Theme.subtle-fill : transparent;
+                animate background { duration: Theme.motion-fast; easing: Easing.standard; }
                 accessible-role: tab;
                 accessible-label: option;
                 accessible-checked: is-selected;

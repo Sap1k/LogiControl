@@ -1,0 +1,246 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+// Details of the force-feedback provider, opened from the provider card or
+// from the info bar after a setup run. Built from structured data only:
+//
+//   1. the last setup run: its one-line outcome and what to do next;
+//   2. the current status: 64-bit and 32-bit games, then each wheel mode;
+//   3. why (the status reader's reasons), when the state needs attention;
+//   4. what setup changed, as counted groups whose item lists open on demand;
+//   5. where the backup, the installation record and the provider files are;
+//   6. the registrations that were replaced or were in the way;
+//   7. the tool's raw messages, only inside a collapsed "Technical log" in a
+//      monospace, selectable, scrollable box with a Copy button.
+
+import { Button, ScrollView } from "std-widgets.slint";
+import { Theme, Icons, Easing } from "../theme.slint";
+import { AppState, ProviderState, ProviderStatus, ChangeGroupRow, ChangeItemRow, MessageKind } from "../state.slint";
+import { DialogFrame } from "confirm-dialog.slint";
+import { InfoBar } from "info-bar.slint";
+import { LineList, Bullet } from "table.slint";
+import { Icon, KindGlyphs, SectionTitle, CaptionText, Expander, Divider } from "primitives.slint";
+
+// The item list of one change group: registry key and value name columns
+// with fixed proportions, so every row lines up.
+component ChangeItems inherits VerticalLayout {
+    in property <string> group;
+    spacing: 0px;
+    padding-left: 28px;
+
+    property <length> name-width: 140px;
+
+    HorizontalLayout {
+        spacing: Theme.space-m;
+        padding-top: Theme.space-xs;
+        padding-bottom: Theme.space-xs;
+        Text {
+            text: @tr("Registry key");
+            horizontal-stretch: 1;
+            font-size: Theme.caption.size;
+            font-weight: 600;
+            color: Theme.text-secondary;
+        }
+        Text {
+            text: @tr("Value");
+            width: root.name-width;
+            font-size: Theme.caption.size;
+            font-weight: 600;
+            color: Theme.text-secondary;
+        }
+    }
+    Divider { }
+    for item in ProviderState.change-items : VerticalLayout {
+        if item.group == root.group : VerticalLayout {
+            padding-top: Theme.space-xs;
+            padding-bottom: Theme.space-xs;
+            spacing: 2px;
+            HorizontalLayout {
+                spacing: Theme.space-m;
+                Text {
+                    text: item.location;
+                    horizontal-stretch: 1;
+                    font-size: Theme.caption.size;
+                    color: Theme.text-primary;
+                    wrap: char-wrap;
+                    accessible-role: AccessibleRole.text;
+                    accessible-label: item.name == "" ? item.location : item.location + ", " + item.name;
+                }
+                Text {
+                    text: item.name;
+                    width: root.name-width;
+                    font-size: Theme.caption.size;
+                    color: Theme.text-primary;
+                    wrap: char-wrap;
+                }
+            }
+            if item.note != "" : CaptionText { text: item.note; }
+        }
+    }
+}
+
+// Header row of a change group: chevron, title, count. Toggles its list.
+component GroupHeader inherits Rectangle {
+    in property <ChangeGroupRow> group;
+    min-height: 36px;
+    border-radius: Theme.radius-s;
+    background: touch.has-hover || focus.has-focus ? Theme.subtle-fill : transparent;
+    animate background { duration: Theme.motion-fast; easing: Easing.standard; }
+    border-width: focus.has-focus ? 2px : 0px;
+    border-color: Theme.text-primary;
+    accessible-role: button;
+    accessible-label: group.title + ", " + group.count-text;
+    accessible-expandable: true;
+    accessible-expanded: group.expanded;
+    accessible-action-default => { ProviderState.group-toggled(group.key); }
+    accessible-action-expand => { ProviderState.group-toggled(group.key); }
+    forward-focus: focus;
+
+    HorizontalLayout {
+        padding-left: Theme.space-xs;
+        padding-right: Theme.space-s;
+        spacing: Theme.space-s;
+        Icon {
+            glyph: root.group.expanded ? Icons.chevron-down : Icons.chevron-right;
+            size: 10px;
+            width: 20px;
+            color: Theme.text-secondary;
+        }
+        Text {
+            text: root.group.title;
+            horizontal-stretch: 1;
+            font-size: Theme.body.size;
+            color: Theme.text-primary;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        Text {
+            text: root.group.count-text;
+            font-size: Theme.body.size;
+            color: Theme.text-secondary;
+            horizontal-alignment: right;
+            vertical-alignment: center;
+        }
+    }
+
+    touch := TouchArea {
+        clicked => { ProviderState.group-toggled(root.group.key); }
+    }
+    focus := FocusScope {
+        focus-on-click: false;
+        key-pressed(event) => {
+            if event.text == " " || event.text == Key.Return {
+                ProviderState.group-toggled(root.group.key);
+                return accept;
+            }
+            reject
+        }
+    }
+}
+
+export component ProviderDetailsDialog inherits DialogFrame {
+    title: @tr("Force-feedback provider");
+    accept-label: @tr("Close");
+    cancel-label: "";
+    dialog-width: 640px;
+    accepted => { ProviderState.details-closed(); }
+    cancelled => { ProviderState.details-closed(); }
+
+    // ---- Last setup run --------------------------------------------------------
+    if ProviderState.has-result : VerticalLayout {
+        spacing: Theme.space-xs;
+        InfoBar {
+            kind: ProviderState.result-kind;
+            title: ProviderState.result-action;
+            text: ProviderState.result-text;
+            dismissible: false;
+        }
+        if ProviderState.result-next-step != "" : CaptionText {
+            text: ProviderState.result-next-step;
+        }
+    }
+
+    // ---- Current status ----------------------------------------------------------
+    if ProviderState.lines.length > 0 : VerticalLayout {
+        spacing: Theme.space-s;
+        SectionTitle { text: @tr("Current status"); }
+        LineList { lines: ProviderState.lines; status: true; }
+    }
+
+    // ---- Why ------------------------------------------------------------------
+    if ProviderState.reasons.length > 0 : VerticalLayout {
+        spacing: Theme.space-s;
+        SectionTitle { text: ProviderState.status == ProviderStatus.unknown ? @tr("Why it could not be checked") : @tr("What was found"); }
+        for reason in ProviderState.reasons : Bullet { text: reason.value; }
+    }
+
+    // ---- What setup changed -------------------------------------------------------
+    if ProviderState.change-groups.length > 0 : VerticalLayout {
+        spacing: Theme.space-xs;
+        SectionTitle { text: @tr("What setup changed"); }
+        for group in ProviderState.change-groups : VerticalLayout {
+            GroupHeader { group: group; }
+            if group.expanded : ChangeItems { group: group.key; }
+        }
+        if ProviderState.changes-note != "" : CaptionText { text: ProviderState.changes-note; }
+    }
+
+    // ---- Files ------------------------------------------------------------------
+    if ProviderState.files.length > 0 : VerticalLayout {
+        spacing: Theme.space-s;
+        SectionTitle { text: @tr("Files"); }
+        LineList {
+            lines: ProviderState.files;
+            copyable: true;
+            paths: true;
+            copy-label: @tr("Copy");
+        }
+    }
+
+    // ---- Conflicts ----------------------------------------------------------------
+    if ProviderState.conflicts.length > 0 : VerticalLayout {
+        spacing: Theme.space-s;
+        SectionTitle { text: @tr("Other registrations"); }
+        LineList { lines: ProviderState.conflicts; }
+    }
+
+    // ---- Technical log --------------------------------------------------------------
+    if ProviderState.log-text != "" : Expander {
+        title: @tr("Technical log");
+        subtitle: @tr("What the setup tool reported, word for word.");
+        expanded <=> ProviderState.log-expanded;
+        toggled(e) => { ProviderState.log-expanded-changed(e); }
+        VerticalLayout {
+            spacing: Theme.space-s;
+            Rectangle {
+                height: min(log.preferred-height + 2 * Theme.space-s, 200px);
+                border-radius: Theme.radius-s;
+                border-width: 1px;
+                border-color: Theme.control-stroke;
+                background: Theme.subtle-fill;
+                ScrollView {
+                    horizontal-scrollbar-policy: ScrollBarPolicy.always-off;
+                    VerticalLayout {
+                        padding: Theme.space-s;
+                        log := TextInput {
+                            text: ProviderState.log-text;
+                            read-only: true;
+                            single-line: false;
+                            wrap: word-wrap;
+                            font-family: Theme.mono-font;
+                            font-size: Theme.caption.size;
+                            color: Theme.text-primary;
+                            accessible-label: @tr("Technical log");
+                        }
+                    }
+                }
+            }
+            HorizontalLayout {
+                alignment: start;
+                Button {
+                    text: @tr("Copy log");
+                    clicked => { AppState.copy-text(ProviderState.log-text); }
+                }
+            }
+        }
+    }
+}

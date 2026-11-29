@@ -3,7 +3,8 @@
 // Small building blocks shared by the other components: icon glyphs, text
 // styles, subtle icon buttons, the danger button, an expander and links.
 
-import { Theme, Icons } from "../theme.slint";
+import { Spinner } from "std-widgets.slint";
+import { Theme, Icons, Easing } from "../theme.slint";
 import { MessageKind } from "../state.slint";
 
 // A Segoe Fluent Icons glyph.
@@ -91,6 +92,7 @@ export component IconButton inherits Rectangle {
     height: size;
     border-radius: Theme.radius-s;
     background: !enabled ? transparent : touch.pressed ? Theme.subtle-fill-pressed : touch.has-hover || focus.has-focus ? Theme.subtle-fill : transparent;
+    animate background { duration: Theme.motion-fast; easing: Easing.standard; }
     border-width: focus.has-focus ? 2px : 0px;
     border-color: Theme.text-primary;
     accessible-role: button;
@@ -124,6 +126,7 @@ export component IconButton inherits Rectangle {
 }
 
 // Solid red button for Emergency stop and destructive confirmations.
+// Deliberately not animated: its pressed feedback must be instant.
 export component DangerButton inherits Rectangle {
     in property <string> text;
     in property <string> glyph;
@@ -182,12 +185,17 @@ export component DangerButton inherits Rectangle {
 }
 
 // Collapsible section. `expanded` is in-out so Rust can persist it; the
-// header toggles it and emits `toggled`.
+// header toggles it and emits `toggled`. Opening and closing animate the
+// content's height (zero duration with reduced motion).
 export component Expander inherits VerticalLayout {
     in property <string> title;
     in property <string> subtitle;
     in-out property <bool> expanded;
     callback toggled(expanded: bool);
+
+    // 0 = closed, 1 = open; animated between the two.
+    property <float> openness: root.expanded ? 1 : 0;
+    animate openness { duration: Theme.motion-normal; easing: Easing.standard; }
 
     // No layout spacing: a collapsed expander must not leave a gap.
     spacing: 0px;
@@ -196,6 +204,7 @@ export component Expander inherits VerticalLayout {
         min-height: 40px;
         border-radius: Theme.radius-s;
         background: touch.has-hover || focus.has-focus ? Theme.subtle-fill : transparent;
+        animate background { duration: Theme.motion-fast; easing: Easing.standard; }
         border-width: focus.has-focus ? 2px : 0px;
         border-color: Theme.text-primary;
         accessible-role: button;
@@ -215,7 +224,10 @@ export component Expander inherits VerticalLayout {
                 width: 16px;
             }
             VerticalLayout {
+                horizontal-stretch: 1;
                 alignment: center;
+                padding-top: Theme.space-xs;
+                padding-bottom: Theme.space-xs;
                 StrongText { text: root.title; }
                 if root.subtitle != "" : CaptionText { text: root.subtitle; }
             }
@@ -243,19 +255,47 @@ export component Expander inherits VerticalLayout {
 
     // Slint does not allow @children inside a conditional element, so the
     // content is always instantiated and collapsed to zero height (and made
-    // invisible, which also removes it from hit testing and focus).
+    // invisible, which also removes it from hit testing and focus). While
+    // it animates, the height follows `openness` and the content is clipped.
     Rectangle {
-        visible: root.expanded;
+        visible: root.openness > 0;
         clip: true;
-        min-height: root.expanded ? content.min-height : 0px;
-        preferred-height: root.expanded ? content.preferred-height : 0px;
-        max-height: root.expanded ? content.max-height : 0px;
+        opacity: root.openness;
+        min-height: root.openness >= 1 ? content.min-height : content.preferred-height * root.openness;
+        preferred-height: content.preferred-height * root.openness;
+        max-height: root.openness >= 1 ? content.max-height : content.preferred-height * root.openness;
         content := VerticalLayout {
+            y: 0;
+            height: max(self.preferred-height, parent.height);
             padding-left: Theme.space-s;
             padding-top: Theme.space-s;
             @children
         }
     }
+}
+
+// A small indeterminate progress ring shown next to a button while its
+// action runs (the button itself is disabled meanwhile).
+export component BusyRing inherits Rectangle {
+    in property <string> label;
+    width: 20px;
+    height: 20px;
+    accessible-role: progress-indicator;
+    accessible-label: label;
+    spinner := Spinner {
+        width: 20px;
+        height: 20px;
+        indeterminate: true;
+    }
+}
+
+// Heading of a section inside a card or dialog.
+export component SectionTitle inherits Text {
+    font-size: Theme.body-strong.size;
+    font-weight: Theme.body-strong.weight;
+    color: Theme.text-primary;
+    wrap: word-wrap;
+    accessible-role: AccessibleRole.text;
 }
 
 // Text link that opens a URL through AppState.open-link (wired by the page).

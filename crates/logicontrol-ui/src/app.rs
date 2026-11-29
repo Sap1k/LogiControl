@@ -139,6 +139,13 @@ impl HostHandler for MockHost {
                         SetupAction::Uninstall => ProviderState::NotInstalled,
                         _ => ProviderState::Installed,
                     };
+                    let ready = action != SetupAction::Uninstall;
+                    for a in &mut self.provider.architectures {
+                        a.ready = ready;
+                    }
+                    for w in &mut self.provider.wheels {
+                        w.ready = ready;
+                    }
                     self.provider.details.clear();
                     self.provider.foreign.clear();
                 }
@@ -195,7 +202,11 @@ pub struct Models {
     pub wheel_names: Rc<VecModel<SharedString>>,
     pub provider_lines: KeyedVecModel<ProviderLine>,
     pub provider_reasons: KeyedVecModel<ProviderLine>,
-    pub provider_results: KeyedVecModel<ProviderLine>,
+    pub provider_files: KeyedVecModel<ProviderLine>,
+    pub provider_conflicts: KeyedVecModel<ProviderLine>,
+    pub change_groups: KeyedVecModel<ChangeGroupRow>,
+    pub change_items: KeyedVecModel<ChangeItemRow>,
+    pub confirm_details: KeyedVecModel<SharedString>,
 }
 
 /// Extracts executable icons off the UI thread. Results come back through
@@ -598,7 +609,10 @@ fn bind_models(ui: &MainWindow, m: &Models) {
     let p = ui.global::<ProviderState>();
     p.set_lines(m.provider_lines.model_rc());
     p.set_reasons(m.provider_reasons.model_rc());
-    p.set_result_lines(m.provider_results.model_rc());
+    p.set_files(m.provider_files.model_rc());
+    p.set_conflicts(m.provider_conflicts.model_rc());
+    p.set_change_groups(m.change_groups.model_rc());
+    p.set_change_items(m.change_items.model_rc());
 }
 
 /// Sets an in-out property only when it differs, so a widget's own state
@@ -634,7 +648,16 @@ fn apply(
         g.set_emergency_stop_latched(a.emergency_stop_latched);
         g.set_emergency_stop_available(a.emergency_stop_available);
         m.messages.sync(&a.messages);
-        g.set_confirm(a.confirm.clone());
+        m.confirm_details.sync(&a.confirm_details);
+        let mut confirm = a.confirm.clone();
+        confirm.details = m.confirm_details.model_rc();
+        g.set_confirm(confirm);
+        set_if_changed!(
+            g,
+            get_confirm_details_expanded,
+            set_confirm_details_expanded,
+            a.confirm_details_expanded
+        );
         g.set_busy(a.busy);
         set_if_changed!(g, get_nav_collapsed, set_nav_collapsed, a.nav_collapsed);
         g.set_soft_stop_note(a.soft_stop_note.clone());
@@ -655,14 +678,19 @@ fn apply(
         g.set_can_replace(p.can_replace);
         g.set_can_uninstall(p.can_uninstall);
         g.set_can_retry(p.can_retry);
-        g.set_result_title(p.result_title.clone());
-        m.provider_results.sync(&p.result_lines);
-        set_if_changed!(
-            g,
-            get_details_expanded,
-            set_details_expanded,
-            p.details_expanded
-        );
+        g.set_details_open(p.details_open);
+        g.set_has_result(p.has_result);
+        g.set_result_action(p.result_action.clone());
+        g.set_result_text(p.result_text.clone());
+        g.set_result_kind(p.result_kind);
+        g.set_result_next_step(p.result_next_step.clone());
+        m.change_groups.sync(&p.change_groups);
+        m.change_items.sync(&p.change_items);
+        g.set_changes_note(p.changes_note.clone());
+        m.provider_files.sync(&p.files);
+        m.provider_conflicts.sync(&p.conflicts);
+        g.set_log_text(p.log_text.clone());
+        set_if_changed!(g, get_log_expanded, set_log_expanded, p.log_expanded);
     }
     if changed(&|l| l.overview != v.overview) {
         let o = &v.overview;
@@ -772,6 +800,7 @@ fn apply(
         g.set_steering_range_text(i.steering_range_text.clone());
         m.axes.sync(&i.axes);
         m.buttons.sync(&i.buttons);
+        g.set_pressed_text(i.pressed_text.clone());
         g.set_observed_range(i.observed_range.clone());
         set_if_changed!(g, get_raw_expanded, set_raw_expanded, i.raw_expanded);
         g.set_force_target(i.force_target.clone());
@@ -897,6 +926,7 @@ fn wire(ui: &MainWindow, inner: &Rc<Inner>) {
     a.on_confirm_accepted(send!(|token| E::ConfirmAccepted(token.into())));
     a.on_confirm_alternate(send!(|token| E::ConfirmAlternate(token.into())));
     a.on_confirm_cancelled(send!(|token| E::ConfirmCancelled(token.into())));
+    a.on_confirm_details_expanded_changed(send!(|v| E::ConfirmDetailsExpanded(v)));
     a.on_nav_collapsed_changed(send!(|c| E::NavCollapsedChanged(c)));
     a.on_copy_text(send!(|text| E::CopyText(text.into())));
     a.on_open_link(send!(|url| E::OpenLink(url.into())));
@@ -981,7 +1011,10 @@ fn wire(ui: &MainWindow, inner: &Rc<Inner>) {
     pv.on_replace(send!(|| E::ProviderAction(SetupAction::Replace)));
     pv.on_uninstall(send!(|| E::ProviderAction(SetupAction::Uninstall)));
     pv.on_retry(send!(|| E::ProviderRetry));
-    pv.on_details_expanded_changed(send!(|v| E::ProviderDetailsExpanded(v)));
+    pv.on_details_requested(send!(|| E::ProviderDetailsOpen(true)));
+    pv.on_details_closed(send!(|| E::ProviderDetailsOpen(false)));
+    pv.on_group_toggled(send!(|key| E::ProviderGroupToggled(key.into())));
+    pv.on_log_expanded_changed(send!(|v| E::ProviderLogExpanded(v)));
 
     let weak = Rc::downgrade(inner);
     ui.window().on_close_requested(move || {

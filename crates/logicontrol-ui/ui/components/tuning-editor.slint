@@ -13,7 +13,7 @@
 import { Button, CheckBox } from "std-widgets.slint";
 import { Theme, Icons } from "../theme.slint";
 import { TuningValues, TuningLimits, EditorStatus, TuningField, MessageKind } from "../state.slint";
-import { StrongText, SecondaryText, Expander, Divider } from "primitives.slint";
+import { StrongText, SecondaryText, Expander, Divider, BusyRing } from "primitives.slint";
 import { SliderRow } from "slider-row.slint";
 import { Segmented } from "segmented.slint";
 import { StatusBadge } from "status-badge.slint";
@@ -175,7 +175,8 @@ export component TuningEditor inherits VerticalLayout {
         VerticalLayout {
             alignment: center;
             padding-left: Theme.space-s;
-            if root.status.dirty : StatusBadge {
+            if root.status.busy : BusyRing { label: @tr("Saving"); }
+            if !root.status.busy && root.status.dirty : StatusBadge {
                 kind: MessageKind.warning;
                 glyph: Icons.edit;
                 text: @tr("Unsaved changes");

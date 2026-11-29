@@ -18,6 +18,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use logicontrol_ui::prefs::ThemeMode as PrefTheme;
+use logicontrol_ui::reduce::UiEvent;
 use logicontrol_ui::scenario::{self, Execution, Scenario};
 use logicontrol_ui::{MainWindow, Page, Theme, ThemeMode};
 use slint::platform::software_renderer::{MinimalSoftwareWindow, RepaintBufferType};
@@ -57,6 +58,8 @@ struct Shot {
     theme: ThemeMode,
     size: Size,
     high_contrast: bool,
+    /// Opens the technical-details, runtime-counters and raw-values sections.
+    expanded: bool,
 }
 
 fn page_name(page: Page) -> &'static str {
@@ -83,8 +86,9 @@ impl Shot {
             Size::Narrow => "-narrow",
         };
         let hc = if self.high_contrast { "-hc" } else { "" };
+        let open = if self.expanded { "-expanded" } else { "" };
         format!(
-            "{}-{}-{theme}{size}{hc}.png",
+            "{}-{}-{theme}{size}{hc}{open}.png",
             self.scenario.name(),
             page_name(self.page)
         )
@@ -98,6 +102,7 @@ fn shots() -> Vec<Shot> {
         theme,
         size,
         high_contrast: false,
+        expanded: false,
     };
     let pages = [
         Page::Overview,
@@ -202,13 +207,70 @@ fn shots() -> Vec<Shot> {
             Size::Full,
         ),
         shot(ProviderUnknown, Page::Settings, ThemeMode::Dark, Size::Full),
+        // Setup confirmations and results.
+        shot(
+            InstallConfirm,
+            Page::Overview,
+            ThemeMode::Light,
+            Size::Narrow,
+        ),
+        shot(
+            InstallConfirmDetails,
+            Page::Overview,
+            ThemeMode::Light,
+            Size::Normal,
+        ),
+        shot(
+            InstallConfirmDetails,
+            Page::Overview,
+            ThemeMode::Dark,
+            Size::Narrow,
+        ),
+        shot(
+            ReplaceConfirm,
+            Page::Overview,
+            ThemeMode::Light,
+            Size::Narrow,
+        ),
+        shot(
+            ReplaceConfirm,
+            Page::Overview,
+            ThemeMode::Dark,
+            Size::Normal,
+        ),
+        shot(SetupResult, Page::Overview, ThemeMode::Light, Size::Normal),
+        shot(SetupResult, Page::Overview, ThemeMode::Dark, Size::Normal),
+        shot(SetupResult, Page::Overview, ThemeMode::Light, Size::Narrow),
+        shot(SetupResult, Page::Settings, ThemeMode::Dark, Size::Narrow),
+        shot(SetupFailed, Page::Overview, ThemeMode::Light, Size::Normal),
+        shot(SetupFailed, Page::Overview, ThemeMode::Dark, Size::Narrow),
+        // The minimum window size on every page.
+        shot(Ready, Page::Overview, ThemeMode::Light, Size::Narrow),
+        shot(Ready, Page::Diagnostics, ThemeMode::Dark, Size::Narrow),
+        shot(Ready, Page::Settings, ThemeMode::Light, Size::Narrow),
     ]);
+    for (page, theme, size) in [
+        (Page::Wheel, ThemeMode::Light, Size::Full),
+        (Page::Wheel, ThemeMode::Dark, Size::Full),
+        (Page::Wheel, ThemeMode::Light, Size::Narrow),
+        (Page::Diagnostics, ThemeMode::Light, Size::Full),
+        (Page::Diagnostics, ThemeMode::Dark, Size::Full),
+        (Page::InputTest, ThemeMode::Light, Size::Full),
+        (Page::InputTest, ThemeMode::Dark, Size::Full),
+        (Page::InputTest, ThemeMode::Light, Size::Narrow),
+    ] {
+        list.push(Shot {
+            expanded: true,
+            ..shot(Ready, page, theme, size)
+        });
+    }
     list.push(Shot {
         scenario: Ready,
         page: Page::Wheel,
         theme: ThemeMode::Dark,
         size: Size::Normal,
         high_contrast: true,
+        expanded: false,
     });
     list.push(Shot {
         scenario: Ready,
@@ -216,6 +278,7 @@ fn shots() -> Vec<Shot> {
         theme: ThemeMode::Light,
         size: Size::Normal,
         high_contrast: true,
+        expanded: false,
     });
     list
 }
@@ -249,6 +312,12 @@ fn render(
         Execution::Inline,
     )?;
     ui.global::<Theme>().set_high_contrast(shot.high_contrast);
+    if shot.expanded {
+        let (app, _) = &_app;
+        app.dispatch(UiEvent::WheelDetailsExpanded(true));
+        app.dispatch(UiEvent::CountersExpanded(true));
+        app.dispatch(UiEvent::RawExpanded(true));
+    }
     let (width, height) = match shot.size {
         Size::Normal => (1120, 780),
         Size::Full => (1120, 2400),

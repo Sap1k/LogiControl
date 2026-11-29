@@ -16,6 +16,19 @@
 //   Theme.high-contrast  Set from Rust when Windows high contrast is on
 //                        (SPI_GETHIGHCONTRAST). Switches to solid, maximum
 //                        contrast surfaces and strong borders.
+//   Theme.reduce-motion  Set from Rust when Windows "Show animations" is off
+//                        (SPI_GETCLIENTAREAANIMATION). Every motion duration
+//                        below becomes zero, so changes apply at once.
+//
+// MOTION RULES
+//   * Every `animate` uses one of the durations and easings below.
+//   * Entrances ease out (fast start, gentle stop); state changes on
+//     controls use the short duration.
+//   * Nothing animates while idle: animations only run after a change, and
+//     the only repeating ones are busy indicators that exist only while
+//     something is running.
+//   * Safety controls (hold-to-run buttons, Emergency stop) never animate
+//     their pressed state: their feedback must be instant.
 
 import { Palette } from "std-widgets.slint";
 
@@ -29,6 +42,22 @@ export global Theme {
     in-out property <ColorScheme> color-scheme <=> Palette.color-scheme;
     in property <brush> accent: Palette.accent-background;
     in property <bool> high-contrast: false;
+    in property <bool> reduce-motion: false;
+
+    // ---- Motion -------------------------------------------------------------
+    // Hover, pressed and selected fills; small indicators.
+    out property <duration> motion-fast: reduce-motion ? 0ms : 100ms;
+    // Expanders, the navigation indicator, value changes.
+    out property <duration> motion-normal: reduce-motion ? 0ms : 167ms;
+    // Page and dialog entrances.
+    out property <duration> motion-slow: reduce-motion ? 0ms : 250ms;
+    // Live input samples (steering gauge, axis bars): interpolates between
+    // reports without lagging behind the wheel.
+    out property <duration> motion-sample: reduce-motion ? 0ms : 80ms;
+    // Distance a page or dialog travels while it fades in.
+    out property <length> motion-offset: reduce-motion ? 0px : 8px;
+    // The easing curves are in the `Easing` global below (Slint cannot
+    // expose easing properties on a global that Rust sees).
 
     // ---- Scheme detection ---------------------------------------------------
     // Derived from the rendered palette rather than the enum, so it is also
@@ -60,6 +89,8 @@ export global Theme {
 
     // ---- Type ramp (Windows 11) -----------------------------------------------
     out property <string> font-family: "Segoe UI";
+    // Technical logs and raw values.
+    out property <string> mono-font: "Consolas";
     out property <string> icon-font: "Segoe Fluent Icons";
     out property <TypeStyle> caption: { size: 12px, weight: 400 };
     out property <TypeStyle> body: { size: 14px, weight: 400 };
@@ -107,6 +138,15 @@ export global Theme {
     out property <color> danger-fill-hover: dark ? #f1404d : #b02718;
     out property <color> danger-fill-pressed: dark ? #c50f1f : #9a2216;
     out property <color> danger-text: #ffffff;
+}
+
+// Motion curves used with the Theme.motion-* durations. Not exported to
+// Rust.
+export global Easing {
+    // Fluent "decelerate": entrances (pages, dialogs, info bars).
+    out property <easing> entrance: cubic-bezier(0.1, 0.9, 0.2, 1.0);
+    // Fluent "standard": state changes (hover, selection, expanders).
+    out property <easing> standard: cubic-bezier(0.8, 0.0, 0.2, 1.0);
 }
 
 // Glyphs from Segoe Fluent Icons (shipped with Windows 11). Kept in one place

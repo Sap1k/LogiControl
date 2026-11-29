@@ -7,7 +7,7 @@
 // The rail never changes the page itself; it emits `navigate(page)` and
 // Rust sets AppState.current-page.
 
-import { Theme, Icons } from "../theme.slint";
+import { Theme, Icons, Easing } from "../theme.slint";
 import { Page } from "../state.slint";
 import { Icon, IconButton } from "primitives.slint";
 
@@ -26,6 +26,7 @@ component NavButton inherits Rectangle {
     height: 40px;
     border-radius: Theme.radius-s;
     background: touch.pressed ? Theme.subtle-fill-pressed : (selected || touch.has-hover) ? Theme.subtle-fill : transparent;
+    animate background { duration: Theme.motion-fast; easing: Easing.standard; }
     border-width: focus.has-focus ? 2px : (Theme.high-contrast && selected ? 1px : 0px);
     border-color: Theme.text-primary;
     accessible-role: tab;
@@ -34,16 +35,8 @@ component NavButton inherits Rectangle {
     accessible-action-default => { root.activated(); }
     forward-focus: focus;
 
-    // Selection indicator pill.
-    Rectangle {
-        x: 0;
-        y: (parent.height - self.height) / 2;
-        width: 3px;
-        height: root.selected ? 16px : 0px;
-        border-radius: 1.5px;
-        background: Theme.accent;
-        animate height { duration: 120ms; easing: ease-out; }
-    }
+    // The selection indicator is drawn once by NavRail, so it can move
+    // between items.
 
     HorizontalLayout {
         padding-left: root.compact ? 0px : Theme.space-m;
@@ -105,13 +98,38 @@ export component NavRail inherits Rectangle {
     accessible-role: tab-list;
     accessible-label: @tr("Navigation");
 
+    // Geometry of the item column, shared by the layout and the indicator.
+    property <length> pad-top: Theme.space-s;
+    property <length> pad-bottom: Theme.space-m;
+    property <length> header-height: 48px;
+    property <length> item-height: 40px;
+    property <length> item-gap: Theme.space-xxs;
+    property <length> pill-height: 16px;
+
+    pure function page-index(page: Page) -> int {
+        if page == Page.overview { return 0; }
+        if page == Page.wheel { return 1; }
+        if page == Page.profiles { return 2; }
+        if page == Page.input-test { return 3; }
+        if page == Page.diagnostics { return 4; }
+        return -1;
+    }
+
+    // Top of the selected item: one of the page items, or Settings at the
+    // bottom of the rail.
+    property <length> selected-top: root.current == Page.settings
+        ? root.height - root.pad-bottom - root.item-height
+        : root.pad-top + root.header-height + root.item-gap
+            + root.page-index(root.current) * (root.item-height + root.item-gap);
+
     VerticalLayout {
         padding: Theme.space-xs;
-        padding-top: Theme.space-s;
-        padding-bottom: Theme.space-m;
-        spacing: Theme.space-xxs;
+        padding-top: root.pad-top;
+        padding-bottom: root.pad-bottom;
+        spacing: root.item-gap;
 
         HorizontalLayout {
+            height: root.header-height;
             spacing: Theme.space-s;
             padding-left: root.collapsed ? 12px : Theme.space-xs;
             padding-bottom: Theme.space-m;
@@ -158,5 +176,16 @@ export component NavRail inherits Rectangle {
             compact: root.collapsed;
             activated => { root.navigate(root.settings-item.page); }
         }
+    }
+
+    // Selection indicator: one accent pill that slides to the selected item.
+    Rectangle {
+        x: Theme.space-xs;
+        y: root.selected-top + (root.item-height - root.pill-height) / 2;
+        width: 3px;
+        height: root.pill-height;
+        border-radius: 1.5px;
+        background: Theme.accent;
+        animate y { duration: Theme.motion-normal; easing: Easing.standard; }
     }
 }
