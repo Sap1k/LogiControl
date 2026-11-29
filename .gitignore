@@ -1,26 +1,16 @@
-# .NET
-**/bin/
-**/obj/
-*.user
-*.suo
-*.userosscache
-*.sln.docstates
+# Rust
+/target/
 
-# Native builds
-out/
-build/
-!/tools/build/
-CMakeUserPresets.json
-.vs/
-
-# Test and coverage output
-TestResults/
-coverage/
-artifacts/
+# Local build and release output
+/artifacts/
+/out/
+/TestResults/
 
 # IDEs and operating system
 .idea/
 .vscode/
+.vs/
+*.user
 .DS_Store
 Thumbs.db
 
@@ -29,7 +19,3 @@ Thumbs.db
 *.pcap
 *.pcapng
 hardware-logs/
-
-# Rust
-/target/
-/.claude/worktrees/
