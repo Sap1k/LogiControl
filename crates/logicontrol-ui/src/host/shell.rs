@@ -288,11 +288,14 @@ pub fn executable_icon(path: &str) -> Option<IconPixels> {
             std::mem::size_of::<SHFILEINFOW>() as u32,
             SHGFI_ICON | SHGFI_LARGEICON,
         );
-        if ok == 0 || info.hIcon.is_invalid() {
+        // Copy the handle out: on x86 the struct is packed, so its fields
+        // cannot be borrowed in place.
+        let icon = info.hIcon;
+        if ok == 0 || icon.is_invalid() {
             return None;
         }
-        let pixels = hicon_to_pixels(info.hIcon);
-        let _ = DestroyIcon(info.hIcon);
+        let pixels = hicon_to_pixels(icon);
+        let _ = DestroyIcon(icon);
         pixels
     }
 }

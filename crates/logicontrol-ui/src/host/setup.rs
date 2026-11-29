@@ -193,26 +193,29 @@ impl SetupRunner for ElevatedRunner {
                 ..Default::default()
             };
             let started = ShellExecuteExW(&mut info);
+            // Copy the handle out: on x86 the struct is packed, so its fields
+            // cannot be borrowed in place.
+            let process = info.hProcess;
             let result = match started {
                 Err(error) if error.code() == ERROR_CANCELLED.to_hresult() => {
                     Err(ElevationError::Declined)
                 }
                 Err(error) => Err(ElevationError::Failed(error.message())),
-                Ok(()) if info.hProcess.is_invalid() => Err(ElevationError::Failed(
+                Ok(()) if process.is_invalid() => Err(ElevationError::Failed(
                     "Windows did not return the setup process.".to_owned(),
                 )),
                 Ok(()) => {
                     let millis = u32::try_from(timeout.as_millis()).unwrap_or(u32::MAX - 1);
-                    let waited = WaitForSingleObject(info.hProcess, millis);
+                    let waited = WaitForSingleObject(process, millis);
                     let mut code = 0u32;
                     let outcome = if waited == WAIT_OBJECT_0
-                        && GetExitCodeProcess(info.hProcess, &mut code).is_ok()
+                        && GetExitCodeProcess(process, &mut code).is_ok()
                     {
                         Ok(Some(i64::from(code as i32)))
                     } else {
                         Ok(None)
                     };
-                    let _ = CloseHandle(info.hProcess);
+                    let _ = CloseHandle(process);
                     outcome
                 }
             };
