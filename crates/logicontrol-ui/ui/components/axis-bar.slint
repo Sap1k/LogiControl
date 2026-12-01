@@ -37,17 +37,23 @@ export component AxisBar inherits VerticalLayout {
             horizontal-alignment: right;
         }
     }
+    // The fill is a pill that slides in from the left, clipped by the
+    // track: its rounded end stays round however small the value is.
     Rectangle {
         height: 8px;
         border-radius: 4px;
         background: Theme.divider;
-        border-width: Theme.high-contrast ? 1px : 0px;
-        border-color: Theme.text-primary;
+        clip: true;
         Rectangle {
-            x: 0;
-            width: parent.width * root.shown;
-            border-radius: 4px;
+            x: -parent.height;
+            width: parent.width * root.shown + parent.height;
+            border-radius: parent.border-radius;
             background: Theme.accent;
+        }
+        if Theme.high-contrast : Rectangle {
+            border-radius: parent.border-radius;
+            border-width: 1px;
+            border-color: Theme.text-primary;
         }
     }
 }

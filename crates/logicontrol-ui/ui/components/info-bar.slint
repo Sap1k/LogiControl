@@ -2,7 +2,10 @@
 
 // Windows 11 InfoBar: severity icon, bold title, message, optional action
 // and a close button. Used in the header message area and inside cards.
-// It fades in when it appears; dismissing removes it at once.
+//
+// It opens by growing to its height while it fades in, so the content below
+// slides down instead of jumping. Dismissing it plays the reverse first and
+// only then emits `dismissed`.
 
 import { Button } from "std-widgets.slint";
 import { Theme, Icons, Easing } from "../theme.slint";
@@ -18,14 +21,40 @@ export component InfoBar inherits Rectangle {
     callback dismissed;
     callback action;
 
-    // Entrance progress: 0 at creation, animated to 1. It is assigned in `init`
-    // rather than bound to a flag set there: such a binding is first evaluated
-    // after `init`, starts at its end value, and never animates
+    // 0 = collapsed, 1 = open. Assigned in `init` rather than bound to a
+    // flag set there: such a binding is first evaluated after `init`,
+    // starts at its end value, and never animates
     // (see tests/entrance_animation.rs).
-    property <float> entrance: 0;
-    animate entrance { duration: Theme.motion-normal; easing: Easing.entrance; }
-    init => { root.entrance = 1; }
-    opacity: root.entrance;
+    property <float> openness: 0;
+    property <bool> closing;
+    animate openness {
+        duration: root.closing ? Theme.motion-fast : Theme.motion-normal;
+        easing: root.closing ? Easing.exit : Easing.entrance;
+    }
+    init => { root.openness = 1; }
+
+    function dismiss() {
+        if !root.closing {
+            root.closing = true;
+            root.openness = 0;
+        }
+    }
+    Timer {
+        interval: max(1ms, Theme.motion-fast);
+        running: root.closing;
+        triggered => {
+            self.running = false;
+            root.dismissed();
+        }
+    }
+
+    // Height follows `openness`; the content keeps its full height and is
+    // clipped while the bar grows or shrinks.
+    min-height: root.openness >= 1 ? layout.min-height : layout.preferred-height * root.openness;
+    preferred-height: layout.preferred-height * root.openness;
+    max-height: root.openness >= 1 ? layout.max-height : layout.preferred-height * root.openness;
+    clip: true;
+    opacity: root.openness;
 
     background: KindGlyphs.background(kind);
     border-radius: Theme.radius-s;
@@ -34,7 +63,9 @@ export component InfoBar inherits Rectangle {
     accessible-role: AccessibleRole.text;
     accessible-label: root.title == "" ? root.text : root.title + " " + root.text;
 
-    HorizontalLayout {
+    layout := HorizontalLayout {
+        y: 0;
+        height: max(self.preferred-height, parent.height);
         padding-left: Theme.space-l;
         padding-right: Theme.space-xs;
         padding-top: Theme.space-xs;
@@ -85,7 +116,7 @@ export component InfoBar inherits Rectangle {
                 glyph: Icons.close;
                 label: @tr("Dismiss");
                 glyph-size: 12px;
-                clicked => { root.dismissed(); }
+                clicked => { root.dismiss(); }
             }
         }
     }

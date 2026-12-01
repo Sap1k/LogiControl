@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// Scrollable page body with consistent padding and a maximum content width
-// (centered when the window is wide).
+// Scrollable page body with consistent padding and a maximum content width.
+// The content is left-aligned, on the same edge as the header bar and the
+// info bars above it.
 //
 // A page fades in and rises by Theme.motion-offset when it is shown (pages
 // are created when navigated to). The entrance never blocks input: the page
@@ -28,7 +29,6 @@ export component PageScaffold inherits ScrollView {
         padding-right: Theme.page-padding;
         padding-top: Theme.space-xl;
         padding-bottom: Theme.space-xxl;
-        Rectangle { horizontal-stretch: 1; }
         VerticalLayout {
             horizontal-stretch: 1000;
             max-width: Theme.content-max-width;

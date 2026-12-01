@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 // Grid of numbered button tiles that wraps to the available width.
-// A pressed tile is filled with the accent colour AND shows a bold number
-// with a solid underline bar, so the state does not rely on colour alone.
+// A pressed tile is filled with the accent colour AND shows a solid underline
+// bar, so the state does not rely on colour alone. The number keeps its
+// weight, so nothing moves while buttons are pressed.
 
 import { Theme } from "../theme.slint";
 import { ButtonTile } from "../state.slint";
@@ -25,16 +26,15 @@ export component ButtonGrid inherits Rectangle {
         width: root.tile-size;
         height: root.tile-size;
         border-radius: Theme.radius-s;
-        background: tile.pressed ? Theme.accent : Theme.card-background;
-        border-width: tile.pressed ? 2px : 1px;
-        border-color: tile.pressed ? Theme.text-primary : Theme.control-stroke;
+        background: tile.pressed ? Theme.accent : Theme.control-fill;
+        border-width: Theme.high-contrast && tile.pressed ? 2px : 1px;
+        border-color: tile.pressed ? (Theme.high-contrast ? Theme.text-primary : Theme.accent) : Theme.control-border;
         accessible-role: AccessibleRole.text;
         accessible-label: tile.pressed ? @tr("Button {} pressed", tile.number) : @tr("Button {}", tile.number);
 
         Text {
             text: tile.number;
             font-size: Theme.body.size;
-            font-weight: tile.pressed ? 700 : 400;
             color: tile.pressed ? Theme.text-on-accent : Theme.text-primary;
             horizontal-alignment: center;
             vertical-alignment: center;

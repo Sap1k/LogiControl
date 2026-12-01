@@ -49,6 +49,7 @@ export component SteeringGauge inherits VerticalLayout {
                 viewbox-height: 100;
                 stroke: Theme.text-tertiary;
                 stroke-width: 6px;
+                stroke-line-cap: round;
                 MoveTo { x: 50; y: 50; }
                 LineTo { x: 50 + 42 * sin(a); y: 50 - 42 * cos(a); }
             }
@@ -61,6 +62,7 @@ export component SteeringGauge inherits VerticalLayout {
                 viewbox-height: 100;
                 stroke: root.active ? Theme.accent : Theme.text-disabled;
                 stroke-width: 8px;
+                stroke-line-cap: round;
                 MoveTo { x: 50; y: 50; }
                 LineTo { x: 50 + 44 * sin(a); y: 50 - 44 * cos(a); }
             }

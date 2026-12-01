@@ -1,15 +1,75 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// Segmented control: a small set of mutually exclusive options shown side by
-// side (Driving Force Pro steering range 200° / 900°, theme mode, filters).
+// Segmented control (Windows 11): a few mutually exclusive options side by
+// side on a sunken track (Driving Force Pro steering range, theme, severity
+// filter, import policy).
 //
-// Rust owns `selected-index`; clicking or pressing Left/Right emits
-// `selected(index)` and Rust writes the new index back. The selected segment
-// is shown filled, in bold and with a check glyph, so the state does not
-// rely on colour alone. No wheel handling: scrolling never changes it.
+// Rust owns `selected-index`; clicking or pressing Left/Right/Home/End emits
+// `selected(index)` and Rust writes the new index back.
+//
+// The selected segment is raised (lighter fill and a 1 px border) and has an
+// accent pill under its label, so the state does not rely on colour alone.
+// Selecting never changes text weight or adds a glyph: the control and
+// everything next to it keep their size. A click focuses the control
+// without a focus ring (arrow keys then work); Tab shows the ring.
+// No wheel handling: scrolling never changes it.
 
-import { Theme, Icons, Easing } from "../theme.slint";
-import { Icon } from "primitives.slint";
+import { Theme, Easing } from "../theme.slint";
+import { KeyFocus, FocusRing } from "interaction.slint";
+
+component Segment inherits Rectangle {
+    in property <string> text;
+    in property <bool> selected;
+    in property <bool> enabled;
+    callback activated;
+
+    property <bool> hovered: touch.has-hover && root.enabled;
+
+    min-width: max(64px, label.preferred-width + 2 * Theme.space-m);
+    horizontal-stretch: 1;
+    border-radius: Theme.radius-s - 1px;
+    background: root.selected ? Theme.control-fill
+        : !root.enabled ? transparent
+        : touch.pressed ? Theme.subtle-fill-pressed
+        : root.hovered ? Theme.subtle-fill : transparent;
+    animate background { duration: Theme.motion-fast; easing: Easing.standard; }
+    border-width: root.selected ? 1px : 0px;
+    border-color: Theme.control-border;
+    accessible-role: tab;
+    accessible-label: root.text;
+    accessible-checked: root.selected;
+    accessible-enabled: root.enabled;
+    accessible-action-default => { if root.enabled { root.activated(); } }
+
+    // A pixel above centre, to leave room for the pill.
+    label := Text {
+        x: (parent.width - self.width) / 2;
+        y: round((parent.height - self.height) / 2 / 1px) * 1px - 1px;
+        width: self.preferred-width;
+        height: self.preferred-height;
+        text: root.text;
+        font-size: Theme.body.size;
+        color: !root.enabled ? Theme.text-disabled
+            : root.selected ? Theme.text-primary : Theme.text-secondary;
+        vertical-alignment: center;
+        accessible-role: none;
+    }
+    // Selection pill under the label.
+    Rectangle {
+        x: (parent.width - self.width) / 2;
+        y: parent.height - self.height - 1px;
+        width: root.selected ? Theme.pill-height : 0px;
+        height: Theme.pill-width;
+        border-radius: self.height / 2;
+        background: root.enabled ? Theme.accent : Theme.text-disabled;
+        animate width { duration: Theme.motion-normal; easing: Easing.standard; }
+    }
+
+    touch := TouchArea {
+        enabled: root.enabled;
+        clicked => { root.activated(); }
+    }
+}
 
 export component Segmented inherits Rectangle {
     in property <[string]> options;
@@ -18,72 +78,48 @@ export component Segmented inherits Rectangle {
     in property <string> label;
     callback selected(index: int);
 
+    function choose(index: int) {
+        if root.enabled && index >= 0 && index < root.options.length && index != root.selected-index {
+            root.selected(index);
+        }
+    }
+
     min-height: Theme.control-height;
     horizontal-stretch: 0;
     border-radius: Theme.radius-s;
-    background: Theme.subtle-fill;
-    border-width: focus.has-focus ? 2px : 1px;
-    border-color: focus.has-focus ? Theme.text-primary : Theme.control-stroke;
+    background: Theme.segmented-background;
+    border-width: 1px;
+    border-color: Theme.control-border;
     accessible-role: tab-list;
-    accessible-label: label;
-    forward-focus: focus;
+    accessible-label: root.label;
+    forward-focus: keys;
 
-    focus := FocusScope {
+    keys := KeyFocus {
         enabled: root.enabled;
         key-pressed(event) => {
-            if event.text == Key.RightArrow && root.selected-index < root.options.length - 1 {
-                root.selected(root.selected-index + 1);
-                return accept;
-            }
-            if event.text == Key.LeftArrow && root.selected-index > 0 {
-                root.selected(root.selected-index - 1);
-                return accept;
-            }
+            if event.text == Key.RightArrow { root.choose(root.selected-index + 1); return accept; }
+            if event.text == Key.LeftArrow { root.choose(root.selected-index - 1); return accept; }
+            if event.text == Key.Home { root.choose(0); return accept; }
+            if event.text == Key.End { root.choose(root.options.length - 1); return accept; }
             reject
         }
+    }
 
-        HorizontalLayout {
-            padding: 2px;
-            spacing: 2px;
-            for option[index] in root.options : Rectangle {
-                property <bool> is-selected: index == root.selected-index;
-                min-width: 72px;
-                horizontal-stretch: 1;
-                border-radius: Theme.radius-s - 1px;
-                background: is-selected ? (root.enabled ? Theme.accent : Theme.text-disabled) : touch.has-hover && root.enabled ? Theme.subtle-fill : transparent;
-                animate background { duration: Theme.motion-fast; easing: Easing.standard; }
-                accessible-role: tab;
-                accessible-label: option;
-                accessible-checked: is-selected;
-                accessible-action-default => { if root.enabled { root.selected(index); } }
-
-                HorizontalLayout {
-                    padding-left: Theme.space-m;
-                    padding-right: Theme.space-m;
-                    spacing: Theme.space-xs;
-                    alignment: center;
-                    if is-selected : Icon {
-                        glyph: Icons.success;
-                        size: 12px;
-                        color: Theme.text-on-accent;
-                    }
-                    Text {
-                        text: option;
-                        font-size: Theme.body.size;
-                        font-weight: is-selected ? 600 : 400;
-                        color: is-selected ? Theme.text-on-accent : (root.enabled ? Theme.text-primary : Theme.text-disabled);
-                        vertical-alignment: center;
-                    }
-                }
-
-                touch := TouchArea {
-                    enabled: root.enabled;
-                    clicked => {
-                        focus.focus();
-                        root.selected(index);
-                    }
-                }
+    HorizontalLayout {
+        padding: 2px;
+        spacing: Theme.space-xxs;
+        for option[index] in root.options : Segment {
+            text: option;
+            selected: index == root.selected-index;
+            enabled: root.enabled;
+            activated => {
+                keys.focus();
+                root.choose(index);
             }
         }
+    }
+
+    if keys.ring : focus-ring := FocusRing {
+        radius: root.border-radius;
     }
 }

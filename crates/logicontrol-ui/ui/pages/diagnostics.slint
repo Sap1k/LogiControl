@@ -31,7 +31,7 @@ export component DiagnosticsPage inherits PageScaffold {
             }
             VerticalLayout {
                 horizontal-stretch: 1;
-                spacing: 2px;
+                spacing: Theme.space-xxs;
                 StrongText { text: DiagnosticsState.health-title; }
                 SecondaryText { text: DiagnosticsState.health-detail; }
             }
@@ -140,7 +140,7 @@ export component DiagnosticsPage inherits PageScaffold {
                     Text {
                         text: event.severity-text;
                         font-size: Theme.caption.size;
-                        font-weight: event.severity == MessageKind.error ? 700 : 600;
+                        font-weight: Theme.caption-strong.weight;
                         color: Theme.text-primary;
                         vertical-alignment: top;
                     }
@@ -148,8 +148,8 @@ export component DiagnosticsPage inherits PageScaffold {
                 Text {
                     text: event.area;
                     max-width: 160px;
-                    font-size: Theme.caption.size;
-                    font-weight: 600;
+                    font-size: Theme.caption-strong.size;
+                    font-weight: Theme.caption-strong.weight;
                     color: Theme.text-primary;
                     overflow: elide;
                     vertical-alignment: top;

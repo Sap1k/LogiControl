@@ -20,7 +20,7 @@ export component SettingsPage inherits PageScaffold {
         title: @tr("Startup and background");
         content-spacing: Theme.space-s;
         SettingRow {
-            glyph: Icons.play;
+            glyph: Icons.power;
             title: @tr("Launch at sign-in");
             description: @tr("Start LogiControl in the notification area when you sign in to Windows.");
             Switch {
@@ -81,7 +81,7 @@ export component SettingsPage inherits PageScaffold {
     Card {
         title: @tr("Appearance");
         SettingRow {
-            glyph: Icons.settings;
+            glyph: Icons.palette;
             title: @tr("Theme");
             description: @tr("System follows the Windows light or dark setting. High contrast is always respected.");
             Segmented {

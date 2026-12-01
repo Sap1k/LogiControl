@@ -10,20 +10,18 @@ import { Card } from "../components/card.slint";
 import { SettingRow } from "../components/setting-row.slint";
 import { StatusBadge } from "../components/status-badge.slint";
 import { InfoBar } from "../components/info-bar.slint";
-import { Icon, KindGlyphs, SecondaryText, StrongText, CaptionText } from "../components/primitives.slint";
+import { Icon, KindGlyphs, SecondaryText, StrongText, CaptionText, SubtitleText, CardTitleText } from "../components/primitives.slint";
 import { LabelCell, ValueCell } from "../components/table.slint";
 
 component StatValue inherits VerticalLayout {
     in property <string> label;
     in property <string> value;
-    spacing: 2px;
+    spacing: Theme.space-xxs;
     horizontal-stretch: 1;
     CaptionText { text: root.label; }
-    Text {
+    SubtitleText {
         text: root.value;
-        font-size: Theme.subtitle.size;
-        font-weight: Theme.subtitle.weight;
-        color: Theme.text-primary;
+        wrap: no-wrap;
         overflow: elide;
     }
 }
@@ -60,13 +58,7 @@ export component OverviewPage inherits PageScaffold {
                 horizontal-stretch: 1;
                 spacing: Theme.space-xs;
                 alignment: center;
-                Text {
-                    text: OverviewState.status-title;
-                    font-size: Theme.subtitle.size;
-                    font-weight: Theme.subtitle.weight;
-                    color: Theme.text-primary;
-                    wrap: word-wrap;
-                }
+                SubtitleText { text: OverviewState.status-title; }
                 SecondaryText { text: OverviewState.status-detail; }
             }
             VerticalLayout {
@@ -148,14 +140,8 @@ export component OverviewPage inherits PageScaffold {
             VerticalLayout {
                 horizontal-stretch: 1;
                 alignment: center;
-                spacing: 2px;
-                Text {
-                    text: OverviewState.session.application;
-                    font-size: Theme.body-large.size;
-                    font-weight: 600;
-                    color: Theme.text-primary;
-                    wrap: word-wrap;
-                }
+                spacing: Theme.space-xxs;
+                CardTitleText { text: OverviewState.session.application; }
                 SecondaryText { text: @tr("Profile: {}", OverviewState.session.profile); }
             }
         }

@@ -6,7 +6,7 @@
 
 import { Button, Spinner } from "std-widgets.slint";
 import { Theme } from "../theme.slint";
-import { Icon } from "primitives.slint";
+import { Icon, SubtitleText } from "primitives.slint";
 
 export component EmptyState inherits VerticalLayout {
     in property <string> glyph;
@@ -35,13 +35,9 @@ export component EmptyState inherits VerticalLayout {
             height: 48px;
         }
     }
-    Text {
+    SubtitleText {
         text: root.title;
-        font-size: Theme.subtitle.size;
-        font-weight: Theme.subtitle.weight;
-        color: Theme.text-primary;
         horizontal-alignment: center;
-        wrap: word-wrap;
     }
     Text {
         text: root.text;

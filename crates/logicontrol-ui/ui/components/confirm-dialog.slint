@@ -11,17 +11,42 @@
 // stay reachable at the minimum window size and with large text.
 // `ConfirmDialog` is the generic confirmation driven by AppState.confirm.
 //
-// Escape cancels. The dialog never closes itself: it emits accepted() or
-// cancelled() and Rust sets `open: false`. It fades in (and the surface
-// rises by Theme.motion-offset) when it appears; it closes at once.
+// The dialog never closes itself: it emits accepted(), alternate() or
+// cancelled() and Rust closes it. It fades in while the surface rises by
+// Theme.motion-offset; when `open` turns false it fades out (the owner keeps
+// it alive meanwhile, see `ExitLatch`) and ignores input.
+//
+// Keyboard: the dialog takes focus when it opens. Escape cancels; Enter
+// accepts while no control inside has focus. Tab and Shift+Tab move through
+// the dialog's controls only: focus never reaches the page behind the scrim.
+// The cancel button (Close in dialogs without a choice) is always present
+// and always last.
 
 import { Button, ScrollView } from "std-widgets.slint";
 import { Theme, Easing } from "../theme.slint";
-import { DangerButton, Expander, BodyText } from "primitives.slint";
+import { DangerButton, Expander, BodyText, SubtitleText } from "primitives.slint";
 import { Bullet } from "table.slint";
+
+// Keeps a closing dialog alive while it plays its exit animation:
+// `alive` is true while `open` is, and for Theme.motion-fast after it
+// turns false. Use it as `if latch.alive : SomeDialog { open: ...; }`.
+export component ExitLatch {
+    in property <bool> open;
+    out property <bool> alive: root.open || root.closing;
+    property <bool> closing;
+    changed open => {
+        root.closing = !root.open;
+    }
+    Timer {
+        interval: max(1ms, Theme.motion-fast + 16ms);
+        running: root.closing;
+        triggered => { root.closing = false; }
+    }
+}
 
 export component DialogFrame inherits Rectangle {
     in property <string> title;
+    // Empty: no accept button (a dialog that only informs: Close).
     in property <string> accept-label;
     in property <string> cancel-label;
     // Optional third choice between accept and cancel (e.g. "Discard").
@@ -30,17 +55,39 @@ export component DialogFrame inherits Rectangle {
     in property <bool> destructive;
     in property <bool> accept-enabled: true;
     in property <length> dialog-width: 480px;
+    // False while the dialog plays its exit animation.
+    in property <bool> open: true;
     callback accepted;
     callback alternate;
     callback cancelled;
 
     property <length> margin: Theme.space-xl;
-    // Entrance progress: 0 at creation, animated to 1. It is assigned in `init`
-    // rather than bound to a flag set there: such a binding is first evaluated
-    // after `init`, starts at its end value, and never animates
-    // (see tests/entrance_animation.rs).
+    // 0 = hidden, 1 = shown. Assigned (not bound) so that it animates when
+    // the dialog is created (see tests/entrance_animation.rs) and when it
+    // closes.
     property <float> entrance: 0;
-    animate entrance { duration: Theme.motion-normal; easing: Easing.entrance; }
+    animate entrance {
+        duration: root.open ? Theme.motion-normal : Theme.motion-fast;
+        easing: root.open ? Easing.entrance : Easing.exit;
+    }
+
+    function try-accept() {
+        if root.open && root.accept-enabled && root.accept-label != "" { root.accepted(); }
+    }
+    function try-cancel() {
+        if root.open { root.cancelled(); }
+    }
+
+    init => {
+        if root.open {
+            root.entrance = 1;
+            trap.focus();
+        }
+    }
+    changed open => {
+        root.entrance = root.open ? 1 : 0;
+        if root.open { trap.focus(); }
+    }
 
     background: Theme.overlay-scrim;
     accessible-role: none;
@@ -51,103 +98,121 @@ export component DialogFrame inherits Rectangle {
         scroll-event(event) => { accept }
     }
 
-    focus := FocusScope {
-        key-pressed(event) => {
-            if event.text == Key.Escape {
-                root.cancelled();
-                return accept;
-            }
-            accept
+    // Tab order inside the dialog: [start] trap, body, buttons, [end].
+    // Shift+Tab past the first stop lands on `start`, which sends focus to
+    // the last button; Tab past the last button lands on `end`, which sends
+    // it back to the dialog.
+    FocusScope {
+        width: 0px;
+        height: 0px;
+        focus-on-click: false;
+        focus-gained(reason) => {
+            if reason == FocusReason.tab-navigation { cancel-button.focus(); }
         }
     }
 
-    init => {
-        root.entrance = 1;
-        focus.focus();
+    trap := FocusScope {
+        focus-on-click: false;
+        key-pressed(event) => {
+            if event.text == Key.Escape {
+                root.try-cancel();
+                return accept;
+            }
+            if event.text == Key.Return && self.has-focus {
+                root.try-accept();
+                return accept;
+            }
+            reject
+        }
+
+        surface := Rectangle {
+            // Natural height of the whole dialog, and the most it may use.
+            property <length> natural: title-area.preferred-height + body.preferred-height + 1px + footer.preferred-height;
+            property <length> limit: max(0px, root.height - 2 * root.margin);
+            width: min(root.dialog-width, root.width - 2 * root.margin);
+            height: min(self.natural, self.limit);
+            x: (root.width - self.width) / 2;
+            y: (root.height - self.height) / 2 + (1 - root.entrance) * Theme.motion-offset;
+            background: Theme.dialog-background;
+            border-radius: Theme.radius-m;
+            border-width: 1px;
+            border-color: Theme.high-contrast ? Theme.text-primary : Theme.card-border;
+            drop-shadow-blur: 32px;
+            drop-shadow-offset-y: 8px;
+            drop-shadow-color: Theme.dialog-shadow;
+            clip: true;
+            accessible-role: groupbox;
+            accessible-label: root.title;
+
+            VerticalLayout {
+                title-area := VerticalLayout {
+                    padding: Theme.space-xl;
+                    padding-bottom: Theme.space-m;
+                    SubtitleText {
+                        text: root.title;
+                        accessible-role: AccessibleRole.text;
+                    }
+                }
+                ScrollView {
+                    vertical-stretch: 1;
+                    horizontal-scrollbar-policy: ScrollBarPolicy.always-off;
+                    body := VerticalLayout {
+                        padding-left: Theme.space-xl;
+                        padding-right: Theme.space-xl;
+                        padding-bottom: Theme.space-xl;
+                        spacing: Theme.space-m;
+                        alignment: start;
+                        @children
+                    }
+                }
+                // Divider between the (possibly scrolled) body and the buttons.
+                Rectangle {
+                    height: 1px;
+                    background: Theme.divider;
+                }
+                footer := Rectangle {
+                    background: Theme.card-background;
+                    HorizontalLayout {
+                        padding: Theme.space-xl;
+                        padding-top: Theme.space-l;
+                        padding-bottom: Theme.space-l;
+                        spacing: Theme.space-s;
+                        alignment: end;
+                        if root.destructive && root.accept-label != "" : DangerButton {
+                            text: root.accept-label;
+                            enabled: root.accept-enabled;
+                            min-width: 120px;
+                            clicked => { root.try-accept(); }
+                        }
+                        if !root.destructive && root.accept-label != "" : Button {
+                            text: root.accept-label;
+                            primary: true;
+                            enabled: root.accept-enabled;
+                            min-width: 120px;
+                            clicked => { root.try-accept(); }
+                        }
+                        if root.alternate-label != "" : Button {
+                            text: root.alternate-label;
+                            min-width: 120px;
+                            clicked => { if root.open { root.alternate(); } }
+                        }
+                        cancel-button := Button {
+                            text: root.cancel-label;
+                            min-width: 120px;
+                            clicked => { root.try-cancel(); }
+                        }
+                    }
+                }
+            }
+        }
     }
 
-    surface := Rectangle {
-        // Natural height of the whole dialog, and the most it may use.
-        property <length> natural: title-area.preferred-height + body.preferred-height + 1px + footer.preferred-height;
-        property <length> limit: max(0px, root.height - 2 * root.margin);
-        width: min(root.dialog-width, root.width - 2 * root.margin);
-        height: min(self.natural, self.limit);
-        x: (root.width - self.width) / 2;
-        y: (root.height - self.height) / 2 + (1 - root.entrance) * Theme.motion-offset;
-        background: Theme.dialog-background;
-        border-radius: Theme.radius-m;
-        border-width: 1px;
-        border-color: Theme.high-contrast ? Theme.text-primary : Theme.card-border;
-        drop-shadow-blur: 32px;
-        drop-shadow-offset-y: 8px;
-        drop-shadow-color: #00000040;
-        clip: true;
-        accessible-role: groupbox;
-        accessible-label: root.title;
-
-        VerticalLayout {
-            title-area := VerticalLayout {
-                padding: Theme.space-xl;
-                padding-bottom: Theme.space-m;
-                Text {
-                    text: root.title;
-                    font-size: Theme.subtitle.size;
-                    font-weight: Theme.subtitle.weight;
-                    color: Theme.text-primary;
-                    wrap: word-wrap;
-                    accessible-role: AccessibleRole.text;
-                }
-            }
-            ScrollView {
-                vertical-stretch: 1;
-                horizontal-scrollbar-policy: ScrollBarPolicy.always-off;
-                body := VerticalLayout {
-                    padding-left: Theme.space-xl;
-                    padding-right: Theme.space-xl;
-                    padding-bottom: Theme.space-xl;
-                    spacing: Theme.space-m;
-                    alignment: start;
-                    @children
-                }
-            }
-            // Divider between the (possibly scrolled) body and the buttons.
-            Rectangle {
-                height: 1px;
-                background: Theme.divider;
-            }
-            footer := Rectangle {
-                background: Theme.card-background;
-                HorizontalLayout {
-                    padding: Theme.space-xl;
-                    padding-top: Theme.space-l;
-                    padding-bottom: Theme.space-l;
-                    spacing: Theme.space-s;
-                    alignment: end;
-                    if root.destructive : DangerButton {
-                        text: root.accept-label;
-                        enabled: root.accept-enabled;
-                        min-width: 120px;
-                        clicked => { root.accepted(); }
-                    }
-                    if !root.destructive : Button {
-                        text: root.accept-label;
-                        primary: true;
-                        enabled: root.accept-enabled;
-                        min-width: 120px;
-                        clicked => { root.accepted(); }
-                    }
-                    if root.alternate-label != "" : Button {
-                        text: root.alternate-label;
-                        min-width: 120px;
-                        clicked => { root.alternate(); }
-                    }
-                    if root.cancel-label != "" : Button {
-                        text: root.cancel-label;
-                        min-width: 120px;
-                        clicked => { root.cancelled(); }
-                    }
-                }
-            }
+    FocusScope {
+        width: 0px;
+        height: 0px;
+        focus-on-click: false;
+        focus-gained(reason) => {
+            if reason == FocusReason.tab-navigation { trap.focus(); }
         }
     }
 }

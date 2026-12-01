@@ -52,6 +52,8 @@ enum Size {
     Normal,
     Full,
     Narrow,
+    /// A large desktop window (1920 x 1080).
+    Wide,
 }
 
 struct Shot {
@@ -101,6 +103,7 @@ impl Shot {
             Size::Normal => "",
             Size::Full => "-full",
             Size::Narrow => "-narrow",
+            Size::Wide => "-wide",
         };
         let hc = if self.high_contrast { "-hc" } else { "" };
         let open = if self.expanded { "-expanded" } else { "" };
@@ -142,6 +145,10 @@ fn shots() -> Vec<Shot> {
             list.push(shot(Scenario::Ready, page, theme, Size::Normal));
             list.push(shot(Scenario::Ready, page, theme, Size::Full));
         }
+    }
+    for page in pages {
+        list.push(shot(Scenario::Ready, page, ThemeMode::Dark, Size::Wide));
+        list.push(shot(Scenario::Ready, page, ThemeMode::Light, Size::Narrow));
     }
     use Scenario::*;
     list.extend([
@@ -529,6 +536,7 @@ fn render(
         Size::Normal => (1120, 780),
         Size::Full => (1120, 2400),
         Size::Narrow => (820, 560),
+        Size::Wide => (1920, 1080),
     };
     window.set_size(slint::PhysicalSize::new(width, height));
     ui.show()?;

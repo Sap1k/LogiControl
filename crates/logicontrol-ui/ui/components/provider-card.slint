@@ -11,7 +11,7 @@ import { Button } from "std-widgets.slint";
 import { Theme, Icons } from "../theme.slint";
 import { ProviderState, ProviderStatus, MessageKind } from "../state.slint";
 import { Card } from "card.slint";
-import { Icon, KindGlyphs, SecondaryText, BusyRing } from "primitives.slint";
+import { Icon, KindGlyphs, SecondaryText, BusyRing, CardTitleText } from "primitives.slint";
 
 export component ProviderCard inherits Card {
     // Settings variant: Repair is also offered when installed, plus Uninstall.
@@ -45,12 +45,8 @@ export component ProviderCard inherits Card {
             horizontal-stretch: 1;
             alignment: center;
             spacing: Theme.space-xs;
-            Text {
+            CardTitleText {
                 text: ProviderState.title;
-                font-size: Theme.body-large.size;
-                font-weight: 600;
-                color: Theme.text-primary;
-                wrap: word-wrap;
                 accessible-role: AccessibleRole.text;
             }
             if ProviderState.detail != "" : SecondaryText { text: ProviderState.detail; }

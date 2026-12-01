@@ -35,6 +35,7 @@
 
 import { Theme } from "../theme.slint";
 import { Icon } from "primitives.slint";
+import { KeyFocus, FocusRing } from "interaction.slint";
 
 export component HoldButton inherits Rectangle {
     in property <string> text;
@@ -62,13 +63,18 @@ export component HoldButton inherits Rectangle {
     }
     changed release-epoch => { root.end(); }
 
+    // Looks like a standard button and fills with the accent colour while
+    // held. Not animated: its feedback must be instant. The weight of the
+    // label never changes, so the buttons next to it never move.
     min-height: 40px;
     min-width: max(160px, layout.min-width);
     horizontal-stretch: 0;
     border-radius: Theme.radius-s;
-    background: !enabled ? Theme.subtle-fill : held ? Theme.accent : touch.has-hover ? Theme.card-background-hover : Theme.card-background;
-    border-width: focus.has-focus ? 2px : 1px;
-    border-color: focus.has-focus ? Theme.text-primary : (held ? Theme.accent : Theme.control-stroke);
+    background: !root.enabled ? Theme.subtle-fill
+        : root.held ? Theme.accent
+        : touch.has-hover ? Theme.control-fill-hover : Theme.control-fill;
+    border-width: 1px;
+    border-color: root.held ? Theme.accent : Theme.control-border;
     accessible-role: button;
     accessible-label: text;
     accessible-enabled: enabled;
@@ -89,7 +95,7 @@ export component HoldButton inherits Rectangle {
         Text {
             text: root.text;
             font-size: Theme.body-strong.size;
-            font-weight: root.held ? 700 : 600;
+            font-weight: Theme.body-strong.weight;
             color: !root.enabled ? Theme.text-disabled : root.held ? Theme.text-on-accent : Theme.text-primary;
             vertical-alignment: center;
         }
@@ -114,9 +120,10 @@ export component HoldButton inherits Rectangle {
         }
     }
 
-    focus := FocusScope {
+    // Pressing the button focuses it (so focus loss ends the hold), without
+    // a focus ring; Tab shows the ring.
+    focus := KeyFocus {
         enabled: root.enabled;
-        focus-on-click: false;
         key-pressed(event) => {
             if event.text == " " {
                 if !event.repeat { root.begin(); }
@@ -137,4 +144,6 @@ export component HoldButton inherits Rectangle {
         }
         focus-lost(reason) => { root.end(); }
     }
+
+    if focus.ring : focus-ring := FocusRing { radius: root.border-radius; }
 }

@@ -17,8 +17,9 @@ import { Theme, Icons, Easing } from "../theme.slint";
 import { AppState, ProviderState, ProviderStatus, ChangeGroupRow, ChangeItemRow, MessageKind } from "../state.slint";
 import { DialogFrame } from "confirm-dialog.slint";
 import { InfoBar } from "info-bar.slint";
-import { LineList, Bullet } from "table.slint";
+import { LineList, Bullet, HeaderCell } from "table.slint";
 import { Icon, KindGlyphs, SectionTitle, CaptionText, Expander, Divider } from "primitives.slint";
+import { Pressable } from "interaction.slint";
 
 // The item list of one change group: registry key and value name columns
 // with fixed proportions, so every row lines up.
@@ -33,19 +34,13 @@ component ChangeItems inherits VerticalLayout {
         spacing: Theme.space-m;
         padding-top: Theme.space-xs;
         padding-bottom: Theme.space-xs;
-        Text {
+        HeaderCell {
             text: @tr("Registry key");
             horizontal-stretch: 1;
-            font-size: Theme.caption.size;
-            font-weight: 600;
-            color: Theme.text-secondary;
         }
-        Text {
+        HeaderCell {
             text: @tr("Value");
             width: root.name-width;
-            font-size: Theme.caption.size;
-            font-weight: 600;
-            color: Theme.text-secondary;
         }
     }
     Divider { }
@@ -53,7 +48,7 @@ component ChangeItems inherits VerticalLayout {
         if item.group == root.group : VerticalLayout {
             padding-top: Theme.space-xs;
             padding-bottom: Theme.space-xs;
-            spacing: 2px;
+            spacing: Theme.space-xxs;
             HorizontalLayout {
                 spacing: Theme.space-m;
                 Text {
@@ -79,31 +74,30 @@ component ChangeItems inherits VerticalLayout {
 }
 
 // Header row of a change group: chevron, title, count. Toggles its list.
-component GroupHeader inherits Rectangle {
+component GroupHeader inherits Pressable {
     in property <ChangeGroupRow> group;
-    min-height: 36px;
+    min-height: Theme.item-height;
     border-radius: Theme.radius-s;
-    background: touch.has-hover || focus.has-focus ? Theme.subtle-fill : transparent;
+    background: root.pressed ? Theme.subtle-fill-pressed : root.hovered ? Theme.subtle-fill : transparent;
     animate background { duration: Theme.motion-fast; easing: Easing.standard; }
-    border-width: focus.has-focus ? 2px : 0px;
-    border-color: Theme.text-primary;
     accessible-role: button;
-    accessible-label: group.title + ", " + group.count-text;
+    accessible-label: root.group.title + ", " + root.group.count-text;
     accessible-expandable: true;
-    accessible-expanded: group.expanded;
-    accessible-action-default => { ProviderState.group-toggled(group.key); }
-    accessible-action-expand => { ProviderState.group-toggled(group.key); }
-    forward-focus: focus;
+    accessible-expanded: root.group.expanded;
+    accessible-action-expand => { ProviderState.group-toggled(root.group.key); }
+    clicked => { ProviderState.group-toggled(root.group.key); }
 
     HorizontalLayout {
         padding-left: Theme.space-xs;
         padding-right: Theme.space-s;
         spacing: Theme.space-s;
         Icon {
-            glyph: root.group.expanded ? Icons.chevron-down : Icons.chevron-right;
+            glyph: Icons.chevron-right;
             size: 10px;
             width: 20px;
             color: Theme.text-secondary;
+            transform-rotation: root.group.expanded ? 90deg : 0deg;
+            animate transform-rotation { duration: Theme.motion-normal; easing: Easing.standard; }
         }
         Text {
             text: root.group.title;
@@ -121,26 +115,13 @@ component GroupHeader inherits Rectangle {
             vertical-alignment: center;
         }
     }
-
-    touch := TouchArea {
-        clicked => { ProviderState.group-toggled(root.group.key); }
-    }
-    focus := FocusScope {
-        focus-on-click: false;
-        key-pressed(event) => {
-            if event.text == " " || event.text == Key.Return {
-                ProviderState.group-toggled(root.group.key);
-                return accept;
-            }
-            reject
-        }
-    }
 }
 
 export component ProviderDetailsDialog inherits DialogFrame {
     title: @tr("Force-feedback provider");
-    accept-label: @tr("Close");
-    cancel-label: "";
+    // Nothing to accept: Close is the cancel button (Escape closes too).
+    accept-label: "";
+    cancel-label: @tr("Close");
     dialog-width: 640px;
     accepted => { ProviderState.details-closed(); }
     cancelled => { ProviderState.details-closed(); }

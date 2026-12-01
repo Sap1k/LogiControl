@@ -16,7 +16,8 @@ import { InlineError } from "../components/inline-error.slint";
 import { Segmented } from "../components/segmented.slint";
 import { TuningEditor } from "../components/tuning-editor.slint";
 import { DialogFrame } from "../components/confirm-dialog.slint";
-import { Icon, IconButton, SecondaryText, StrongText, CaptionText, Divider, BusyRing } from "../components/primitives.slint";
+import { Icon, IconButton, SecondaryText, StrongText, CaptionText, RowTitleText, RowDetailText, Divider, BusyRing, CardTitleText } from "../components/primitives.slint";
+import { ListRow } from "../components/list-row.slint";
 import { HeaderCell } from "../components/table.slint";
 
 // Square placeholder for an application icon (monogram on a tinted tile).
@@ -48,50 +49,11 @@ component AppTile inherits Rectangle {
     }
 }
 
-component SelectableRow inherits Rectangle {
-    in property <bool> selected;
-    in property <string> label;
-    callback activated;
-    min-height: 52px;
-    border-radius: Theme.radius-s;
-    background: selected ? Theme.subtle-fill : touch.has-hover ? Theme.subtle-fill-pressed : transparent;
-    animate background { duration: Theme.motion-fast; easing: Easing.standard; }
-    border-width: focus.has-focus ? 2px : (Theme.high-contrast && selected ? 1px : 0px);
-    border-color: Theme.text-primary;
-    accessible-role: list-item;
-    accessible-label: label;
-    accessible-checked: selected;
-    accessible-action-default => { root.activated(); }
-    forward-focus: focus;
-
-    Rectangle {
-        x: 0;
-        y: (parent.height - self.height) / 2;
-        width: 3px;
-        height: root.selected ? 18px : 0px;
-        border-radius: 1.5px;
-        background: Theme.accent;
-        animate height { duration: Theme.motion-normal; easing: Easing.standard; }
-    }
-    @children
-    touch := TouchArea {
-        clicked => { root.activated(); }
-    }
-    focus := FocusScope {
-        focus-on-click: false;
-        key-pressed(event) => {
-            if event.text == " " || event.text == Key.Return {
-                root.activated();
-                return accept;
-            }
-            reject
-        }
-    }
-}
-
-component ProfileListItem inherits SelectableRow {
+component ProfileListItem inherits ListRow {
     in property <ProfileRow> profile;
-    label: profile.name;
+    callback activated;
+    label: root.profile.name;
+    clicked => { root.activated(); }
     HorizontalLayout {
         padding-left: Theme.space-m;
         padding-right: Theme.space-s;
@@ -103,20 +65,9 @@ component ProfileListItem inherits SelectableRow {
         VerticalLayout {
             horizontal-stretch: 1;
             alignment: center;
-            spacing: 2px;
-            Text {
-                text: root.profile.name;
-                font-size: Theme.body-strong.size;
-                font-weight: Theme.body-strong.weight;
-                color: Theme.text-primary;
-                overflow: elide;
-            }
-            Text {
-                text: root.profile.publisher;
-                font-size: Theme.caption.size;
-                color: Theme.text-secondary;
-                overflow: elide;
-            }
+            spacing: Theme.space-xxs;
+            RowTitleText { text: root.profile.name; }
+            RowDetailText { text: root.profile.publisher; }
         }
         if root.profile.dirty : VerticalLayout {
             alignment: center;
@@ -141,9 +92,11 @@ component ProfileListItem inherits SelectableRow {
     }
 }
 
-component RecentAppItem inherits SelectableRow {
+component RecentAppItem inherits ListRow {
     in property <RecentAppRow> app;
-    label: app.product-name;
+    callback activated;
+    label: root.app.product-name;
+    clicked => { root.activated(); }
     HorizontalLayout {
         padding-left: Theme.space-m;
         padding-right: Theme.space-m;
@@ -155,20 +108,9 @@ component RecentAppItem inherits SelectableRow {
         VerticalLayout {
             horizontal-stretch: 1;
             alignment: center;
-            spacing: 2px;
-            Text {
-                text: root.app.product-name;
-                font-size: Theme.body-strong.size;
-                font-weight: Theme.body-strong.weight;
-                color: Theme.text-primary;
-                overflow: elide;
-            }
-            Text {
-                text: root.app.publisher == "" ? root.app.executable-name : root.app.publisher + " · " + root.app.executable-name;
-                font-size: Theme.caption.size;
-                color: Theme.text-secondary;
-                overflow: elide;
-            }
+            spacing: Theme.space-xxs;
+            RowTitleText { text: root.app.product-name; }
+            RowDetailText { text: root.app.publisher == "" ? root.app.executable-name : root.app.publisher + " · " + root.app.executable-name; }
         }
         // Fixed trailing column, so the "last seen" times line up.
         HorizontalLayout {
@@ -254,20 +196,9 @@ export component ImportPreviewDialog inherits DialogFrame {
                     }
                     VerticalLayout {
                         horizontal-stretch: 1;
-                        spacing: 2px;
-                        Text {
-                            text: entry.name;
-                            font-size: Theme.body-strong.size;
-                            font-weight: Theme.body-strong.weight;
-                            color: Theme.text-primary;
-                            overflow: elide;
-                        }
-                        Text {
-                            text: entry.executable;
-                            font-size: Theme.caption.size;
-                            color: Theme.text-secondary;
-                            overflow: elide;
-                        }
+                        spacing: Theme.space-xxs;
+                        RowTitleText { text: entry.name; }
+                        RowDetailText { text: entry.executable; }
                         if entry.reason != "" : InlineError {
                             text: entry.reason;
                             kind: entry.action == ImportAction.reject ? MessageKind.error : MessageKind.info;
@@ -353,12 +284,14 @@ export component ProfilesPage inherits PageScaffold {
                     text: @tr("Import…");
                     clicked => { ProfilesState.import-profiles(); }
                 }
-                Rectangle { width: Theme.space-m; }
                 Button {
                     text: @tr("Export…");
                     enabled: ProfilesState.profiles.length > 0;
                     clicked => { ProfilesState.export-profiles(ProfilesState.export-include-paths); }
                 }
+            }
+            HorizontalLayout {
+                alignment: start;
                 CheckBox {
                     text: @tr("Include local executable paths in the export");
                     checked <=> ProfilesState.export-include-paths;
@@ -386,7 +319,9 @@ export component ProfilesPage inherits PageScaffold {
                 }
             }
             Rectangle {
-                height: min(ProfilesState.recent-apps.length * 54px + 8px, 224px);
+                // Rows plus their gaps and the list's padding; at most four rows.
+                height: min(ProfilesState.recent-apps.length, 4) * (Theme.list-row-height + Theme.space-xxs)
+                    + 2 * Theme.space-xs;
                 border-radius: Theme.radius-s;
                 border-width: 1px;
                 border-color: Theme.card-border;
@@ -395,7 +330,7 @@ export component ProfilesPage inherits PageScaffold {
                     horizontal-scrollbar-policy: ScrollBarPolicy.always-off;
                     VerticalLayout {
                         padding: Theme.space-xs;
-                        spacing: 2px;
+                        spacing: Theme.space-xxs;
                         for app[index] in ProfilesState.recent-apps : RecentAppItem {
                             app: app;
                             selected: index == ProfilesState.recent-selected-index;
@@ -416,7 +351,6 @@ export component ProfilesPage inherits PageScaffold {
 
             Card {
                 title: @tr("Game profiles");
-                content-padding: Theme.space-m;
                 content-spacing: Theme.space-xs;
                 min-width: 220px;
                 max-width: 300px;
@@ -446,17 +380,19 @@ export component ProfilesPage inherits PageScaffold {
                     // Header: identity, unsaved marker, overflow actions.
                     HorizontalLayout {
                         spacing: Theme.space-m;
-                        AppTile { monogram: ProfilesState.editor.monogram; size: 40px; }
+                        AppTile {
+                            property <bool> listed: root.has-selection && !ProfilesState.editor.is-new;
+                            monogram: ProfilesState.editor.monogram;
+                            icon: self.listed ? ProfilesState.profiles[ProfilesState.selected-index].icon : @image-url("");
+                            has-icon: self.listed && ProfilesState.profiles[ProfilesState.selected-index].has-icon;
+                            size: 40px;
+                        }
                         VerticalLayout {
                             horizontal-stretch: 1;
                             alignment: center;
-                            spacing: 2px;
-                            Text {
+                            spacing: Theme.space-xxs;
+                            CardTitleText {
                                 text: ProfilesState.editor.product-name == "" ? @tr("Choose a game executable") : ProfilesState.editor.product-name;
-                                font-size: Theme.body-large.size;
-                                font-weight: 600;
-                                color: Theme.text-primary;
-                                wrap: word-wrap;
                             }
                             CaptionText { text: ProfilesState.editor.publisher; }
                         }

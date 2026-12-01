@@ -1,0 +1,41 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+// A selectable row of a list (wheels, detected games, game profiles): one
+// set of states for every list in the app. Rest is transparent, hover and
+// pressed are subtle fills, the selected row is filled and has an accent
+// pill on its left edge (so selection does not rely on colour alone).
+// The content is the children; the row is at least Theme.list-row-height.
+
+import { Theme, Easing } from "../theme.slint";
+import { Pressable } from "interaction.slint";
+
+export component ListRow inherits Pressable {
+    in property <bool> selected;
+    in property <string> label;
+
+    min-height: Theme.list-row-height;
+    border-radius: Theme.radius-s;
+    background: root.pressed ? Theme.subtle-fill-pressed
+        : root.selected ? (root.hovered ? Theme.subtle-fill-pressed : Theme.subtle-fill)
+        : root.hovered ? Theme.subtle-fill : transparent;
+    animate background { duration: Theme.motion-fast; easing: Easing.standard; }
+    border-width: Theme.high-contrast && root.selected ? 1px : 0px;
+    border-color: Theme.text-primary;
+    accessible-role: list-item;
+    accessible-label: root.label;
+    accessible-item-selectable: true;
+    accessible-item-selected: root.selected;
+    accessible-checked: root.selected;
+
+    Rectangle {
+        x: 0;
+        y: (parent.height - self.height) / 2;
+        width: Theme.pill-width;
+        height: root.selected ? Theme.pill-height : 0px;
+        border-radius: self.width / 2;
+        background: Theme.accent;
+        animate height { duration: Theme.motion-normal; easing: Easing.standard; }
+    }
+
+    @children
+}

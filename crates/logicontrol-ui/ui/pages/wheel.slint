@@ -6,40 +6,21 @@ import { AppState, WheelState, WheelRow, ContentState, MessageKind, TuningTarget
 import { PageScaffold } from "../components/page-scaffold.slint";
 import { PageHeader } from "../components/page-header.slint";
 import { Card } from "../components/card.slint";
-import { SettingRow, DetailLine } from "../components/setting-row.slint";
+import { SettingRow } from "../components/setting-row.slint";
 import { StatusBadge } from "../components/status-badge.slint";
 import { InfoBar } from "../components/info-bar.slint";
 import { EmptyState } from "../components/empty-state.slint";
 import { TuningEditor } from "../components/tuning-editor.slint";
-import { Icon, IconButton, SecondaryText, StrongText, Expander, Divider, KindGlyphs } from "../components/primitives.slint";
+import { Icon, IconButton, SecondaryText, StrongText, RowTitleText, RowDetailText, Expander, Divider, KindGlyphs } from "../components/primitives.slint";
+import { ListRow } from "../components/list-row.slint";
 import { LabelCell, ValueCell } from "../components/table.slint";
 
-component WheelListItem inherits Rectangle {
+component WheelListItem inherits ListRow {
     in property <WheelRow> wheel;
-    in property <bool> editing;
     callback activated;
 
-    min-height: 60px;
-    border-radius: Theme.radius-s;
-    background: editing ? Theme.subtle-fill : touch.has-hover ? Theme.subtle-fill-pressed : transparent;
-    animate background { duration: Theme.motion-fast; easing: Easing.standard; }
-    border-width: focus.has-focus ? 2px : (Theme.high-contrast && editing ? 1px : 0px);
-    border-color: Theme.text-primary;
-    accessible-role: list-item;
-    accessible-label: wheel.display-name + ", " + wheel.status-text;
-    accessible-checked: editing;
-    accessible-action-default => { root.activated(); }
-    forward-focus: focus;
-
-    Rectangle {
-        x: 0;
-        y: (parent.height - self.height) / 2;
-        width: 3px;
-        height: root.editing ? 20px : 0px;
-        border-radius: 1.5px;
-        background: Theme.accent;
-        animate height { duration: Theme.motion-normal; easing: Easing.standard; }
-    }
+    label: root.wheel.display-name + ", " + root.wheel.status-text;
+    clicked => { root.activated(); }
 
     HorizontalLayout {
         padding-left: Theme.space-m;
@@ -54,20 +35,9 @@ component WheelListItem inherits Rectangle {
         VerticalLayout {
             horizontal-stretch: 1;
             alignment: center;
-            spacing: 2px;
-            Text {
-                text: root.wheel.display-name;
-                font-size: Theme.body-strong.size;
-                font-weight: Theme.body-strong.weight;
-                color: Theme.text-primary;
-                overflow: elide;
-            }
-            Text {
-                text: root.wheel.status-text;
-                font-size: Theme.caption.size;
-                color: Theme.text-secondary;
-                overflow: elide;
-            }
+            spacing: Theme.space-xxs;
+            RowTitleText { text: root.wheel.display-name; }
+            RowDetailText { text: root.wheel.status-text; }
         }
         HorizontalLayout {
             spacing: Theme.space-xs;
@@ -81,26 +51,12 @@ component WheelListItem inherits Rectangle {
             }
             VerticalLayout {
                 alignment: center;
-                if root.editing : StatusBadge {
+                if root.selected : StatusBadge {
                     kind: MessageKind.info;
                     glyph: Icons.edit;
                     text: @tr("Editing");
                 }
             }
-        }
-    }
-
-    touch := TouchArea {
-        clicked => { root.activated(); }
-    }
-    focus := FocusScope {
-        focus-on-click: false;
-        key-pressed(event) => {
-            if event.text == " " || event.text == Key.Return {
-                root.activated();
-                return accept;
-            }
-            reject
         }
     }
 }
@@ -144,11 +100,10 @@ export component WheelPage inherits PageScaffold {
         Card {
             title: @tr("Wheels");
             description: @tr("Select a wheel to edit it. Editing a wheel does not make it the active one.");
-            content-padding: Theme.space-l;
             content-spacing: Theme.space-xs;
             for wheel[index] in WheelState.wheels : WheelListItem {
                 wheel: wheel;
-                editing: index == WheelState.edited-index;
+                selected: index == WheelState.edited-index;
                 activated => { WheelState.edit-wheel(wheel.key); }
             }
         }
@@ -167,9 +122,10 @@ export component WheelPage inherits PageScaffold {
                 glyph: Icons.pin;
                 title: WheelState.edited-is-active ? @tr("This is the active wheel") : @tr("This wheel is not active");
                 description: WheelState.selection-automatic ? @tr("Automatic selection: LogiControl drives the first ready supported wheel.") : @tr("Manual selection: LogiControl drives only the wheel you chose.");
+                // Already driven by automatic selection: choosing it pins it.
                 Button {
-                    text: @tr("Use this wheel");
-                    primary: true;
+                    text: WheelState.edited-is-active && WheelState.selection-automatic ? @tr("Always use this wheel") : @tr("Use this wheel");
+                    primary: !WheelState.edited-is-active;
                     enabled: root.edited.connected && !(WheelState.edited-is-active && !WheelState.selection-automatic) && !root.edited.identity-conflict;
                     clicked => { WheelState.use-this-wheel(root.edited.key); }
                 }

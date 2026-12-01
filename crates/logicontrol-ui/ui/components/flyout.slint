@@ -23,7 +23,8 @@
 
 import { ScrollView } from "std-widgets.slint";
 import { Theme, Icons, Easing } from "../theme.slint";
-import { Icon } from "primitives.slint";
+import { Icon, IconButton } from "primitives.slint";
+import { KeyFocus, FocusRing } from "interaction.slint";
 
 // The flyout surface: solid background, 1 px border, rounded corners, shadow.
 export component FlyoutSurface inherits Rectangle {
@@ -34,13 +35,6 @@ export component FlyoutSurface inherits Rectangle {
     drop-shadow-blur: 16px;
     drop-shadow-offset-y: 4px;
     drop-shadow-color: Theme.flyout-shadow;
-}
-
-// Keyboard focus ring drawn over a control (WinUI focus visual).
-component FocusRing inherits Rectangle {
-    border-width: 2px;
-    border-color: Theme.text-primary;
-    background: transparent;
 }
 
 // One entry of a MenuButton's menu.
@@ -64,14 +58,13 @@ component MenuRow inherits Rectangle {
     property <color> foreground: !root.action.enabled ? Theme.text-disabled
         : root.action.destructive ? Theme.critical : Theme.text-primary;
 
-    height: 36px;
+    height: Theme.item-height;
     border-radius: Theme.radius-s;
     background: !root.action.enabled ? transparent
         : touch.pressed ? Theme.subtle-fill-pressed
         : (touch.has-hover || root.current) ? Theme.subtle-fill : transparent;
     animate background { duration: Theme.motion-fast; easing: Easing.standard; }
-    border-width: (root.current && root.keyboard) ? 2px
-        : (Theme.high-contrast && (touch.has-hover || root.current)) ? 1px : 0px;
+    border-width: Theme.high-contrast && (touch.has-hover || root.current) ? 1px : 0px;
     border-color: Theme.text-primary;
     accessible-role: button;
     accessible-label: root.action.label;
@@ -106,6 +99,8 @@ component MenuRow inherits Rectangle {
             if self.has-hover { root.hovered(); }
         }
     }
+
+    if root.current && root.keyboard : focus-ring := FocusRing { radius: root.border-radius; }
 }
 
 // A square glyph button that opens a menu of actions right-aligned under it.
@@ -114,57 +109,35 @@ export component MenuButton inherits Rectangle {
     in property <string> glyph: Icons.more;
     in property <string> label;
     in property <bool> enabled: true;
-    in property <length> size: 32px;
+    in property <length> size: Theme.icon-button-size;
     in property <[MenuAction]> actions;
     in property <length> menu-width: 240px;
     callback activated(index: int);
     out property <bool> open: popup.is-open;
 
-    property <length> row-height: 36px;
-    property <length> row-gap: 2px;
+    property <length> row-height: Theme.item-height;
+    property <length> row-gap: Theme.space-xxs;
     property <length> menu-padding: Theme.space-xs;
 
     width: root.size;
     height: root.size;
 
-    // The glyph button (same look as IconButton, plus the open state).
-    glyph-button := Rectangle {
-        border-radius: Theme.radius-s;
-        background: !root.enabled ? transparent
-            : touch.pressed ? Theme.subtle-fill-pressed
-            : (touch.has-hover || focus.has-focus || root.open) ? Theme.subtle-fill : transparent;
-        animate background { duration: Theme.motion-fast; easing: Easing.standard; }
-        border-width: focus.has-focus ? 2px : 0px;
-        border-color: Theme.text-primary;
-        accessible-role: button;
-        accessible-label: root.label;
-        accessible-enabled: root.enabled;
+    IconButton {
+        glyph: root.glyph;
+        label: root.label;
+        size: root.size;
+        enabled: root.enabled;
+        active: root.open;
         accessible-expandable: true;
         accessible-expanded: root.open;
-        accessible-action-default => { if root.enabled { popup.show(); } }
         accessible-action-expand => { if root.enabled { popup.show(); } }
-
-        Icon {
-            glyph: root.glyph;
-            size: 16px;
-            color: root.enabled ? Theme.text-primary : Theme.text-disabled;
-        }
-
-        touch := TouchArea {
-            enabled: root.enabled;
-            clicked => { popup.show(); }
-        }
-
-        focus := FocusScope {
-            enabled: root.enabled;
-            focus-on-click: false;
-            key-pressed(event) => {
-                if event.text == " " || event.text == Key.Return || event.text == Key.DownArrow {
-                    popup.show();
-                    return accept;
-                }
-                reject
+        clicked => { popup.show(); }
+        key-pressed(event) => {
+            if event.text == Key.DownArrow {
+                popup.show();
+                return accept;
             }
+            reject
         }
     }
 
@@ -248,13 +221,12 @@ component OptionRow inherits Rectangle {
     callback activated;
     callback hovered;
 
-    height: 36px;
+    height: Theme.item-height;
     border-radius: Theme.radius-s;
     background: touch.pressed ? Theme.subtle-fill-pressed
         : (touch.has-hover || root.selected) ? Theme.subtle-fill : transparent;
     animate background { duration: Theme.motion-fast; easing: Easing.standard; }
-    border-width: (root.current && root.keyboard) ? 2px
-        : (Theme.high-contrast && (touch.has-hover || root.selected)) ? 1px : 0px;
+    border-width: Theme.high-contrast && (touch.has-hover || root.selected) ? 1px : 0px;
     border-color: Theme.text-primary;
     accessible-role: list-item;
     accessible-label: root.text;
@@ -266,9 +238,9 @@ component OptionRow inherits Rectangle {
     Rectangle {
         x: 0;
         y: (parent.height - self.height) / 2;
-        width: 3px;
-        height: root.selected ? 16px : 0px;
-        border-radius: 1.5px;
+        width: Theme.pill-width;
+        height: root.selected ? Theme.pill-height : 0px;
+        border-radius: self.width / 2;
         background: Theme.accent;
     }
     Text {
@@ -288,6 +260,8 @@ component OptionRow inherits Rectangle {
             if self.has-hover { root.hovered(); }
         }
     }
+
+    if root.current && root.keyboard : focus-ring := FocusRing { radius: root.border-radius; }
 }
 
 // Drop-down selector (WinUI ComboBox, closed look and list), driven by Rust:
@@ -303,13 +277,11 @@ export component Dropdown inherits Rectangle {
     callback selected(index: int);
     out property <bool> open: popup.is-open;
 
-    property <length> item-height: 36px;
+    property <length> item-height: Theme.item-height;
     property <length> list-padding: Theme.space-xs;
     property <int> visible-items: min(8, max(1, root.model.length));
     property <string> current-text: root.current-index >= 0 && root.current-index < root.model.length
         ? root.model[root.current-index] : "";
-    // Focus came from the keyboard: only then is the focus ring drawn.
-    property <bool> focus-visible;
 
     min-width: 160px;
     min-height: Theme.control-height;
@@ -370,21 +342,8 @@ export component Dropdown inherits Rectangle {
         }
     }
 
-    focus := FocusScope {
+    focus := KeyFocus {
         enabled: root.enabled;
-        focus-on-click: false;
-        focus-gained(reason) => {
-            if reason == FocusReason.tab-navigation {
-                root.focus-visible = true;
-            } else if reason != FocusReason.popup-activation && reason != FocusReason.window-activation {
-                root.focus-visible = false;
-            }
-        }
-        focus-lost(reason) => {
-            if reason != FocusReason.popup-activation && reason != FocusReason.window-activation {
-                root.focus-visible = false;
-            }
-        }
         key-pressed(event) => {
             if event.text == " " || event.text == Key.Return || event.text == Key.DownArrow || event.text == Key.UpArrow {
                 root.show-list();
@@ -394,8 +353,8 @@ export component Dropdown inherits Rectangle {
         }
     }
 
-    if focus.has-focus && root.focus-visible : focus-ring := FocusRing {
-        border-radius: root.border-radius;
+    if focus.ring : focus-ring := FocusRing {
+        radius: root.border-radius;
     }
 
     popup := PopupWindow {

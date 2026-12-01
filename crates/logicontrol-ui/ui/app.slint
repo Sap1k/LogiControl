@@ -5,7 +5,7 @@
 // the interface documentation there); this file only arranges the chrome.
 
 import { Button } from "std-widgets.slint";
-import { Theme, Icons } from "theme.slint";
+import { Theme, Icons, Easing } from "theme.slint";
 import {
     AppState, OverviewState, WheelState, ProfilesState, InputTestState,
     DiagnosticsState, SettingsState, TuningActions, Helpers,
@@ -20,7 +20,9 @@ import {
 import { AppTray } from "tray.slint";
 import { NavRail } from "components/nav-rail.slint";
 import { InfoBar } from "components/info-bar.slint";
-import { ConfirmDialog } from "components/confirm-dialog.slint";
+import { ConfirmDialog, ExitLatch } from "components/confirm-dialog.slint";
+import { Tooltips } from "components/interaction.slint";
+import { FlyoutSurface } from "components/flyout.slint";
 import { ProviderDetailsDialog } from "components/provider-details.slint";
 import { Icon, DangerButton, KindGlyphs } from "components/primitives.slint";
 import { OverviewPage } from "pages/overview.slint";
@@ -63,7 +65,7 @@ component HeaderBar inherits Rectangle {
         VerticalLayout {
             horizontal-stretch: 1;
             alignment: center;
-            spacing: 2px;
+            spacing: Theme.space-xxs;
             Text {
                 text: AppState.status-text;
                 font-size: Theme.body-strong.size;
@@ -159,8 +161,10 @@ export component MainWindow inherits Window {
     Rectangle {
             x: nav.width;
             y: 0;
-            width: parent.width - nav.width;
-            height: parent.height;
+            // One pixel wider and taller than the window: only the top and
+            // left borders (next to the rail) show.
+            width: parent.width - nav.width + 1px;
+            height: parent.height + 1px;
             background: Theme.content-background;
             border-top-left-radius: Theme.radius-m;
             border-width: 1px;
@@ -170,10 +174,12 @@ export component MainWindow inherits Window {
             VerticalLayout {
                 HeaderBar { }
 
-                if AppState.messages.length > 0 : VerticalLayout {
+                if AppState.messages.length > 0 : HorizontalLayout {
                     padding-left: Theme.page-padding;
                     padding-right: Theme.page-padding;
                     padding-top: Theme.space-m;
+                    VerticalLayout {
+                    max-width: Theme.content-max-width;
                     spacing: Theme.space-s;
                     for message in AppState.messages : InfoBar {
                         kind: message.kind;
@@ -182,6 +188,7 @@ export component MainWindow inherits Window {
                         action-label: message.action-label;
                         dismissed => { AppState.dismiss-message(message.key); }
                         action => { AppState.message-action(message.key); }
+                    }
                     }
                 }
 
@@ -197,22 +204,68 @@ export component MainWindow inherits Window {
             }
     }
 
-    if ProfilesState.import-preview.open : ImportPreviewDialog { }
+    // Dialogs stay alive for their exit animation after Rust closes them
+    // (ExitLatch). The confirmation keeps showing the request it was opened
+    // for while it fades out, instead of the empty one Rust leaves behind.
+    import-latch := ExitLatch { open: ProfilesState.import-preview.open; }
+    if import-latch.alive : ImportPreviewDialog {
+        open: ProfilesState.import-preview.open;
+    }
 
-    if ProviderState.details-open : ProviderDetailsDialog { }
+    details-latch := ExitLatch { open: ProviderState.details-open; }
+    if details-latch.alive : ProviderDetailsDialog {
+        open: ProviderState.details-open;
+    }
 
-    if AppState.confirm.open : ConfirmDialog {
-        title: AppState.confirm.title;
-        message: AppState.confirm.message;
-        details: AppState.confirm.details;
+    property <ConfirmRequest> confirm-live: AppState.confirm;
+    property <ConfirmRequest> confirm-shown: AppState.confirm;
+    changed confirm-live => {
+        if root.confirm-live.open { root.confirm-shown = root.confirm-live; }
+    }
+    confirm-latch := ExitLatch { open: AppState.confirm.open; }
+    if confirm-latch.alive : ConfirmDialog {
+        open: AppState.confirm.open;
+        title: root.confirm-shown.title;
+        message: root.confirm-shown.message;
+        details: root.confirm-shown.details;
         details-expanded <=> AppState.confirm-details-expanded;
         details-toggled(e) => { AppState.confirm-details-expanded-changed(e); }
-        accept-label: AppState.confirm.accept-label;
-        cancel-label: AppState.confirm.cancel-label;
-        alternate-label: AppState.confirm.alternate-label;
-        destructive: AppState.confirm.destructive;
-        accepted => { AppState.confirm-accepted(AppState.confirm.token); }
-        alternate => { AppState.confirm-alternate(AppState.confirm.token); }
-        cancelled => { AppState.confirm-cancelled(AppState.confirm.token); }
+        accept-label: root.confirm-shown.accept-label;
+        cancel-label: root.confirm-shown.cancel-label;
+        alternate-label: root.confirm-shown.alternate-label;
+        destructive: root.confirm-shown.destructive;
+        accepted => { AppState.confirm-accepted(root.confirm-shown.token); }
+        alternate => { AppState.confirm-alternate(root.confirm-shown.token); }
+        cancelled => { AppState.confirm-cancelled(root.confirm-shown.token); }
+    }
+
+    // The tooltip: below its control, or above it at the bottom of the
+    // window; never outside the window. It fades in.
+    if Tooltips.shown : FlyoutSurface {
+        property <length> gap: Theme.space-xs;
+        property <length> below: Tooltips.anchor-y + Tooltips.anchor-height + self.gap;
+        property <float> entrance: 0;
+        animate entrance { duration: Theme.motion-fast; easing: Easing.entrance; }
+        init => { self.entrance = 1; }
+        opacity: self.entrance;
+        width: min(tip.preferred-width + 2 * Theme.space-s, 320px);
+        height: tip.preferred-height + 2 * Theme.space-xs + 2px;
+        x: max(Theme.space-xs, min(root.width - self.width - Theme.space-xs,
+            Tooltips.anchor-x + (Tooltips.anchor-width - self.width) / 2));
+        y: self.below + self.height <= root.height ? self.below : Tooltips.anchor-y - self.height - self.gap;
+        border-radius: Theme.radius-s;
+        drop-shadow-blur: 8px;
+        drop-shadow-offset-y: 2px;
+        accessible-role: none;
+        tip := Text {
+            x: Theme.space-s;
+            width: parent.width - 2 * Theme.space-s;
+            text: Tooltips.text;
+            font-size: Theme.caption.size;
+            color: Theme.text-primary;
+            wrap: word-wrap;
+            vertical-alignment: center;
+            accessible-role: none;
+        }
     }
 }

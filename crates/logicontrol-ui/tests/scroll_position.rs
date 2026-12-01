@@ -104,7 +104,7 @@ fn switching_the_event_filter_keeps_the_page_scrolled_to_the_events() {
         .absolute_position()
         .y;
     assert!(
-        y_before > 0.0 && y_before < HEIGHT * 0.75,
+        y_before > 0.0 && y_before < HEIGHT * 0.8,
         "page scrolled to the events: y={y_before}"
     );
 

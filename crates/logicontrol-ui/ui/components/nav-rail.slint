@@ -18,6 +18,7 @@
 import { Theme, Icons, Easing } from "../theme.slint";
 import { Page } from "../state.slint";
 import { Icon, IconButton } from "primitives.slint";
+import { Pressable } from "interaction.slint";
 
 export struct NavItem {
     page: Page,
@@ -39,7 +40,7 @@ global NavMetrics {
     out property <length> label-width: Theme.nav-width - 2 * inset - label-x - Theme.space-m;
 }
 
-component NavButton inherits Rectangle {
+component NavButton inherits Pressable {
     in property <NavItem> item;
     in property <bool> selected;
     // 0 = compact (icon only), 1 = full; animated by the rail.
@@ -49,15 +50,16 @@ component NavButton inherits Rectangle {
     height: 40px;
     border-radius: Theme.radius-s;
     clip: true;
-    background: touch.pressed ? Theme.subtle-fill-pressed : (selected || touch.has-hover) ? Theme.subtle-fill : transparent;
+    background: root.pressed ? Theme.subtle-fill-pressed
+        : (root.selected || root.hovered) ? Theme.subtle-fill : transparent;
     animate background { duration: Theme.motion-fast; easing: Easing.standard; }
-    border-width: focus.has-focus ? 2px : (Theme.high-contrast && selected ? 1px : 0px);
+    border-width: Theme.high-contrast && root.selected ? 1px : 0px;
     border-color: Theme.text-primary;
     accessible-role: tab;
-    accessible-label: item.label;
-    accessible-checked: selected;
-    accessible-action-default => { root.activated(); }
-    forward-focus: focus;
+    accessible-label: root.item.label;
+    accessible-checked: root.selected;
+    tooltip: root.expansion < 0.5 ? root.item.label : "";
+    clicked => { root.activated(); }
 
     // The selection indicator is drawn once by NavRail, so it can move
     // between items.
@@ -78,28 +80,12 @@ component NavButton inherits Rectangle {
         height: root.height;
         text: root.item.label;
         font-size: Theme.body.size;
-        font-weight: root.selected ? 600 : 400;
         color: Theme.text-primary;
         vertical-alignment: center;
         overflow: elide;
         opacity: root.expansion;
         visible: root.expansion > 0;
         accessible-role: none;
-    }
-
-    touch := TouchArea {
-        clicked => { root.activated(); }
-    }
-
-    focus := FocusScope {
-        focus-on-click: false;
-        key-pressed(event) => {
-            if event.text == " " || event.text == Key.Return {
-                root.activated();
-                return accept;
-            }
-            reject
-        }
     }
 }
 
@@ -149,7 +135,7 @@ export component NavRail inherits Rectangle {
     property <length> header-height: 48px;
     property <length> item-height: 40px;
     property <length> item-gap: Theme.space-xxs;
-    property <length> pill-height: 16px;
+    property <length> pill-height: Theme.pill-height;
     property <length> menu-button-size: 36px;
 
     pure function page-index(page: Page) -> int {
@@ -192,8 +178,8 @@ export component NavRail inherits Rectangle {
                 width: NavMetrics.label-width;
                 height: root.menu-button-size;
                 text: root.app-title;
-                font-size: Theme.body.size;
-                font-weight: 600;
+                font-size: Theme.body-strong.size;
+                font-weight: Theme.body-strong.weight;
                 color: Theme.text-primary;
                 vertical-alignment: center;
                 overflow: elide;
@@ -240,9 +226,9 @@ export component NavRail inherits Rectangle {
     Rectangle {
         x: NavMetrics.inset;
         y: root.selected-top + (root.item-height - root.pill-height) / 2;
-        width: 3px;
+        width: Theme.pill-width;
         height: root.pill-height;
-        border-radius: 1.5px;
+        border-radius: self.width / 2;
         background: Theme.accent;
         animate y { duration: Theme.motion-normal; easing: Easing.standard; }
     }

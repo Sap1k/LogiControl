@@ -29,6 +29,14 @@
 //     something is running.
 //   * Safety controls (hold-to-run buttons, Emergency stop) never animate
 //     their pressed state: their feedback must be instant.
+//
+// STATE RULES
+//   * A state change (hover, pressed, selected, focused) may change a fill,
+//     a colour, an underline or a fixed-size indicator. It never changes
+//     font weight, adds or removes a glyph, or changes padding: nothing
+//     around a control may move when its state changes.
+//   * The focus ring (components/interaction.slint) appears only for
+//     keyboard focus. A click never leaves an outline behind.
 
 import { Palette } from "std-widgets.slint";
 
@@ -84,7 +92,17 @@ export global Theme {
     out property <length> nav-width: 240px;
     out property <length> nav-width-compact: 64px;
     out property <length> control-height: 32px;
+    // Glyph-only buttons: standard and compact (inside fields and tables).
+    out property <length> icon-button-size: 32px;
+    out property <length> icon-button-size-small: 28px;
+    // Rows of menus and drop-down lists.
+    out property <length> item-height: 36px;
+    // Rows of selectable lists with a two-line label (wheels, games, profiles).
+    out property <length> list-row-height: 52px;
     out property <length> row-min-height: 48px;
+    // Selection pill on selected list rows and the navigation rail.
+    out property <length> pill-width: 3px;
+    out property <length> pill-height: 16px;
     out property <length> content-max-width: 1040px;
 
     // ---- Type ramp (Windows 11) -----------------------------------------------
@@ -96,6 +114,9 @@ export global Theme {
     out property <TypeStyle> body: { size: 14px, weight: 400 };
     out property <TypeStyle> body-strong: { size: 14px, weight: 600 };
     out property <TypeStyle> body-large: { size: 18px, weight: 400 };
+    // Card headings and other emphasised large text.
+    out property <TypeStyle> card-title: { size: 18px, weight: 600 };
+    out property <TypeStyle> caption-strong: { size: 12px, weight: 600 };
     out property <TypeStyle> subtitle: { size: 20px, weight: 600 };
     out property <TypeStyle> title: { size: 28px, weight: 600 };
     out property <TypeStyle> display: { size: 40px, weight: 600 };
@@ -124,6 +145,13 @@ export global Theme {
     out property <color> control-fill-hover: high-contrast ? window-background : (dark ? #ffffff15 : #f9f9f980);
     out property <color> control-fill-pressed: high-contrast ? window-background : (dark ? #ffffff08 : #f9f9f94d);
     out property <color> control-border: high-contrast ? text-primary : (dark ? #ffffff17 : #0000001f);
+    // Track of the segmented control (WinUI ControlAltFillColorSecondary).
+    out property <color> segmented-background: high-contrast ? window-background : (dark ? #0000001a : #00000006);
+    // Keyboard focus visual: 2 px outer and 1 px inner stroke (WinUI
+    // FocusStrokeColorOuter / Inner).
+    out property <color> focus-outer: high-contrast ? text-primary : (dark ? #ffffff : #000000e4);
+    out property <color> focus-inner: high-contrast ? window-background : (dark ? #000000b3 : #ffffffb3);
+    out property <color> dialog-shadow: dark ? #00000080 : #00000040;
 
     // ---- Text -----------------------------------------------------------------
     out property <color> text-primary: high-contrast ? (dark ? #ffffff : #000000) : (dark ? #ffffff : #1a1a1a);
@@ -157,6 +185,8 @@ export global Easing {
     out property <easing> entrance: cubic-bezier(0.1, 0.9, 0.2, 1.0);
     // Fluent "standard": state changes (hover, selection, expanders).
     out property <easing> standard: cubic-bezier(0.8, 0.0, 0.2, 1.0);
+    // Fluent "accelerate": exits (closing dialogs, dismissed info bars).
+    out property <easing> exit: cubic-bezier(0.7, 0.0, 1.0, 0.5);
 }
 
 // Glyphs from Segoe Fluent Icons (shipped with Windows 11). Kept in one place
@@ -203,4 +233,6 @@ export global Icons {
     out property <string> pin: "\u{E718}";
     out property <string> edit: "\u{E70F}";
     out property <string> dot: "\u{E915}";
+    out property <string> palette: "\u{E790}";
+    out property <string> power: "\u{E7E8}";
 }

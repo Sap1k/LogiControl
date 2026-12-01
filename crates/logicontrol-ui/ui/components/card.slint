@@ -4,7 +4,7 @@
 // (title, description) and content below.
 
 import { Theme } from "../theme.slint";
-import { SubtitleText, SecondaryText } from "primitives.slint";
+import { CardTitleText, SecondaryText } from "primitives.slint";
 
 export component Card inherits Rectangle {
     in property <string> title;
@@ -22,32 +22,12 @@ export component Card inherits Rectangle {
         spacing: root.content-spacing;
         if root.title != "" : VerticalLayout {
             spacing: Theme.space-xs;
-            Text {
+            CardTitleText {
                 text: root.title;
-                font-size: Theme.body-large.size;
-                font-weight: 600;
-                color: Theme.text-primary;
-                wrap: word-wrap;
                 accessible-role: AccessibleRole.text;
             }
             if root.description != "" : SecondaryText { text: root.description; }
         }
         @children
     }
-}
-
-// Heading for a group of cards ("Wheel default", "Technical details").
-export component SectionHeader inherits VerticalLayout {
-    in property <string> title;
-    in property <string> description;
-    spacing: Theme.space-xs;
-    padding-top: Theme.space-s;
-    Text {
-        text: root.title;
-        font-size: Theme.body-strong.size;
-        font-weight: Theme.body-strong.weight;
-        color: Theme.text-primary;
-        wrap: word-wrap;
-    }
-    if root.description != "" : SecondaryText { text: root.description; }
 }

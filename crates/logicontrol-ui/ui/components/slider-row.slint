@@ -64,7 +64,7 @@ export component SliderRow inherits VerticalLayout {
     }
 
     if root.label != "" || root.description != "" : VerticalLayout {
-        spacing: 2px;
+        spacing: Theme.space-xxs;
         if root.label != "" : StrongText {
             text: root.label;
             color: root.enabled ? Theme.text-primary : Theme.text-disabled;

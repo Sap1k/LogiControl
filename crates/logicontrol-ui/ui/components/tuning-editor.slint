@@ -54,7 +54,7 @@ export component TuningEditor inherits VerticalLayout {
     if root.discrete : VerticalLayout {
         spacing: Theme.space-s;
         VerticalLayout {
-            spacing: 2px;
+            spacing: Theme.space-xxs;
             StrongText {
                 text: @tr("Steering range");
                 color: root.editable ? Theme.text-primary : Theme.text-disabled;

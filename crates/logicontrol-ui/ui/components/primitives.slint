@@ -1,44 +1,63 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// Small building blocks shared by the other components: icon glyphs, text
-// styles, subtle icon buttons, the danger button, an expander and links.
+// Small building blocks shared by the other components: icons, text styles,
+// glyph buttons, the danger button, an expander and links. Everything
+// clickable here is a `Pressable` (interaction.slint), so it shows the focus
+// ring only for keyboard focus and never moves when its state changes.
 
 import { Spinner } from "std-widgets.slint";
 import { Theme, Icons, Easing } from "../theme.slint";
 import { MessageKind } from "../state.slint";
+import { Pressable } from "interaction.slint";
 
 // Steering wheel drawn as a vector (Segoe Fluent Icons has none; its "car"
-// glyph is not a wheel): outer rim, filled hub, three spokes at 9, 3 and
-// 6 o'clock. Strokes scale with the size, about 1.2 px at 16 px like the
-// Fluent glyphs, so it sits with them at 16, 20, 32 and 40 px.
+// glyph is not a wheel): rim, hub ring, and spokes at 9, 3 and 6 o'clock.
+//
+// Drawn to match the Fluent line icons it sits with: a 1 px stroke up to
+// 24 px (1/16 of the size above that) and round caps. The view box is the
+// icon's own size, so coordinates are logical pixels, and the centre sits on
+// a pixel centre: the horizontal and vertical spokes then cover exactly one
+// pixel row and column instead of blurring across two.
 component SteeringWheelIcon {
     in property <length> size: 16px;
     in property <brush> color: Theme.text-primary;
-    property <length> stroke: max(1px, root.size * 0.075);
+
+    property <float> s: root.size / 1px;
+    property <float> stroke: root.s <= 24 ? 1 : root.s / 16;
+    property <float> c: round(root.s / 2 - root.stroke / 2) + root.stroke / 2;
+    property <float> rim: root.s * 6.5 / 16;
+    property <float> hub: root.s * 2.5 / 16;
+
     width: root.size;
     height: root.size;
 
-    // Rim and spokes. Both paths share the 24-unit view box and the stroke
-    // width, so Slint fits them identically.
     Path {
-        width: root.size;
-        height: root.size;
-        viewbox-width: 24;
-        viewbox-height: 24;
+        width: 100%;
+        height: 100%;
+        viewbox-width: root.s;
+        viewbox-height: root.s;
         stroke: root.color;
-        stroke-width: root.stroke;
-        commands: "M 2 12 A 10 10 0 1 1 22 12 A 10 10 0 1 1 2 12 Z M 2 12 L 9.75 12 M 14.25 12 L 22 12 M 12 14.25 L 12 22";
-    }
-    // Hub.
-    Path {
-        width: root.size;
-        height: root.size;
-        viewbox-width: 24;
-        viewbox-height: 24;
-        fill: root.color;
-        stroke: root.color;
-        stroke-width: root.stroke;
-        commands: "M 9.75 12 A 2.25 2.25 0 1 1 14.25 12 A 2.25 2.25 0 1 1 9.75 12 Z";
+        stroke-width: root.stroke * 1px;
+        stroke-line-cap: round;
+        fill: transparent;
+
+        // Rim.
+        MoveTo { x: root.c - root.rim; y: root.c; }
+        ArcTo { x: root.c + root.rim; y: root.c; radius-x: root.rim; radius-y: root.rim; sweep: true; }
+        ArcTo { x: root.c - root.rim; y: root.c; radius-x: root.rim; radius-y: root.rim; sweep: true; }
+        Close { }
+        // Hub.
+        MoveTo { x: root.c - root.hub; y: root.c; }
+        ArcTo { x: root.c + root.hub; y: root.c; radius-x: root.hub; radius-y: root.hub; sweep: true; }
+        ArcTo { x: root.c - root.hub; y: root.c; radius-x: root.hub; radius-y: root.hub; sweep: true; }
+        Close { }
+        // Spokes, from the rim to the hub.
+        MoveTo { x: root.c - root.rim; y: root.c; }
+        LineTo { x: root.c - root.hub; y: root.c; }
+        MoveTo { x: root.c + root.hub; y: root.c; }
+        LineTo { x: root.c + root.rim; y: root.c; }
+        MoveTo { x: root.c; y: root.c + root.hub; }
+        LineTo { x: root.c; y: root.c + root.rim; }
     }
 }
 
@@ -71,12 +90,15 @@ export component Icon {
         color: root.color;
         x: root.horizontal-alignment == TextHorizontalAlignment.left ? 0
             : root.horizontal-alignment == TextHorizontalAlignment.right ? parent.width - self.width
-            : (parent.width - self.width) / 2;
+            : round((parent.width - self.width) / 2 / 1px) * 1px;
         y: root.vertical-alignment == TextVerticalAlignment.top ? 0
             : root.vertical-alignment == TextVerticalAlignment.bottom ? parent.height - self.height
-            : (parent.height - self.height) / 2;
+            : round((parent.height - self.height) / 2 / 1px) * 1px;
     }
 }
+
+// ---- Text styles ------------------------------------------------------------
+// Pages and components use these instead of raw font sizes and weights.
 
 export component BodyText inherits Text {
     font-size: Theme.body.size;
@@ -100,6 +122,13 @@ export component CaptionText inherits Text {
     vertical-alignment: center;
 }
 
+export component CaptionStrongText inherits Text {
+    font-size: Theme.caption-strong.size;
+    font-weight: Theme.caption-strong.weight;
+    color: Theme.text-primary;
+    vertical-alignment: center;
+}
+
 export component StrongText inherits Text {
     font-size: Theme.body-strong.size;
     font-weight: Theme.body-strong.weight;
@@ -108,11 +137,51 @@ export component StrongText inherits Text {
     vertical-alignment: center;
 }
 
+// Single-line name in a list row (wheel, game, profile): elided, not wrapped.
+export component RowTitleText inherits Text {
+    font-size: Theme.body-strong.size;
+    font-weight: Theme.body-strong.weight;
+    color: Theme.text-primary;
+    vertical-alignment: center;
+    overflow: elide;
+}
+
+// Single-line secondary line of a list row.
+export component RowDetailText inherits Text {
+    font-size: Theme.caption.size;
+    color: Theme.text-secondary;
+    vertical-alignment: center;
+    overflow: elide;
+}
+
+export component CardTitleText inherits Text {
+    font-size: Theme.card-title.size;
+    font-weight: Theme.card-title.weight;
+    color: Theme.text-primary;
+    wrap: word-wrap;
+}
+
 export component SubtitleText inherits Text {
     font-size: Theme.subtitle.size;
     font-weight: Theme.subtitle.weight;
     color: Theme.text-primary;
     wrap: word-wrap;
+}
+
+// Technical values (device paths, raw numbers, log lines).
+export component MonoText inherits Text {
+    font-family: Theme.mono-font;
+    font-size: Theme.caption.size;
+    color: Theme.text-primary;
+}
+
+// Heading of a section inside a card or dialog.
+export component SectionTitle inherits Text {
+    font-size: Theme.body-strong.size;
+    font-weight: Theme.body-strong.weight;
+    color: Theme.text-primary;
+    wrap: word-wrap;
+    accessible-role: AccessibleRole.text;
 }
 
 // Icon glyph for a message kind (paired with text everywhere it is used).
@@ -137,73 +206,53 @@ export global KindGlyphs {
     }
 }
 
-// A square, borderless button with a glyph (copy, close, more...).
-export component IconButton inherits Rectangle {
+// ---- Buttons ----------------------------------------------------------------
+
+// A square, borderless button with a glyph (copy, close, more...). `label`
+// is its accessible name and its tooltip.
+export component IconButton inherits Pressable {
     in property <string> glyph;
     in property <string> label;
-    in property <bool> enabled: true;
-    in property <length> size: 32px;
+    in property <length> size: Theme.icon-button-size;
     in property <length> glyph-size: 16px;
-    callback clicked;
+    // Drawn as hovered while the flyout it opens is showing.
+    in property <bool> active;
 
-    width: size;
-    height: size;
+    width: root.size;
+    height: root.size;
     border-radius: Theme.radius-s;
-    background: !enabled ? transparent : touch.pressed ? Theme.subtle-fill-pressed : touch.has-hover || focus.has-focus ? Theme.subtle-fill : transparent;
+    background: root.pressed ? Theme.subtle-fill-pressed
+        : (root.hovered || root.active) ? Theme.subtle-fill : transparent;
     animate background { duration: Theme.motion-fast; easing: Easing.standard; }
-    border-width: focus.has-focus ? 2px : 0px;
-    border-color: Theme.text-primary;
     accessible-role: button;
-    accessible-label: label;
-    accessible-enabled: enabled;
-    accessible-action-default => { if enabled { root.clicked(); } }
-    forward-focus: focus;
+    accessible-label: root.label;
+    tooltip: root.label;
 
     Icon {
         glyph: root.glyph;
         size: root.glyph-size;
         color: root.enabled ? Theme.text-primary : Theme.text-disabled;
     }
-
-    touch := TouchArea {
-        enabled: root.enabled;
-        clicked => { root.clicked(); }
-    }
-
-    focus := FocusScope {
-        enabled: root.enabled;
-        focus-on-click: false;
-        key-pressed(event) => {
-            if event.text == " " || event.text == Key.Return {
-                root.clicked();
-                return accept;
-            }
-            reject
-        }
-    }
 }
 
 // Solid red button for Emergency stop and destructive confirmations.
 // Deliberately not animated: its pressed feedback must be instant.
-export component DangerButton inherits Rectangle {
+export component DangerButton inherits Pressable {
     in property <string> text;
     in property <string> glyph;
-    in property <bool> enabled: true;
-    callback clicked;
 
     min-height: Theme.control-height;
     min-width: max(32px, layout.min-width);
     horizontal-stretch: 0;
     vertical-stretch: 0;
     border-radius: Theme.radius-s;
-    background: !enabled ? Theme.subtle-fill : touch.pressed ? Theme.danger-fill-pressed : touch.has-hover ? Theme.danger-fill-hover : Theme.danger-fill;
-    border-width: focus.has-focus ? 2px : (Theme.high-contrast ? 1px : 0px);
+    background: !root.enabled ? Theme.subtle-fill
+        : root.pressed ? Theme.danger-fill-pressed
+        : root.hovered ? Theme.danger-fill-hover : Theme.danger-fill;
+    border-width: Theme.high-contrast ? 1px : 0px;
     border-color: Theme.text-primary;
     accessible-role: button;
-    accessible-label: text;
-    accessible-enabled: enabled;
-    accessible-action-default => { if enabled { root.clicked(); } }
-    forward-focus: focus;
+    accessible-label: root.text;
 
     layout := HorizontalLayout {
         padding-left: Theme.space-m;
@@ -223,28 +272,55 @@ export component DangerButton inherits Rectangle {
             vertical-alignment: center;
         }
     }
+}
 
-    touch := TouchArea {
-        enabled: root.enabled;
-        clicked => { root.clicked(); }
+// Text link. Hover and keyboard focus underline it; nothing else changes,
+// so the links next to it never move.
+export component Hyperlink inherits Pressable {
+    in property <string> text;
+    callback activated;
+
+    property <length> baseline: (root.height - label.font-metrics.ascent + label.font-metrics.descent) / 2
+        + label.font-metrics.ascent;
+
+    mouse-cursor: pointer;
+    ring-outset-x: Theme.space-xs;
+    ring-outset-y: Theme.space-xxs;
+    horizontal-stretch: 0;
+    vertical-stretch: 0;
+    min-width: label.preferred-width;
+    preferred-width: label.preferred-width;
+    max-width: label.preferred-width;
+    min-height: label.preferred-height;
+    preferred-height: label.preferred-height;
+    accessible-role: button;
+    accessible-label: root.text;
+    clicked => { root.activated(); }
+
+    label := Text {
+        text: root.text;
+        font-size: Theme.body.size;
+        color: Theme.accent;
+        opacity: root.pressed ? 0.7 : 1;
+        vertical-alignment: center;
+        accessible-role: none;
     }
-
-    focus := FocusScope {
-        enabled: root.enabled;
-        focus-on-click: false;
-        key-pressed(event) => {
-            if event.text == " " || event.text == Key.Return {
-                root.clicked();
-                return accept;
-            }
-            reject
-        }
+    if root.hovered || root.ring : Rectangle {
+        x: 0;
+        y: round((root.baseline + 1.5px) / 1px) * 1px;
+        width: parent.width;
+        height: 1px;
+        background: Theme.accent;
+        opacity: label.opacity;
     }
 }
 
 // Collapsible section. `expanded` is in-out so Rust can persist it; the
-// header toggles it and emits `toggled`. Opening and closing animate the
-// content's height (zero duration with reduced motion).
+// header toggles it and emits `toggled`. The header's text sits on the
+// content edge like every other heading (its hover fill reaches a little
+// past it on both sides), the chevron is on the right and turns over when
+// the section opens, and opening and closing animate the content's height
+// (all at once with reduced motion).
 export component Expander inherits VerticalLayout {
     in property <string> title;
     in property <string> subtitle;
@@ -255,58 +331,48 @@ export component Expander inherits VerticalLayout {
     property <float> openness: root.expanded ? 1 : 0;
     animate openness { duration: Theme.motion-normal; easing: Easing.standard; }
 
+    function toggle() {
+        root.expanded = !root.expanded;
+        root.toggled(root.expanded);
+    }
+
     // No layout spacing: a collapsed expander must not leave a gap.
     spacing: 0px;
 
-    header := Rectangle {
-        min-height: 40px;
-        border-radius: Theme.radius-s;
-        background: touch.has-hover || focus.has-focus ? Theme.subtle-fill : transparent;
-        animate background { duration: Theme.motion-fast; easing: Easing.standard; }
-        border-width: focus.has-focus ? 2px : 0px;
-        border-color: Theme.text-primary;
+    header := Pressable {
+        min-height: max(40px, header-content.preferred-height);
+        ring-outset-x: Theme.space-s;
         accessible-role: button;
         accessible-label: root.title;
         accessible-expandable: true;
         accessible-expanded: root.expanded;
-        accessible-action-expand => { root.expanded = !root.expanded; root.toggled(root.expanded); }
-        accessible-action-default => { root.expanded = !root.expanded; root.toggled(root.expanded); }
+        accessible-action-expand => { root.toggle(); }
+        clicked => { root.toggle(); }
 
-        HorizontalLayout {
-            padding-left: Theme.space-s;
-            padding-right: Theme.space-s;
+        Rectangle {
+            x: -Theme.space-s;
+            width: parent.width + 2 * Theme.space-s;
+            border-radius: Theme.radius-s;
+            background: header.pressed ? Theme.subtle-fill-pressed : header.hovered ? Theme.subtle-fill : transparent;
+            animate background { duration: Theme.motion-fast; easing: Easing.standard; }
+        }
+        header-content := HorizontalLayout {
             spacing: Theme.space-m;
-            Icon {
-                glyph: root.expanded ? Icons.chevron-up : Icons.chevron-down;
-                size: 12px;
-                width: 16px;
-            }
             VerticalLayout {
                 horizontal-stretch: 1;
                 alignment: center;
                 padding-top: Theme.space-xs;
                 padding-bottom: Theme.space-xs;
+                spacing: Theme.space-xxs;
                 StrongText { text: root.title; }
                 if root.subtitle != "" : CaptionText { text: root.subtitle; }
             }
-        }
-
-        touch := TouchArea {
-            clicked => {
-                root.expanded = !root.expanded;
-                root.toggled(root.expanded);
-            }
-        }
-
-        focus := FocusScope {
-            focus-on-click: false;
-            key-pressed(event) => {
-                if event.text == " " || event.text == Key.Return {
-                    root.expanded = !root.expanded;
-                    root.toggled(root.expanded);
-                    return accept;
-                }
-                reject
+            Icon {
+                glyph: Icons.chevron-down;
+                size: 12px;
+                width: 16px;
+                color: Theme.text-secondary;
+                transform-rotation: root.openness * 180deg;
             }
         }
     }
@@ -325,8 +391,8 @@ export component Expander inherits VerticalLayout {
         content := VerticalLayout {
             y: 0;
             height: max(self.preferred-height, parent.height);
-            padding-left: Theme.space-s;
             padding-top: Theme.space-s;
+            padding-bottom: Theme.space-xs;
             @children
         }
     }
@@ -344,41 +410,6 @@ export component BusyRing inherits Rectangle {
         width: 20px;
         height: 20px;
         indeterminate: true;
-    }
-}
-
-// Heading of a section inside a card or dialog.
-export component SectionTitle inherits Text {
-    font-size: Theme.body-strong.size;
-    font-weight: Theme.body-strong.weight;
-    color: Theme.text-primary;
-    wrap: word-wrap;
-    accessible-role: AccessibleRole.text;
-}
-
-// Text link that opens a URL through AppState.open-link (wired by the page).
-export component Hyperlink inherits Text {
-    callback activated;
-    color: Theme.accent;
-    font-size: Theme.body.size;
-    font-weight: touch.has-hover || focus.has-focus ? 600 : 400;
-    accessible-role: button;
-    accessible-action-default => { root.activated(); }
-
-    touch := TouchArea {
-        mouse-cursor: pointer;
-        clicked => { root.activated(); }
-    }
-
-    focus := FocusScope {
-        focus-on-click: false;
-        key-pressed(event) => {
-            if event.text == " " || event.text == Key.Return {
-                root.activated();
-                return accept;
-            }
-            reject
-        }
     }
 }
 

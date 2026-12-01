@@ -1,0 +1,164 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+// Pointer and keyboard interaction shared by every custom control, so they
+// all behave alike:
+//
+//   KeyFocus    a FocusScope that knows whether its focus came from the
+//               keyboard. WinUI draws the focus visual only then: clicking
+//               a control focuses it (so arrow keys and Tab continue from
+//               there) but never leaves an outline behind.
+//   FocusRing   the focus visual (2 px outer + 1 px inner stroke).
+//   Pressable   a clickable surface: hover and pressed state, Space/Enter
+//               activation, the focus ring for keyboard focus and an
+//               optional tooltip. Controls inherit it and draw their own
+//               content as children.
+//   Tooltips    the one tooltip of the window; MainWindow draws it.
+
+import { Theme } from "../theme.slint";
+
+// The tooltip being shown, in window coordinates. Set by `Pressable`, drawn
+// by MainWindow (above everything, so the clipped rail cannot cut it off).
+export global Tooltips {
+    out property <bool> shown;
+    out property <string> text;
+    out property <length> anchor-x;
+    out property <length> anchor-y;
+    out property <length> anchor-width;
+    out property <length> anchor-height;
+
+    public function show(text: string, x: length, y: length, width: length, height: length) {
+        self.text = text;
+        self.anchor-x = x;
+        self.anchor-y = y;
+        self.anchor-width = width;
+        self.anchor-height = height;
+        self.shown = true;
+    }
+    // Hides the tooltip if it is `text`'s (another control may own it now).
+    public function hide(text: string) {
+        if self.text == text { self.shown = false; }
+    }
+}
+
+export component KeyFocus inherits FocusScope {
+    // True while focused from the keyboard: by Tab, or by a key pressed
+    // while focused (a click, then an arrow key, shows the ring).
+    out property <bool> ring: self.has-focus && self.keyboard;
+    property <bool> keyboard;
+
+    focus-on-click: false;
+
+    focus-gained(reason) => {
+        if reason == FocusReason.tab-navigation {
+            self.keyboard = true;
+        } else if reason == FocusReason.pointer-click || reason == FocusReason.programmatic {
+            self.keyboard = false;
+        }
+        // Popup and window activation give focus back: keep what it was.
+    }
+    capture-key-pressed(event) => {
+        self.keyboard = true;
+        reject
+    }
+}
+
+// Drawn over a control (it takes no input); it fills its parent unless the
+// caller places it (Pressable grows it past the bounds of controls whose
+// text sits on their edge: links, expander headers).
+export component FocusRing inherits Rectangle {
+    in property <length> radius: Theme.radius-s;
+    border-radius: root.radius;
+    border-width: 2px;
+    border-color: Theme.focus-outer;
+    background: transparent;
+    accessible-role: none;
+
+    Rectangle {
+        x: 2px;
+        y: 2px;
+        width: parent.width - 4px;
+        height: parent.height - 4px;
+        border-radius: max(0px, parent.border-radius - 2px);
+        border-width: 1px;
+        border-color: Theme.focus-inner;
+        background: transparent;
+    }
+}
+
+// A clickable surface. Children are drawn under the touch area, so they
+// never steal the pointer. `clicked` fires on a click and on Space/Enter;
+// other keys reach `key-pressed`.
+export component Pressable inherits Rectangle {
+    in property <bool> enabled: true;
+    // Take keyboard focus on a click (no ring), for controls that go on
+    // with the keyboard after a click (segmented control, drop-down).
+    in property <bool> focus-on-press;
+    in property <MouseCursor> mouse-cursor: MouseCursor.default;
+    in property <length> ring-outset-x: 0px;
+    in property <length> ring-outset-y: 0px;
+    // Shown after the pointer rests on the control (icon-only controls).
+    in property <string> tooltip;
+    out property <bool> hovered: touch.has-hover && root.enabled;
+    out property <bool> pressed: touch.pressed && root.enabled;
+    out property <bool> has-focus: keys.has-focus;
+    out property <bool> ring: keys.ring && root.enabled;
+    callback clicked;
+    callback key-pressed(event: KeyEvent) -> EventResult;
+
+    forward-focus: keys;
+    accessible-enabled: root.enabled;
+    accessible-action-default => { if root.enabled { root.clicked(); } }
+
+    @children
+
+    // Pressing a control hides its tooltip until the pointer leaves it.
+    property <bool> tooltip-done;
+    changed hovered => {
+        if !root.hovered {
+            root.tooltip-done = false;
+            Tooltips.hide(root.tooltip);
+        }
+    }
+    changed pressed => {
+        if root.pressed {
+            root.tooltip-done = true;
+            Tooltips.hide(root.tooltip);
+        }
+    }
+    Timer {
+        interval: 600ms;
+        running: root.tooltip != "" && root.hovered && !root.tooltip-done;
+        triggered => {
+            root.tooltip-done = true;
+            Tooltips.show(root.tooltip, root.absolute-position.x, root.absolute-position.y, root.width, root.height);
+        }
+    }
+
+    touch := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: root.mouse-cursor;
+        clicked => {
+            if root.focus-on-press { keys.focus(); }
+            root.clicked();
+        }
+    }
+
+    keys := KeyFocus {
+        enabled: root.enabled;
+        key-pressed(event) => {
+            if event.text == Key.Space || event.text == Key.Return {
+                root.clicked();
+                return accept;
+            }
+            root.key-pressed(event)
+        }
+    }
+
+    if root.ring : focus-ring := FocusRing {
+        x: -root.ring-outset-x;
+        y: -root.ring-outset-y;
+        width: root.width + 2 * root.ring-outset-x;
+        height: root.height + 2 * root.ring-outset-y;
+        radius: max(root.border-radius, Theme.radius-s);
+    }
+}
