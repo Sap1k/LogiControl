@@ -7,6 +7,7 @@ use crate::StoreError;
 use crate::document::MAX_RECENT_APPLICATIONS;
 use crate::fields::{ExecutablePath, Text, field};
 use logicontrol_protocol::control::RecentApplicationInfo;
+
 impl ProfileStore {
     /// Remembers that a provider ran `executable_path`: the path must be a
     /// fully qualified `.exe` path; product name and publisher are trimmed and
@@ -48,16 +49,8 @@ impl ProfileStore {
 
     /// Recent applications, newest first.
     pub fn recent_applications(&self) -> Vec<RecentApplicationInfo> {
-        let document = self.snapshot();
-        let mut apps: Vec<&RecentApplicationInfo> = document.recent_applications.iter().collect();
+        let mut apps = self.snapshot().recent_applications.clone();
         apps.sort_by_key(|app| std::cmp::Reverse(app.last_seen_at));
-        apps.into_iter()
-            .map(|app| RecentApplicationInfo {
-                executable_path: app.executable_path.clone(),
-                product_name: app.product_name.clone(),
-                publisher: app.publisher.clone(),
-                last_seen_at: app.last_seen_at,
-            })
-            .collect()
+        apps
     }
 }

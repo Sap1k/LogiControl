@@ -35,6 +35,7 @@ use logicontrol_protocol::ipc::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, RwLock};
 use time::OffsetDateTime;
+
 /// Diagnostic area used by the store.
 pub const DIAGNOSTIC_AREA: &str = "profiles";
 

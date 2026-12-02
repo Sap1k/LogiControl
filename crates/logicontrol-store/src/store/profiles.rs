@@ -18,6 +18,7 @@ use logicontrol_protocol::ipc::ErrorKind;
 use logicontrol_protocol::model::RuntimeSettings;
 use time::OffsetDateTime;
 use uuid::Uuid;
+
 /// `Some(nil)` is treated like `None`.
 fn requested_id(request: &UpsertProfileRequest) -> Option<Uuid> {
     request.id.filter(|id| !id.is_nil())

@@ -11,6 +11,7 @@ use logicontrol_common::ConfigurationId;
 use logicontrol_protocol::control::{SetWheelDefaultRequest, WheelProfileSet, WheelTuningSettings};
 use logicontrol_protocol::ipc::ErrorKind;
 use logicontrol_protocol::model::{RuntimeSettings, WheelIdentityStatus, WheelModel};
+
 /// The result of [`ProfileStore::resolve_wheel`].
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Resolution {
@@ -98,49 +99,28 @@ impl ProfileStore {
         aliases: &[String],
     ) -> Result<Resolution, StoreError> {
         let hashes = alias_hashes(aliases);
+        // A wheel without usable aliases reuses the alias-less configuration
+        // of the same model and revision (with several, it is a conflict)
+        // instead of creating a new one on every connect.
+        let matches = |wheel: &WheelRecord| {
+            wheel.model == model
+                && wheel.version_number == revision
+                && if hashes.is_empty() {
+                    wheel.alias_hashes.is_empty()
+                } else {
+                    wheel.alias_hashes.iter().any(|hash| hashes.contains(hash))
+                }
+        };
         self.mutate(|document| {
-            let matches: Vec<usize> = if hashes.is_empty() {
-                // A wheel without usable aliases reuses the alias-less
-                // configuration of the same model and revision (with
-                // several, it is a conflict) instead of creating a new one
-                // on every connect.
-                document
-                    .wheels
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, wheel)| {
-                        wheel.model == model
-                            && wheel.version_number == revision
-                            && wheel.alias_hashes.is_empty()
-                    })
-                    .map(|(index, _)| index)
-                    .collect()
-            } else {
-                document
-                    .wheels
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, wheel)| {
-                        wheel.model == model
-                            && wheel.version_number == revision
-                            && wheel.alias_hashes.iter().any(|hash| hashes.contains(hash))
-                    })
-                    .map(|(index, _)| index)
-                    .collect()
-            };
-            if let Some(&first) = matches.first() {
-                // The lowest ID wins (first in file order on a tie).
-                let selected = matches.iter().copied().fold(first, |best, index| {
-                    if document.wheels[index].configuration_id
-                        < document.wheels[best].configuration_id
-                    {
-                        index
-                    } else {
-                        best
-                    }
-                });
-                let wheel = &mut document.wheels[selected];
-                if matches.len() > 1 {
+            let count = document.wheels.iter().filter(|w| matches(w)).count();
+            // The lowest ID wins (the first in file order on a tie).
+            let selected = document
+                .wheels
+                .iter_mut()
+                .filter(|w| matches(w))
+                .min_by_key(|w| w.configuration_id);
+            if let Some(wheel) = selected {
+                if count > 1 {
                     return Ok((
                         Resolution {
                             configuration_id: wheel.configuration_id,

@@ -15,6 +15,7 @@ use logicontrol_protocol::control::{
     ProfileExportDocument,
 };
 use logicontrol_protocol::ipc::ErrorKind;
+
 impl ProfileStore {
     /// Exports the wheel's profiles in name order. With
     /// `include_paths` false the path is empty and only the file name is kept.
