@@ -309,7 +309,7 @@ mod tests {
         }
         assert_eq!(wakes.load(Ordering::SeqCst), 1);
 
-        clock.advance(Micros(STEERING_WAKE_INTERVAL.0 - 1));
+        clock.advance(STEERING_WAKE_INTERVAL - Micros(1));
         input.publish(RANGE_LOCK_ENGAGE_LOW);
         assert_eq!(wakes.load(Ordering::SeqCst), 1);
         clock.advance(Micros(1));

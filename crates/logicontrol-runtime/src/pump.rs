@@ -735,12 +735,12 @@ fn write(
     let submitted_at = shared.clock.now();
     shared
         .telemetry
-        .record_submission(submitted_at.0.saturating_sub(published_at.0).max(0));
+        .record_submission((submitted_at - published_at).as_micros().max(0));
     transport.write_output_report(&report, shared.write_timeout)?;
     let completed_at = shared.clock.now();
     shared.telemetry.record_completion(
-        completed_at.0.saturating_sub(published_at.0).max(0),
-        completed_at.0.saturating_sub(submitted_at.0).max(0),
+        (completed_at - published_at).as_micros().max(0),
+        (completed_at - submitted_at).as_micros().max(0),
     );
     Ok(())
 }

@@ -348,7 +348,7 @@ impl<M: Mixer> RuntimeCore<M> {
     }
 
     fn after(&self, now: Micros) -> Micros {
-        Micros(self.clock.now().0.max(now.0))
+        self.clock.now().max(now)
     }
 
     fn rearm_after_commands(&mut self, after: Micros) {
@@ -386,19 +386,23 @@ impl<M: Mixer> RuntimeCore<M> {
 
     fn tick(&mut self, now: Micros) -> StepReport {
         let deadline = self.deadline.unwrap_or(now);
-        let jitter = now.0.saturating_sub(deadline.0);
+        let jitter = now - deadline;
         let snapshot = self.render_and_publish(now);
         let after = self.after(now);
-        let computation = after.0.saturating_sub(now.0);
+        let computation = after - now;
         let mut next = deadline.saturating_add(PERIOD);
         let mut missed = 0u64;
         if next <= after {
-            let periods = (after.0 - next.0) / PERIOD.0 + 1;
-            next = Micros(next.0.saturating_add(periods.saturating_mul(PERIOD.0)));
+            let periods = (after - next).as_micros() / PERIOD.as_micros() + 1;
+            next += Micros(periods.saturating_mul(PERIOD.as_micros()));
             missed = periods as u64;
         }
-        self.telemetry
-            .record_tick(jitter, computation, missed, PERIOD.0);
+        self.telemetry.record_tick(
+            jitter.as_micros(),
+            computation.as_micros(),
+            missed,
+            PERIOD.as_micros(),
+        );
         self.deadline = self.mixer.has_active_effects().then_some(next);
         StepReport {
             kind: StepKind::Tick,
@@ -423,7 +427,7 @@ impl<M: Mixer> RuntimeCore<M> {
         let mixed_at = self.after(now);
         for enqueued_at in &self.batch_enqueued {
             self.telemetry
-                .record_command(mixed_at.0.saturating_sub(enqueued_at.0));
+                .record_command((mixed_at - *enqueued_at).as_micros());
         }
         for completion in self.completions.drain(..) {
             completion();

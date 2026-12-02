@@ -287,33 +287,33 @@ fn deadlines_advance_by_whole_periods_and_idle_mixer_does_not_tick() {
     command(&mut core, &clock, move |_, _| s.play(500));
     let first = START.saturating_add(PERIOD);
     assert_eq!(core.next_deadline(), Some(first));
-    assert_eq!(core.step(Micros(first.0 - 1)).kind, StepKind::Idle);
+    assert_eq!(core.step(first - Micros(1)).kind, StepKind::Idle);
 
     // On time.
     clock.set(first);
     let report = core.step(first);
     assert_eq!(report.kind, StepKind::Tick);
     assert_eq!(report.missed_deadlines, 0);
-    assert_eq!(report.next_deadline, Some(Micros(first.0 + 2_000)));
+    assert_eq!(report.next_deadline, Some(first + Micros(2_000)));
 
     // A command between ticks keeps the armed deadline.
     command(&mut core, &clock, |_, _| {});
-    assert_eq!(core.next_deadline(), Some(Micros(first.0 + 2_000)));
+    assert_eq!(core.next_deadline(), Some(first + Micros(2_000)));
 
     // 4.5 ms late: two whole periods are skipped and counted.
-    let late = Micros(first.0 + 2_000 + 4_500);
+    let late = first + Micros(2_000 + 4_500);
     clock.set(late);
     let report = core.step(late);
     assert_eq!(report.missed_deadlines, 2);
-    assert_eq!(report.next_deadline, Some(Micros(first.0 + 8_000)));
+    assert_eq!(report.next_deadline, Some(first + Micros(8_000)));
 
     // An overrunning render (2.5 ms) is counted and skips one period.
     script.lock().render_cost = Some((clock.clone(), Micros(2_500)));
-    let due = Micros(first.0 + 8_000);
+    let due = first + Micros(8_000);
     clock.set(due);
     let report = core.step(due);
     assert_eq!(report.missed_deadlines, 1);
-    assert_eq!(report.next_deadline, Some(Micros(first.0 + 12_000)));
+    assert_eq!(report.next_deadline, Some(first + Micros(12_000)));
     script.lock().render_cost = None;
 
     // The mixer goes idle: the command batch that sees it disarms the timer.

@@ -247,12 +247,12 @@ fn when_samples_stop_the_runtime_ticks_until_the_lock_releases_then_writes_zero(
     loop {
         let report = rig.tick();
         ticks += 1;
-        let elapsed = rig.clock.now().0 - engaged_at.0;
-        if elapsed <= Coordinator::RANGE_LOCK_STALE_AFTER.0 {
-            assert_eq!(Rig::force(&report), HIGH_END_PUSH, "fresh at {elapsed} us");
+        let elapsed = rig.clock.now() - engaged_at;
+        if elapsed <= Coordinator::RANGE_LOCK_STALE_AFTER {
+            assert_eq!(Rig::force(&report), HIGH_END_PUSH, "fresh at {elapsed}");
             assert!(report.next_deadline.is_some());
         } else {
-            assert_eq!(Rig::force(&report), 0, "stale at {elapsed} us");
+            assert_eq!(Rig::force(&report), 0, "stale at {elapsed}");
             assert_eq!(report.next_deadline, None);
             break;
         }
@@ -378,7 +378,7 @@ fn emergency_stop_releases_the_lock_and_it_reengages_only_on_fresh_samples() {
 
     // The last sample goes stale before the reset: no boundary force on reset.
     rig.clock
-        .advance(Micros(Coordinator::RANGE_LOCK_STALE_AFTER.0 + 1));
+        .advance(Coordinator::RANGE_LOCK_STALE_AFTER + Micros(1));
     command(&mut rig.core, &rig.clock, |core, _| {
         core.mixer_mut().reset_emergency_stop();
     });

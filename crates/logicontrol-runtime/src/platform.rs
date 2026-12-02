@@ -76,9 +76,9 @@ impl TickTimer for Win32TickTimer {
             let _ = unsafe { WaitForSingleObject(raw(&self.event), INFINITE) };
             return WaitOutcome::Woken;
         };
-        let remaining = deadline.0.saturating_sub(self.clock.now().0);
-        if remaining > 0 {
-            let due_micros = (remaining - DEADLINE_GUARD.0).max(1);
+        let remaining = deadline - self.clock.now();
+        if remaining > Micros::ZERO {
+            let due_micros = (remaining - DEADLINE_GUARD).as_micros().max(1);
             // Negative = relative, in 100 ns units.
             let due = due_micros.saturating_mul(-10);
             // SAFETY: valid timer handle; `due` outlives the call; no APC routine.
