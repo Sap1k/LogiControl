@@ -17,6 +17,7 @@ testing = []
 [dependencies]
 logicontrol-common = { workspace = true }
 logicontrol-protocol = { workspace = true }
+thiserror = { workspace = true }
 windows = { workspace = true, features = [
     "Win32_Foundation",
     "Win32_Security",

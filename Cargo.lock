@@ -2806,6 +2806,7 @@ version = "0.3.0"
 dependencies = [
  "logicontrol-common",
  "logicontrol-protocol",
+ "thiserror 2.0.21",
  "windows",
 ]
 

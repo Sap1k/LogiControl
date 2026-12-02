@@ -4,7 +4,8 @@
 //!
 //! Every operation is waited for before the buffer borrow ends: on a deadline
 //! or cancellation the I/O is cancelled with `CancelIoEx` and its completion is
-//! awaited, so the kernel never writes into memory that has gone away.
+//! awaited, so the kernel never writes into memory that has gone away. The
+//! listener's `ConnectNamedPipe` uses the same [`IoState`] steps.
 
 use crate::win::{Event, is_disconnect, win32_code};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -44,7 +45,13 @@ enum Buffer<'a> {
     Write(&'a [u8]),
 }
 
-/// An OVERLAPPED block at a stable address plus its event.
+/// An OVERLAPPED block at a stable address plus its manual-reset event.
+///
+/// The one implementation of the overlapped sequence: [`Self::arm`] before
+/// issuing an operation, [`Self::wait`] for it, [`Self::cancel`] it, and
+/// [`Self::reap`] its result. Whoever issues an operation keeps its buffer
+/// alive until `reap` has reported completion (`reap(handle, true)` always
+/// does), so the kernel never writes into memory that has gone away.
 pub(crate) struct IoState {
     overlapped: Box<OVERLAPPED>,
     event: Event,
@@ -61,6 +68,46 @@ impl IoState {
             overlapped: Box::default(),
             event: Event::new()?,
         })
+    }
+
+    /// Resets the block for a new operation and returns the pointer to pass
+    /// to it. The pointer stays valid (the block is boxed) while `self` lives.
+    pub(crate) fn arm(&mut self) -> *mut OVERLAPPED {
+        *self.overlapped = OVERLAPPED {
+            hEvent: self.event.raw(),
+            ..Default::default()
+        };
+        &mut *self.overlapped
+    }
+
+    /// Waits up to `ms` milliseconds ([`INFINITE`] for no bound) for the
+    /// armed operation to complete. True when it has.
+    pub(crate) fn wait(&self, ms: u32) -> bool {
+        // SAFETY: the event handle is owned by `self` and valid.
+        unsafe { WaitForSingleObject(self.event.raw(), ms) == WAIT_OBJECT_0 }
+    }
+
+    /// Asks the kernel to cancel the armed operation on `handle`. It may
+    /// still complete normally; [`Self::reap`] reports which.
+    pub(crate) fn cancel(&mut self, handle: HANDLE) {
+        let overlapped: *mut OVERLAPPED = &mut *self.overlapped;
+        // SAFETY: cancels only the operation issued on `handle` with this block.
+        unsafe {
+            let _ = CancelIoEx(handle, Some(overlapped));
+        }
+    }
+
+    /// The result of the armed operation on `handle`: the bytes transferred.
+    /// With `block` it waits until the operation has completed, after which
+    /// the kernel no longer references the buffer or the block; without, it
+    /// is only called once [`Self::wait`] reported completion.
+    pub(crate) fn reap(&mut self, handle: HANDLE, block: bool) -> windows::core::Result<u32> {
+        let overlapped: *mut OVERLAPPED = &mut *self.overlapped;
+        let mut transferred = 0u32;
+        // SAFETY: the operation was issued on `handle` with this block; with
+        // `block` (bWait = TRUE) the call returns once it has completed.
+        unsafe { GetOverlappedResult(handle, overlapped, &mut transferred, block) }?;
+        Ok(transferred)
     }
 
     /// Reads exactly `buf.len()` bytes.
@@ -121,15 +168,11 @@ impl IoState {
         // Cap a single request so the u32 length conversion cannot fail.
         const MAX_CHUNK: usize = 1 << 30;
 
-        *self.overlapped = OVERLAPPED {
-            hEvent: self.event.raw(),
-            ..Default::default()
-        };
-        let overlapped: *mut OVERLAPPED = &mut *self.overlapped;
+        let overlapped = self.arm();
         // SAFETY: `handle` is an open pipe handle opened for overlapped I/O; the
         // buffer and the OVERLAPPED block stay alive and unmoved until the
         // operation has completed, which this function waits for below on every
-        // path (including timeout and cancellation).
+        // path (including timeout and cancellation) with a blocking `reap`.
         let started = unsafe {
             match buffer {
                 Buffer::Read(buf) => {
@@ -155,29 +198,16 @@ impl IoState {
         // is delivered by the canceller's own CancelIoEx.
         let mut timed_out = false;
         if cancelled() {
-            // SAFETY: cancels only this operation on this handle.
-            unsafe {
-                let _ = CancelIoEx(handle, Some(overlapped));
-            }
-        } else {
-            // SAFETY: the event handle is owned by `self` and valid.
-            let wait = unsafe { WaitForSingleObject(self.event.raw(), wait_ms) };
-            if wait != WAIT_OBJECT_0 {
-                timed_out = true;
-                // SAFETY: cancels only this operation; completion is awaited below.
-                unsafe {
-                    let _ = CancelIoEx(handle, Some(overlapped));
-                }
-            }
+            self.cancel(handle);
+        } else if !self.wait(wait_ms) {
+            timed_out = true;
+            // Completion is awaited by the blocking reap below.
+            self.cancel(handle);
         }
-        let mut transferred = 0u32;
-        // SAFETY: waits (bWait = TRUE) for the operation to complete, after which
-        // the kernel no longer references the buffer or the OVERLAPPED block.
-        let result = unsafe { GetOverlappedResult(handle, overlapped, &mut transferred, true) };
-        match result {
+        match self.reap(handle, true) {
             // A completion that raced with the deadline or cancel still counts.
-            Ok(()) if transferred == 0 => Err(IoFailure::Disconnected),
-            Ok(()) => Ok(transferred as usize),
+            Ok(0) => Err(IoFailure::Disconnected),
+            Ok(transferred) => Ok(transferred as usize),
             Err(error) => {
                 let code = win32_code(&error);
                 if code == ERROR_OPERATION_ABORTED.0 {
