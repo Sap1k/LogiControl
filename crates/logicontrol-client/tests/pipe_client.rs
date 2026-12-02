@@ -36,8 +36,7 @@ fn overview(revision: u64, emergency_stop_latched: bool) -> Overview {
         has_active_effects: false,
         provider_session_count: 0,
         downloaded_effect_count: 0,
-        is_automatic_selection: true,
-        selected_device_id: DeviceId(7),
+        pinned_device_id: None,
         active_configuration_id: Some(wheel_id()),
         lifecycle_state: DeviceLifecycleState::Attached,
         lifecycle_reason: LifecycleReason::OutputReady,
@@ -47,7 +46,7 @@ fn overview(revision: u64, emergency_stop_latched: bool) -> Overview {
         active_settings: WheelTuningSettings::DEFAULT,
         wheels: vec![WheelControlInfo {
             configuration_id: wheel_id(),
-            device_id: DeviceId(7),
+            device_id: DeviceId::new(7),
             model: WheelModel::DrivingForceGT,
             display_name: "Driving Force GT".into(),
             vendor_id: 0x046D,
@@ -287,7 +286,12 @@ fn every_method_sends_its_opcode_and_json_and_decodes_the_reply() {
             "select_wheel",
             opcode::SELECT_WHEEL,
             Some(json!({"deviceId": 7})),
-            |c| assert_eq!(c.select_wheel(DeviceId(7)).unwrap(), overview(5, false)),
+            |c| {
+                assert_eq!(
+                    c.select_wheel(DeviceId::new(7)).unwrap(),
+                    overview(5, false)
+                )
+            },
         ),
         (
             "profiles",

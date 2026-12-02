@@ -414,7 +414,7 @@ fn accumulated_aliases_preserve_id_pin_and_settings_across_evidence_changes() {
 
     driver.scan_once();
     let id = driver.snapshot().candidates[0].device_id;
-    assert_eq!(driver.select(id), Some(SelectResult::Applied));
+    assert_eq!(driver.select(Some(id)), Some(SelectResult::Applied));
     let narrow = RuntimeSettings {
         range_degrees: 540,
         ..RuntimeSettings::DEFAULT
@@ -567,10 +567,10 @@ fn selection_supersedes_blocked_calibration_without_opening_old_wheel() {
 
     let old = {
         let handle = handle.clone();
-        std::thread::spawn(move || handle.select(dfgt_id))
+        std::thread::spawn(move || handle.select(Some(dfgt_id)))
     };
     assert!(fixture.calibration.wait_blocked(LONG));
-    let new = handle.select(g27_id);
+    let new = handle.select(Some(g27_id));
 
     assert_eq!(old.join().ok(), Some(Ok(())));
     assert_eq!(new, Ok(()));
@@ -607,7 +607,7 @@ fn selection_supersedes_native_polling_without_writing_old_wheel_again() {
 
     let old = {
         let handle = handle.clone();
-        std::thread::spawn(move || handle.select(dfgt_id))
+        std::thread::spawn(move || handle.select(Some(dfgt_id)))
     };
     assert!(drive_until(&handle, &clock, |_| gate.entered_count() > 0));
     assert_eq!(
@@ -617,7 +617,7 @@ fn selection_supersedes_native_polling_without_writing_old_wheel_again() {
     assert_eq!(fixture.set_reports(&dfgt_compatibility.path).len(), 2);
     let new = {
         let handle = handle.clone();
-        std::thread::spawn(move || handle.select(g27_id))
+        std::thread::spawn(move || handle.select(Some(g27_id)))
     };
     // The fake enumerator cannot be cancelled; release it once the new
     // selection is queued. Its (stale) result is ignored.
@@ -662,13 +662,13 @@ fn selection_supersedes_native_settle_before_opening_old_native_endpoint() {
     let dfgt_id = id_of(driver.snapshot(), WheelModel::DrivingForceGT);
     let g27_id = id_of(driver.snapshot(), WheelModel::G27);
 
-    let old = driver.start_select(dfgt_id);
+    let old = driver.start_select(Some(dfgt_id));
     driver.advance(Micros::from_millis(1));
     assert_eq!(
         driver.snapshot().lifecycle_state,
         DeviceLifecycleState::NativeModeReady
     );
-    let new = driver.start_select(g27_id);
+    let new = driver.start_select(Some(g27_id));
     driver.settle();
 
     assert!(matches!(
@@ -711,10 +711,10 @@ fn selection_during_initialization_stops_and_disposes_partial_old_transport() {
 
     let old = {
         let handle = handle.clone();
-        std::thread::spawn(move || handle.select(dfgt_id))
+        std::thread::spawn(move || handle.select(Some(dfgt_id)))
     };
     assert!(gate.wait_entered(LONG));
-    let new = handle.select(g27_id);
+    let new = handle.select(Some(g27_id));
 
     assert_eq!(old.join().ok(), Some(Ok(())));
     assert_eq!(new, Ok(()));
@@ -751,12 +751,12 @@ fn selection_at_final_ready_barrier_stops_and_disposes_partially_attached_pump()
 
     let old = {
         let handle = handle.clone();
-        std::thread::spawn(move || handle.select(dfgt_id))
+        std::thread::spawn(move || handle.select(Some(dfgt_id)))
     };
     assert!(gate.wait_entered(LONG));
     let new = {
         let handle = handle.clone();
-        std::thread::spawn(move || handle.select(g27_id))
+        std::thread::spawn(move || handle.select(Some(g27_id)))
     };
     assert_eq!(old.join().ok(), Some(Ok(())));
     gate.release();
@@ -779,7 +779,7 @@ fn explicit_selection_attaches_only_the_chosen_candidate() {
     driver.scan_once();
     let g27_id = id_of(driver.snapshot(), WheelModel::G27);
 
-    assert_eq!(driver.select(g27_id), Some(SelectResult::Applied));
+    assert_eq!(driver.select(Some(g27_id)), Some(SelectResult::Applied));
 
     assert_eq!(fixture.opened_paths(), vec![g27.path]);
     assert!(driver.snapshot().ready);
@@ -803,10 +803,10 @@ fn selection_change_stops_and_closes_old_wheel_before_attaching_new_wheel() {
     driver.scan_once();
     let dfgt_id = id_of(driver.snapshot(), WheelModel::DrivingForceGT);
     let g27_id = id_of(driver.snapshot(), WheelModel::G27);
-    assert_eq!(driver.select(dfgt_id), Some(SelectResult::Applied));
+    assert_eq!(driver.select(Some(dfgt_id)), Some(SelectResult::Applied));
     assert_eq!(fixture.factory.opened().len(), 1);
 
-    assert_eq!(driver.select(g27_id), Some(SelectResult::Applied));
+    assert_eq!(driver.select(Some(g27_id)), Some(SelectResult::Applied));
 
     let opened = fixture.factory.opened();
     assert_eq!(opened.len(), 2);
@@ -838,7 +838,7 @@ fn delayed_fault_from_replaced_pump_does_not_invalidate_replacement_wheel() {
     driver.scan_once();
     let dfgt_id = id_of(driver.snapshot(), WheelModel::DrivingForceGT);
     let g27_id = id_of(driver.snapshot(), WheelModel::G27);
-    assert_eq!(driver.select(dfgt_id), Some(SelectResult::Applied));
+    assert_eq!(driver.select(Some(dfgt_id)), Some(SelectResult::Applied));
 
     let narrow = RuntimeSettings {
         range_degrees: 540,
@@ -850,7 +850,7 @@ fn delayed_fault_from_replaced_pump_does_not_invalidate_replacement_wheel() {
     let faults = fixture.link.take_faults();
     assert_eq!(faults.len(), 1);
     // The fault is delivered only after the user selected the G27.
-    assert_eq!(driver.select(g27_id), Some(SelectResult::Applied));
+    assert_eq!(driver.select(Some(g27_id)), Some(SelectResult::Applied));
     driver.clear_actions();
     driver.report_output_fault(faults[0]);
     driver.advance(Micros::from_millis(1));
@@ -883,7 +883,7 @@ fn pinned_removal_never_transfers_output_to_remaining_wheel() {
     let mut driver = fixture.inline();
     driver.scan_once();
     let dfgt_id = id_of(driver.snapshot(), WheelModel::DrivingForceGT);
-    assert_eq!(driver.select(dfgt_id), Some(SelectResult::Applied));
+    assert_eq!(driver.select(Some(dfgt_id)), Some(SelectResult::Applied));
 
     driver.scan_once();
 
@@ -894,7 +894,7 @@ fn pinned_removal_never_transfers_output_to_remaining_wheel() {
     assert_eq!(fixture.factory.opened().len(), 1);
     assert_eq!(snap.candidates.len(), 1);
     assert!(!snap.candidates[0].is_selected);
-    assert_eq!(snap.selected_device, dfgt_id);
+    assert_eq!(snap.selected_device, Some(dfgt_id));
 }
 
 #[test]
@@ -906,17 +906,17 @@ fn runtime_settings_are_remembered_per_wheel_identity_during_broker_lifetime() {
     driver.scan_once();
     let dfgt_id = id_of(driver.snapshot(), WheelModel::DrivingForceGT);
     let g27_id = id_of(driver.snapshot(), WheelModel::G27);
-    assert_eq!(driver.select(dfgt_id), Some(SelectResult::Applied));
+    assert_eq!(driver.select(Some(dfgt_id)), Some(SelectResult::Applied));
     let range = |degrees| RuntimeSettings {
         range_degrees: degrees,
         ..RuntimeSettings::DEFAULT
     };
     assert_eq!(driver.set_settings(range(540)), Ok(()));
 
-    assert_eq!(driver.select(g27_id), Some(SelectResult::Applied));
+    assert_eq!(driver.select(Some(g27_id)), Some(SelectResult::Applied));
     assert_eq!(fixture.link.settings().range_degrees, 900);
     assert_eq!(driver.set_settings(range(720)), Ok(()));
-    assert_eq!(driver.select(dfgt_id), Some(SelectResult::Applied));
+    assert_eq!(driver.select(Some(dfgt_id)), Some(SelectResult::Applied));
 
     assert_eq!(fixture.link.settings().range_degrees, 540);
 }

@@ -72,7 +72,7 @@ fn the_snapshot_is_published_before_the_selection_is_answered() {
     let actions = m.handle(
         NOW,
         DeviceEvent::Select {
-            device: dfgt,
+            device: Some(dfgt),
             reply,
         },
     );
@@ -110,7 +110,7 @@ fn a_superseding_selection_is_answered_only_after_the_old_operation_ended() {
     let actions = m.handle(
         NOW,
         DeviceEvent::Select {
-            device: dfgt,
+            device: Some(dfgt),
             reply: old,
         },
     );
@@ -131,7 +131,7 @@ fn a_superseding_selection_is_answered_only_after_the_old_operation_ended() {
     let actions = m.handle(
         NOW,
         DeviceEvent::Select {
-            device: g27,
+            device: Some(g27),
             reply: new,
         },
     );

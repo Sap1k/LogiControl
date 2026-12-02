@@ -6,7 +6,7 @@
 mod common;
 
 use common::*;
-use logicontrol_common::{DeviceId, Micros, NullDiagnostics};
+use logicontrol_common::{Micros, NullDiagnostics};
 use logicontrol_devices::{
     DeviceAction, DeviceEvent, DeviceMachine, OpId, ReplyId, ReplyOutcome, SettingsOrigin,
 };
@@ -210,7 +210,7 @@ fn removal_requested_while_the_wheel_is_being_detached_is_answered_when_it_ends(
         DeviceAction::Reply { reply: r, outcome: ReplyOutcome::Removal(Ok(())) } if *r == reply
     )));
     assert!(m.is_idle());
-    assert_eq!(m.snapshot().selected_device, DeviceId::AUTOMATIC);
+    assert_eq!(m.snapshot().selected_device, None);
 }
 
 #[test]

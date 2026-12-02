@@ -88,7 +88,7 @@ fn select_dfgt_until_calibrating() -> (DeviceMachine, OpId, DeviceId, HidDeviceI
     let actions = m.handle(
         NOW,
         DeviceEvent::Select {
-            device: dfgt,
+            device: Some(dfgt),
             reply: ReplyId(1),
         },
     );
@@ -114,7 +114,7 @@ fn superseded_calibration_success_never_switches() {
     let actions = m.handle(
         NOW,
         DeviceEvent::Select {
-            device: g27,
+            device: Some(g27),
             reply: ReplyId(2),
         },
     );
@@ -166,7 +166,7 @@ fn superseded_mode_switch_completion_never_awaits_native_mode() {
     m.handle(
         NOW,
         DeviceEvent::Select {
-            device: g27,
+            device: Some(g27),
             reply: ReplyId(2),
         },
     );
@@ -197,7 +197,7 @@ fn superseded_scan_result_is_not_evaluated() {
     let actions = m.handle(
         NOW,
         DeviceEvent::Select {
-            device: dfgt,
+            device: Some(dfgt),
             reply: ReplyId(1),
         },
     );
@@ -205,7 +205,7 @@ fn superseded_scan_result_is_not_evaluated() {
     m.handle(
         NOW,
         DeviceEvent::Select {
-            device: g27_id,
+            device: Some(g27_id),
             reply: ReplyId(2),
         },
     );
@@ -229,7 +229,7 @@ fn superseded_attach_failure_does_not_fault() {
     let actions = m.handle(
         NOW,
         DeviceEvent::Select {
-            device: dfgt,
+            device: Some(dfgt),
             reply: ReplyId(1),
         },
     );
@@ -250,7 +250,7 @@ fn superseded_attach_failure_does_not_fault() {
     m.handle(
         NOW,
         DeviceEvent::Select {
-            device: g27_id,
+            device: Some(g27_id),
             reply: ReplyId(2),
         },
     );
@@ -273,7 +273,7 @@ fn superseded_attach_success_is_detached_before_anything_else() {
     let actions = m.handle(
         NOW,
         DeviceEvent::Select {
-            device: dfgt,
+            device: Some(dfgt),
             reply: ReplyId(1),
         },
     );
@@ -288,7 +288,7 @@ fn superseded_attach_success_is_detached_before_anything_else() {
     m.handle(
         NOW,
         DeviceEvent::Select {
-            device: g27_id,
+            device: Some(g27_id),
             reply: ReplyId(2),
         },
     );
@@ -369,7 +369,7 @@ fn late_poll_timer_after_supersession_is_ignored() {
     let actions = m.handle(
         NOW,
         DeviceEvent::Select {
-            device: g27,
+            device: Some(g27),
             reply: ReplyId(2),
         },
     );

@@ -57,6 +57,7 @@ use logicontrol_protocol::{
 };
 use std::collections::{BTreeMap, HashMap};
 use std::fmt;
+use std::num::NonZeroU64;
 use std::sync::Arc;
 
 /// Where a settings change comes from.
@@ -202,10 +203,10 @@ pub enum DeviceEvent {
         /// The failed attach.
         attach: AttachId,
     },
-    /// Pin a wheel ([`DeviceId::AUTOMATIC`] for automatic selection).
+    /// Pin a wheel, or return to automatic selection.
     Select {
-        /// The wheel.
-        device: DeviceId,
+        /// The wheel; `None` for automatic selection.
+        device: Option<DeviceId>,
         /// Where to answer.
         reply: ReplyId,
     },
@@ -462,12 +463,14 @@ pub struct DeviceMachine {
     settings_by_wheel: HashMap<DeviceId, RuntimeSettings>,
     attempts: HashMap<DeviceId, Attempt>,
     candidates: Vec<Candidate>,
-    next_device: u64,
+    next_device: NonZeroU64,
     next_op: u64,
     next_timer: u64,
     next_attach: u64,
-    pinned: DeviceId,
-    selected: DeviceId,
+    /// The wheel the user selected; `None` for automatic selection.
+    pinned: Option<DeviceId>,
+    /// The wheel in use (or, when pinned, the pinned one even while absent).
+    selected: Option<DeviceId>,
     state: DeviceLifecycleState,
     reason: LifecycleReason,
     attachment: Option<Attachment>,
@@ -515,12 +518,12 @@ impl DeviceMachine {
             settings_by_wheel: HashMap::new(),
             attempts: HashMap::new(),
             candidates: Vec::new(),
-            next_device: 1,
+            next_device: NonZeroU64::MIN,
             next_op: 1,
             next_timer: 1,
             next_attach: 1,
-            pinned: DeviceId::AUTOMATIC,
-            selected: DeviceId::AUTOMATIC,
+            pinned: None,
+            selected: None,
             state: DeviceLifecycleState::Absent,
             reason: LifecycleReason::Initial,
             attachment: None,
@@ -975,15 +978,12 @@ impl DeviceMachine {
         self.candidates = self.create_candidates(logitech);
         let present: Vec<DeviceId> = self.candidates.iter().map(|c| c.id).collect();
         self.attempts.retain(|id, _| present.contains(id));
-        let automatic = self.pinned.is_automatic();
+        let automatic = self.pinned.is_none();
         let count = self.candidates.len();
-        let selected = if automatic {
-            (count == 1).then(|| self.candidates[0].clone())
-        } else {
-            self.candidates
-                .iter()
-                .find(|c| c.id == self.pinned)
-                .cloned()
+        let selected = match self.pinned {
+            None if count == 1 => self.candidates.first().cloned(),
+            None => None,
+            Some(pinned) => self.candidates.iter().find(|c| c.id == pinned).cloned(),
         };
         match selected {
             None => {
@@ -1005,7 +1005,7 @@ impl DeviceMachine {
                 );
             }
             Some(candidate) => {
-                self.selected = candidate.id;
+                self.selected = Some(candidate.id);
                 let other = self
                     .attachment
                     .as_ref()
@@ -1062,8 +1062,8 @@ impl DeviceMachine {
             let id = match matches.first() {
                 Some(id) => *id,
                 None => {
-                    let id = DeviceId(self.next_device);
-                    self.next_device += 1;
+                    let id = DeviceId::from(self.next_device);
+                    self.next_device = self.next_device.saturating_add(1);
                     let definition = first.identity.definition;
                     let resolution = self.resolver.resolve(&WheelIdentityRequest {
                         model: definition.model,
@@ -1586,16 +1586,18 @@ impl DeviceMachine {
         }
     }
 
-    fn on_select(&mut self, now: Micros, device: DeviceId, reply: ReplyId) {
+    fn on_select(&mut self, now: Micros, device: Option<DeviceId>, reply: ReplyId) {
         if self.shutting_down {
             self.reply(reply, ReplyOutcome::Select(SelectResult::ShutDown));
             return;
         }
-        if !device.is_automatic() && !self.candidates.iter().any(|c| c.id == device) {
+        if let Some(id) = device
+            && !self.candidates.iter().any(|c| c.id == id)
+        {
             self.reply(reply, ReplyOutcome::Select(SelectResult::UnknownDevice));
             return;
         }
-        let changes = self.pinned != device || !device.is_automatic() && self.selected != device;
+        let changes = self.pinned != device || device.is_some() && self.selected != device;
         self.pinned = device;
         if changes {
             self.mark_not_ready();
@@ -1626,7 +1628,7 @@ impl DeviceMachine {
             );
             return;
         }
-        let selected = self.candidates.iter().find(|c| c.id == self.selected);
+        let selected = self.candidates.iter().find(|c| Some(c.id) == self.selected);
         if let Some(candidate) = selected {
             let definition = candidate.identity.definition;
             if !definition.steering_range.supports(settings.range_degrees) {
@@ -1688,11 +1690,11 @@ impl DeviceMachine {
             self.registry.remove(&id);
             self.settings_by_wheel.remove(&id);
             self.attempts.remove(&id);
-            if self.pinned == id {
-                self.pinned = DeviceId::AUTOMATIC;
+            if self.pinned == Some(id) {
+                self.pinned = None;
             }
-            if self.selected == id {
-                self.selected = DeviceId::AUTOMATIC;
+            if self.selected == Some(id) {
+                self.selected = None;
             }
         }
         self.reply(reply, ReplyOutcome::Removal(Ok(())));
@@ -1735,7 +1737,7 @@ impl DeviceMachine {
             .candidates
             .iter()
             .map(|c| {
-                let selected = c.id == self.selected;
+                let selected = Some(c.id) == self.selected;
                 let definition = c.identity.definition;
                 WheelCandidate {
                     device_id: c.id,
@@ -1777,7 +1779,7 @@ impl DeviceMachine {
             revision: self.snapshot.revision,
             lifecycle_state: self.state,
             lifecycle_reason: self.reason,
-            automatic_selection: self.pinned.is_automatic(),
+            pinned_device: self.pinned,
             selected_device: self.selected,
             ready,
             attached_device_path: self.attachment.as_ref().map(|a| a.path.clone()),

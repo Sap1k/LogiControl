@@ -14,7 +14,7 @@ use logicontrol_protocol::{DeviceLifecycleState, LifecycleReason, WheelModel};
 /// [`MAXIMUM_CANDIDATES`](logicontrol_protocol::catalog::MAXIMUM_CANDIDATES)).
 #[derive(Clone, Eq, PartialEq, Debug)]
 pub struct WheelCandidate {
-    /// Process-lifetime ID of the physical wheel (never zero).
+    /// Process-lifetime ID of the physical wheel.
     pub device_id: DeviceId,
     /// Persistent configuration resolved by the store.
     pub configuration_id: ConfigurationId,
@@ -69,11 +69,12 @@ pub struct DeviceSnapshot {
     pub lifecycle_state: DeviceLifecycleState,
     /// Why the last transition happened.
     pub lifecycle_reason: LifecycleReason,
-    /// No wheel is pinned: the only present wheel is used automatically.
-    pub automatic_selection: bool,
-    /// The selected wheel, [`DeviceId::AUTOMATIC`] when none. May name a wheel
-    /// that is absent (a pinned wheel that was unplugged).
-    pub selected_device: DeviceId,
+    /// The wheel the user selected; `None` for automatic selection (the only
+    /// present wheel is used).
+    pub pinned_device: Option<DeviceId>,
+    /// The selected wheel, `None` when none. May name a wheel that is absent
+    /// (a pinned wheel that was unplugged).
+    pub selected_device: Option<DeviceId>,
     /// The selected wheel is attached and ready for effect output.
     pub ready: bool,
     /// Interface path of the attached native presentation, also while not ready.
@@ -89,8 +90,8 @@ impl DeviceSnapshot {
             revision: 1,
             lifecycle_state: DeviceLifecycleState::Absent,
             lifecycle_reason: LifecycleReason::Initial,
-            automatic_selection: true,
-            selected_device: DeviceId::AUTOMATIC,
+            pinned_device: None,
+            selected_device: None,
             ready: false,
             attached_device_path: None,
             candidates: Vec::new(),
@@ -115,7 +116,7 @@ impl DeviceSnapshot {
     /// `CanBindPath`): the device is ready, a wheel is selected and the path
     /// equals the attached native interface path, ignoring case.
     pub fn can_bind(&self, device_path: &str) -> bool {
-        if device_path.trim().is_empty() || !self.ready || self.selected_device.is_automatic() {
+        if device_path.trim().is_empty() || !self.ready || self.selected_device.is_none() {
             return false;
         }
         self.attached_device_path
@@ -127,7 +128,7 @@ impl DeviceSnapshot {
     pub(crate) fn same_content(&self, other: &Self) -> bool {
         self.lifecycle_state == other.lifecycle_state
             && self.lifecycle_reason == other.lifecycle_reason
-            && self.automatic_selection == other.automatic_selection
+            && self.pinned_device == other.pinned_device
             && self.selected_device == other.selected_device
             && self.ready == other.ready
             && self.attached_device_path == other.attached_device_path

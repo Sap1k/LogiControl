@@ -205,17 +205,17 @@ fn binding_requires_the_selected_ready_path_and_selection_change_invalidates_it(
         .find(|c| c.device_path != DFGT_PATH)
         .unwrap()
         .device_id;
-    control.select_wheel(dfgt).unwrap();
+    control.select_wheel(Some(dfgt)).unwrap();
     harness.wait_ready();
     let mut provider = harness.provider();
     assert_eq!(provider.bind("path-invented"), ResultCode::DeviceNotReady);
     assert_eq!(provider.bind("FAKE-HID"), ResultCode::Ok);
     let handle = provider.upsert_constant(1_000).unwrap();
-    control.select_wheel(g27).unwrap();
+    control.select_wheel(Some(g27)).unwrap();
     assert!(
         harness
             .host()
-            .wait_for_devices(WAIT, |s| s.selected_device == g27 && s.ready)
+            .wait_for_devices(WAIT, |s| s.selected_device == Some(g27) && s.ready)
     );
     assert_eq!(provider.start(handle), ResultCode::DeviceNotReady);
 }
@@ -231,13 +231,8 @@ fn overview_lists_wheels_and_select_is_bounded() {
         overview.lifecycle_reason,
         LifecycleReason::SelectionRequired
     );
-    assert!(
-        overview
-            .wheels
-            .iter()
-            .all(|w| w.device_id != DeviceId::AUTOMATIC)
-    );
-    match control.select_wheel(DeviceId(999)) {
+    assert!(overview.wheels.iter().all(|w| w.device_id.is_some()));
+    match control.select_wheel(DeviceId::new(999)) {
         Err(ClientError::Broker { code, kind, .. }) => {
             assert_eq!(code, ResultCode::NotFound);
             assert_eq!(kind, ErrorKind::WheelNotFound);
@@ -255,8 +250,8 @@ fn overview_lists_wheels_and_select_is_bounded() {
     );
     let chosen = overview.wheels[1].device_id;
     let selected = control.select_wheel(chosen).unwrap();
-    assert_eq!(selected.selected_device_id, chosen);
-    assert!(!selected.is_automatic_selection);
+    assert_eq!(selected.pinned_device_id, chosen);
+    assert!(chosen.is_some());
     harness.wait_ready();
 }
 

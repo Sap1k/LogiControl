@@ -359,6 +359,14 @@ Semantics:
   `{"nativeModeCorrelated": "containerId"}`). A saved wheel that is not
   connected has `"saved"`. The kebab-case texts in logs and diagnostics
   (`mode-switch-failed:NotConnected`) are its `Display` form.
+- **Device IDs** are positive integers, valid for the broker process's
+  lifetime; `0` is refused. `null` means "none": a wheel entry's `deviceId`
+  is `null` for a saved wheel that is not connected, and the overview's
+  `pinnedDeviceId` is the wheel chosen with SelectWheel, `null` for automatic
+  selection (the wheel in use is the entry with `isSelected`).
+- **SelectWheel** pins `deviceId`; `"deviceId": null` (or no `deviceId`)
+  returns to automatic selection. An ID that is not connected fails with
+  `NotFound` / `WheelNotFound`.
 - **ValidateProfile** runs exactly the checks UpsertProfile would run and
   reports all problems (each with `field` and `kind`) without saving. A
   request that could be saved yields an empty `issues` list.

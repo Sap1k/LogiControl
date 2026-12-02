@@ -5,7 +5,7 @@
 //! JSON output is the broker's own record (camelCase, as on the wire),
 //! pretty-printed. Text output is plain sentences and aligned tables.
 
-use logicontrol_common::Severity;
+use logicontrol_common::{DeviceId, Severity};
 use logicontrol_protocol::control::{
     BrokerInfo, BrokerTelemetryStatus, DiagnosticEntry, DiagnosticEventPage, Overview,
     WheelControlInfo, WheelProfileSet, WheelTuningSettings,
@@ -132,16 +132,19 @@ fn selected_wheel(overview: &Overview) -> Option<&WheelControlInfo> {
         .iter()
         .find(|wheel| wheel.is_selected)
         .or_else(|| {
-            overview
-                .wheels
-                .iter()
-                .find(|w| w.device_id == overview.selected_device_id && w.device_id.0 != 0)
+            let pinned = overview.pinned_device_id?;
+            overview.wheels.iter().find(|w| w.device_id == Some(pinned))
         })
+}
+
+/// A device ID, or `-` for a wheel that is not connected.
+fn device_text(device: Option<DeviceId>) -> String {
+    device.map_or_else(|| "-".to_owned(), |device| device.to_string())
 }
 
 /// `status`.
 pub fn overview_text(overview: &Overview) -> String {
-    let selection = if overview.is_automatic_selection {
+    let selection = if overview.pinned_device_id.is_none() {
         "automatic selection"
     } else {
         "manual selection"
@@ -156,7 +159,7 @@ pub fn overview_text(overview: &Overview) -> String {
             } else {
                 ", not ready"
             },
-            wheel.device_id
+            device_text(wheel.device_id)
         ),
         None if overview.wheels.is_empty() => format!("none connected ({selection})"),
         None => format!("none selected ({selection})"),
@@ -232,11 +235,7 @@ pub fn devices_text(overview: &Overview) -> String {
         .iter()
         .map(|wheel| {
             vec![
-                if wheel.device_id.0 == 0 {
-                    "-".to_owned()
-                } else {
-                    wheel.device_id.to_string()
-                },
+                device_text(wheel.device_id),
                 wheel.display_name.clone(),
                 if wheel.presented_product_id == 0 {
                     "-".to_owned()
@@ -273,7 +272,7 @@ pub fn devices_text(overview: &Overview) -> String {
     let _ = writeln!(
         out,
         "Selection: {}.",
-        if overview.is_automatic_selection {
+        if overview.pinned_device_id.is_none() {
             "automatic"
         } else {
             "manual"
@@ -284,15 +283,16 @@ pub fn devices_text(overview: &Overview) -> String {
 
 /// `select` (the reply is the new overview).
 pub fn selected_text(overview: &Overview) -> String {
-    if overview.is_automatic_selection {
+    let Some(pinned) = overview.pinned_device_id else {
         return "Automatic wheel selection is on.\n".to_owned();
-    }
+    };
     match selected_wheel(overview) {
         Some(wheel) => format!(
             "Selected wheel {} ({}).\n",
-            wheel.device_id, wheel.display_name
+            device_text(wheel.device_id),
+            wheel.display_name
         ),
-        None => format!("Selected wheel {}.\n", overview.selected_device_id),
+        None => format!("Selected wheel {pinned}.\n"),
     }
 }
 
@@ -440,7 +440,7 @@ pub fn info_text(info: &BrokerInfo) -> String {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use logicontrol_common::{ConfigurationId, DeviceId};
+    use logicontrol_common::ConfigurationId;
     use logicontrol_protocol::control::{GameProfileInfo, TelemetrySummary};
     use logicontrol_protocol::{LifecycleReason, WheelModel};
 
@@ -449,7 +449,7 @@ pub(crate) mod tests {
             configuration_id: ConfigurationId(uuid::Uuid::from_u128(
                 0x4322029f_bbeb_48df_9757_9cb1d9bfd0ad,
             )),
-            device_id: DeviceId(1),
+            device_id: DeviceId::new(1),
             model: WheelModel::DrivingForceGT,
             display_name: "Driving Force GT".into(),
             vendor_id: 0x046D,
@@ -481,8 +481,7 @@ pub(crate) mod tests {
             has_active_effects: false,
             provider_session_count: 0,
             downloaded_effect_count: 0,
-            is_automatic_selection: true,
-            selected_device_id: DeviceId(1),
+            pinned_device_id: None,
             active_configuration_id: Some(wheel().configuration_id),
             lifecycle_state: DeviceLifecycleState::Attached,
             lifecycle_reason: LifecycleReason::OutputReady,
@@ -557,7 +556,7 @@ pub(crate) mod tests {
             "Automatic wheel selection is on.\n"
         );
         let mut manual = overview();
-        manual.is_automatic_selection = false;
+        manual.pinned_device_id = DeviceId::new(1);
         assert_eq!(
             selected_text(&manual),
             "Selected wheel 1 (Driving Force GT).\n"

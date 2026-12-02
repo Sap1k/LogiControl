@@ -69,7 +69,7 @@ pub enum SelectError {
 }
 
 enum Request {
-    Select(DeviceId),
+    Select(Option<DeviceId>),
     SetSettings(RuntimeSettings, SettingsOrigin),
     Remove(ConfigurationId),
     Shutdown,
@@ -171,10 +171,10 @@ impl DeviceManagerHandle {
         (self.inner.options.output_ready_timeout.to_duration() * 2).max(Duration::from_secs(1))
     }
 
-    /// Pins a wheel ([`DeviceId::AUTOMATIC`] for automatic selection) and
+    /// Pins a wheel (`None` for automatic selection) and
     /// waits until the transition it causes has ended (attached, faulted,
     /// waiting for power, or superseded), at most `select_timeout`.
-    pub fn select(&self, device: DeviceId) -> Result<(), SelectError> {
+    pub fn select(&self, device: Option<DeviceId>) -> Result<(), SelectError> {
         let timeout = self.inner.options.select_timeout.to_duration();
         match self.inner.request(Request::Select(device), Some(timeout)) {
             Some(ReplyOutcome::Select(SelectResult::Applied)) => Ok(()),

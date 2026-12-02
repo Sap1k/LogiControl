@@ -353,17 +353,32 @@ impl fmt::Display for SessionId {
 
 /// Identifies one physical wheel for the lifetime of the broker process.
 ///
-/// Zero means "automatic selection" in requests and "not connected" in listings.
-#[derive(Copy, Clone, Ord, PartialOrd, Eq, PartialEq, Hash, Debug, Default)]
+/// Never zero. Where no wheel is meant ("automatic selection", "not
+/// connected"), the type is `Option<DeviceId>`. In JSON it is the number;
+/// `0` does not deserialize.
+#[derive(Copy, Clone, Ord, PartialOrd, Eq, PartialEq, Hash, Debug)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(transparent))]
-pub struct DeviceId(pub u64);
+pub struct DeviceId(NonZeroU64);
 
 impl DeviceId {
-    pub const AUTOMATIC: DeviceId = DeviceId(0);
+    /// The wheel with this number; `None` for 0.
+    pub const fn new(id: u64) -> Option<DeviceId> {
+        match NonZeroU64::new(id) {
+            Some(id) => Some(DeviceId(id)),
+            None => None,
+        }
+    }
 
-    pub const fn is_automatic(self) -> bool {
-        self.0 == 0
+    /// The wheel number; never 0.
+    pub const fn get(self) -> u64 {
+        self.0.get()
+    }
+}
+
+impl From<NonZeroU64> for DeviceId {
+    fn from(id: NonZeroU64) -> Self {
+        DeviceId(id)
     }
 }
 
@@ -464,6 +479,15 @@ mod tests {
         assert_eq!(NonZeroU64::from(id).get(), 42);
         assert_eq!(SessionId::from(NonZeroU64::MIN), SessionId::new(1).unwrap());
         assert_eq!(id.to_string(), "42");
+    }
+
+    #[test]
+    fn device_id_refuses_zero() {
+        assert_eq!(DeviceId::new(0), None);
+        let id = DeviceId::new(7).unwrap();
+        assert_eq!(id.get(), 7);
+        assert_eq!(DeviceId::from(NonZeroU64::MIN), DeviceId::new(1).unwrap());
+        assert_eq!(id.to_string(), "7");
     }
 
     #[test]

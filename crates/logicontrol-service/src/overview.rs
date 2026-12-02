@@ -16,7 +16,6 @@
 //! while effects play the tick counter changes and so does the revision.)
 
 use crate::service::{RuntimeView, Service, lock};
-use logicontrol_common::DeviceId;
 use logicontrol_devices::{DeviceSnapshot, WheelCandidate};
 use logicontrol_protocol::catalog::definition;
 use logicontrol_protocol::control::{
@@ -48,7 +47,7 @@ impl OverviewTracker {
 fn connected_wheel(candidate: &WheelCandidate) -> WheelControlInfo {
     WheelControlInfo {
         configuration_id: candidate.configuration_id,
-        device_id: candidate.device_id,
+        device_id: Some(candidate.device_id),
         model: candidate.model,
         display_name: candidate.display_name.to_owned(),
         vendor_id: candidate.vendor_id,
@@ -90,7 +89,7 @@ fn build(service: &Service, snapshot: &DeviceSnapshot, view: &RuntimeView) -> Ov
         let wheel_definition = definition(saved.model);
         wheels.push(WheelControlInfo {
             configuration_id: saved.configuration_id,
-            device_id: DeviceId::AUTOMATIC,
+            device_id: None,
             model: saved.model,
             display_name: saved.display_name.clone(),
             vendor_id: logicontrol_protocol::catalog::LOGITECH_VENDOR_ID,
@@ -156,8 +155,7 @@ fn build(service: &Service, snapshot: &DeviceSnapshot, view: &RuntimeView) -> Ov
         has_active_effects: view.status.has_active_effects,
         provider_session_count: view.status.session_count,
         downloaded_effect_count: view.status.downloaded_effect_count,
-        is_automatic_selection: snapshot.automatic_selection,
-        selected_device_id: snapshot.selected_device,
+        pinned_device_id: snapshot.pinned_device,
         active_configuration_id,
         lifecycle_state: snapshot.lifecycle_state,
         lifecycle_reason: snapshot.lifecycle_reason,

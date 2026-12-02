@@ -303,18 +303,29 @@ pub enum UiEvent {
 /// A control request for the main worker. One variant per `ControlApi` call used.
 #[derive(Clone, Eq, PartialEq, Debug)]
 pub enum Request {
-    Overview { if_changed_since: Option<u64> },
-    SelectWheel { device: DeviceId },
-    Profiles { wheel: ConfigurationId },
+    Overview {
+        if_changed_since: Option<u64>,
+    },
+    /// `None` selects automatic mode.
+    SelectWheel {
+        device: Option<DeviceId>,
+    },
+    Profiles {
+        wheel: ConfigurationId,
+    },
     ValidateProfile(UpsertProfileRequest),
     UpsertProfile(UpsertProfileRequest),
     DeleteProfile(DeleteProfileRequest),
     SetWheelDefault(SetWheelDefaultRequest),
     ImportProfiles(ImportRequest),
-    RemoveWheelConfiguration { wheel: ConfigurationId },
+    RemoveWheelConfiguration {
+        wheel: ConfigurationId,
+    },
     RecentApplications,
     StartInputMonitor,
-    InputSnapshot { after_sequence: u64 },
+    InputSnapshot {
+        after_sequence: u64,
+    },
     StopInputMonitor,
     Diagnostics,
     DiagnosticEvents(DiagnosticPageRequest),
@@ -571,9 +582,7 @@ fn handle(s: &mut AppState, event: UiEvent, fx: &mut Fx) {
                     s,
                     fx,
                     Purpose::SelectWheel,
-                    Request::SelectWheel {
-                        device: DeviceId::AUTOMATIC,
-                    },
+                    Request::SelectWheel { device: None },
                 );
             }
         }
@@ -581,7 +590,7 @@ fn handle(s: &mut AppState, event: UiEvent, fx: &mut Fx) {
             if let Some(id) = parse_config(&key)
                 && s.connection.is_connected()
                 && let Some(w) = s.wheel(id)
-                && w.device_id.0 == 0
+                && w.device_id.is_none()
             {
                 let name = w.display_name.clone();
                 ask(s, ConfirmSubject::RemoveWheel { wheel: id, name });
@@ -1727,7 +1736,7 @@ fn apply_overview(s: &mut AppState, overview: Overview, fx: &mut Fx) {
     // Confirmations whose subject is gone are cancelled.
     let cancel = match s.confirm.as_ref().map(|c| &c.subject) {
         Some(ConfirmSubject::RemoveWheel { wheel, .. }) => {
-            s.wheel(*wheel).is_none_or(|w| w.device_id.0 != 0)
+            s.wheel(*wheel).is_none_or(|w| w.device_id.is_some())
         }
         Some(ConfirmSubject::ResetEmergencyStop) => !latched,
         _ => false,
@@ -1777,12 +1786,21 @@ fn use_wheel(s: &mut AppState, id: Option<ConfigurationId>, fx: &mut Fx) {
     let Some(wheel) = id.and_then(|id| s.wheel(id)) else {
         return;
     };
-    if !s.connection.is_connected() || wheel.device_id.0 == 0 {
+    let Some(device) = wheel.device_id else {
+        return;
+    };
+    if !s.connection.is_connected() {
         return;
     }
-    let device = wheel.device_id;
     force_stop(s, None, fx);
-    send(s, fx, Purpose::SelectWheel, Request::SelectWheel { device });
+    send(
+        s,
+        fx,
+        Purpose::SelectWheel,
+        Request::SelectWheel {
+            device: Some(device),
+        },
+    );
 }
 
 // ============================================================================
@@ -2366,7 +2384,8 @@ fn confirm_answer(s: &mut AppState, token: &str, answer: Answer, fx: &mut Fx) {
             }
         }
         (ConfirmSubject::RemoveWheel { wheel, .. }, Answer::Accept) => {
-            if s.connection.is_connected() && s.wheel(wheel).is_some_and(|w| w.device_id.0 == 0) {
+            if s.connection.is_connected() && s.wheel(wheel).is_some_and(|w| w.device_id.is_none())
+            {
                 send(
                     s,
                     fx,

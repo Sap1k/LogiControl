@@ -399,12 +399,12 @@ pub fn status(s: &AppState) -> (BrokerStatus, String, String, MessageKind) {
                         strings::friendly_reason(w.lifecycle_reason).to_owned(),
                         MessageKind::Warning,
                     ),
-                    None if o.wheels.iter().filter(|w| w.device_id.0 != 0).count() > 1 => (
+                    None if o.wheels.iter().filter(|w| w.device_id.is_some()).count() > 1 => (
                         strings::STATUS_CHOOSE_WHEEL.to_owned(),
                         strings::STATUS_CHOOSE_WHEEL_DETAIL.to_owned(),
                         MessageKind::Warning,
                     ),
-                    None => match o.wheels.iter().find(|w| w.device_id.0 != 0) {
+                    None => match o.wheels.iter().find(|w| w.device_id.is_some()) {
                         // One connected wheel that cannot be selected (for
                         // example an ambiguous identity): its own state.
                         Some(w) => (
@@ -643,7 +643,7 @@ fn overview(s: &AppState) -> OverviewView {
             game_active: false,
         },
     };
-    let automatic = live.is_none_or(|o| o.is_automatic_selection);
+    let automatic = live.is_none_or(|o| o.pinned_device_id.is_none());
     let wheel_name = s
         .selected_wheel()
         .filter(|_| live.is_some())
@@ -683,7 +683,7 @@ fn content_base(s: &AppState) -> Option<ContentState> {
 
 /// Maps a wheel record to its list row.
 pub fn wheel_row(info: &WheelControlInfo) -> WheelRow {
-    let connected = info.device_id.0 != 0;
+    let connected = info.device_id.is_some();
     let conflict = info.identity_status == WheelIdentityStatus::Conflicting;
     let (status, status_kind) = if conflict {
         (strings::WHEEL_CONFLICT, MessageKind::Error)
@@ -790,7 +790,7 @@ fn wheel(s: &AppState) -> WheelView {
         .wheel
         .and_then(|id| s.wheels().iter().position(|w| w.configuration_id == id))
         .map_or(-1, |i| i as i32);
-    let connected = edited.is_some_and(|w| w.device_id.0 != 0);
+    let connected = edited.is_some_and(|w| w.device_id.is_some());
     let o = s.overview.as_ref();
     let editor = &s.wheel_editor;
     let issue = reduce::wheel_default_issue(s);
@@ -801,7 +801,7 @@ fn wheel(s: &AppState) -> WheelView {
         wheels: s.wheels().iter().map(wheel_row).collect(),
         edited_index,
         edited_is_active: edited.is_some_and(|w| w.is_selected),
-        selection_automatic: o.is_none_or(|o| o.is_automatic_selection),
+        selection_automatic: o.is_none_or(|o| o.pinned_device_id.is_none()),
         can_remove: s.connection.is_connected() && edited.is_some() && !connected,
         remove_hint: ss(if !s.connection.is_connected() {
             strings::REMOVE_HINT_BROKER
@@ -1054,7 +1054,7 @@ fn profiles(s: &AppState) -> ProfilesView {
             .wheel
             .and_then(|id| s.wheels().iter().position(|w| w.configuration_id == id))
             .map_or(-1, |i| i as i32),
-        wheel_detail: ss(if edited.is_some_and(|w| w.device_id.0 == 0) {
+        wheel_detail: ss(if edited.is_some_and(|w| w.device_id.is_none()) {
             strings::PROFILE_WHEEL_DISCONNECTED
         } else {
             strings::PROFILE_WHEEL_DETAIL

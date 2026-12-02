@@ -478,13 +478,13 @@ fn reselecting_after_a_superseded_calibration_calibrates_again() {
     let dfgt = id_of(driver.snapshot(), WheelModel::DrivingForceGT);
     let g27_id = id_of(driver.snapshot(), WheelModel::G27);
     driver.set_hold(true);
-    driver.start_select(dfgt);
+    driver.start_select(Some(dfgt));
     driver.run_next(); // scan
     assert!(matches!(
         driver.held().next(),
         Some(logicontrol_devices::DeviceAction::Calibrate { .. })
     ));
-    driver.start_select(g27_id);
+    driver.start_select(Some(g27_id));
     driver.complete_next(|action| DeviceEvent::CalibrationDone {
         op: action.operation().expect("operation"),
         result: Err(HidError::Cancelled),
@@ -497,7 +497,7 @@ fn reselecting_after_a_superseded_calibration_calibrates_again() {
     fixture
         .calibration
         .set_default(CalibrationBehavior::Succeed(DEFAULT_OBSERVATION));
-    assert_eq!(driver.select(dfgt), Some(SelectResult::Applied));
+    assert_eq!(driver.select(Some(dfgt)), Some(SelectResult::Applied));
     assert_eq!(fixture.calibration.call_count(), 1);
 }
 

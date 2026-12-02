@@ -178,8 +178,8 @@ pub fn validate_tuning(
 #[serde(rename_all = "camelCase")]
 pub struct WheelControlInfo {
     pub configuration_id: ConfigurationId,
-    /// Zero when the wheel is saved but not connected.
-    pub device_id: DeviceId,
+    /// `None` when the wheel is saved but not connected.
+    pub device_id: Option<DeviceId>,
     pub model: WheelModel,
     pub display_name: String,
     pub vendor_id: u16,
@@ -233,9 +233,10 @@ pub struct Overview {
     pub has_active_effects: bool,
     pub provider_session_count: u32,
     pub downloaded_effect_count: u32,
-    pub is_automatic_selection: bool,
-    /// Zero when no wheel is selected.
-    pub selected_device_id: DeviceId,
+    /// The wheel chosen with SelectWheel; `None` for automatic selection.
+    /// The wheel in use is the entry of [`wheels`](Self::wheels) with
+    /// `is_selected`.
+    pub pinned_device_id: Option<DeviceId>,
     pub active_configuration_id: Option<ConfigurationId>,
     pub lifecycle_state: DeviceLifecycleState,
     pub lifecycle_reason: LifecycleReason,
@@ -261,8 +262,8 @@ pub struct OverviewRequest {
 #[derive(Copy, Clone, Eq, PartialEq, Hash, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SelectWheelRequest {
-    /// Zero selects automatic mode.
-    pub device_id: DeviceId,
+    /// The wheel to use; `None` selects automatic mode.
+    pub device_id: Option<DeviceId>,
 }
 
 #[derive(Copy, Clone, Eq, PartialEq, Hash, Debug, Serialize, Deserialize)]
@@ -884,7 +885,7 @@ control_requests! {
     /// `if_changed_since` the reply is empty (`None`) when nothing changed;
     /// the default request travels as an empty payload.
     GetOverview(OverviewRequest) = GET_OVERVIEW, default_as_empty => optional(Overview);
-    /// SelectWheel (`0x0101`): selects a wheel (device ID zero = automatic).
+    /// SelectWheel (`0x0101`): selects a wheel (no device ID = automatic).
     SelectWheel(SelectWheelRequest) = SELECT_WHEEL, json => json(Overview);
     /// GetProfiles (`0x0102`): one saved wheel's default settings and profiles.
     GetProfiles(WheelConfigurationRequest) = GET_PROFILES, json => json(WheelProfileSet);
@@ -1070,9 +1071,17 @@ mod tests {
     fn unknown_fields_are_ignored_and_optional_fields_default() {
         let json = r#"{"deviceId": 3, "futureField": true}"#;
         let request: SelectWheelRequest = serde_json::from_str(json).unwrap();
-        assert_eq!(request.device_id, DeviceId(3));
+        assert_eq!(request.device_id, DeviceId::new(3));
         let request: OverviewRequest = serde_json::from_str("{}").unwrap();
         assert_eq!(request.if_changed_since, None);
+    }
+
+    #[test]
+    fn automatic_selection_is_a_null_device_id() {
+        let automatic = SelectWheel(SelectWheelRequest { device_id: None });
+        assert_eq!(automatic.encode().unwrap(), br#"{"deviceId":null}"#);
+        assert_eq!(SelectWheel::decode(b"{}").unwrap(), automatic);
+        assert!(SelectWheel::decode(br#"{"deviceId":0}"#).is_err());
     }
 
     fn wheel() -> ConfigurationId {
@@ -1099,7 +1108,7 @@ mod tests {
             })
             .into(),
             SelectWheel(SelectWheelRequest {
-                device_id: DeviceId(3),
+                device_id: DeviceId::new(3),
             })
             .into(),
             GetProfiles(WheelConfigurationRequest {
@@ -1201,7 +1210,7 @@ mod tests {
     fn request_bodies_are_the_dto_json() {
         // The typed requests put the existing records on the wire unchanged.
         let request = SelectWheel(SelectWheelRequest {
-            device_id: DeviceId(3),
+            device_id: DeviceId::new(3),
         });
         assert_eq!(request.encode().unwrap(), br#"{"deviceId":3}"#);
         assert_eq!(GetTelemetry.encode().unwrap(), b"");
@@ -1278,7 +1287,7 @@ mod tests {
         assert_eq!(
             SelectWheel::decode(br#"{"deviceId":3,"futureField":1}"#).unwrap(),
             SelectWheel(SelectWheelRequest {
-                device_id: DeviceId(3)
+                device_id: DeviceId::new(3)
             })
         );
     }

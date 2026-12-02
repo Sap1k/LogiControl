@@ -394,7 +394,7 @@ fn monitor_main(
             return;
         }
         let snapshot = start.devices.snapshot();
-        if snapshot.selected_device != start.selected
+        if snapshot.selected_device != Some(start.selected)
             || snapshot
                 .attached_device_path
                 .as_deref()

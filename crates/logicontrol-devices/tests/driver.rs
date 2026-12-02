@@ -174,10 +174,7 @@ fn shutdown_cancels_a_blocked_calibration() {
 
     assert!(!handle.is_running());
     assert!(fixture.factory.opened().is_empty());
-    assert_eq!(
-        handle.select(DeviceId::AUTOMATIC),
-        Err(SelectError::ShutDown)
-    );
+    assert_eq!(handle.select(None), Err(SelectError::ShutDown));
 }
 
 #[test]
@@ -191,10 +188,13 @@ fn requests_are_answered_and_revisions_advance() {
     assert!(revision > 1);
     assert_eq!(handle.snapshot().revision, revision);
 
-    assert_eq!(handle.select(DeviceId(77)), Err(SelectError::UnknownDevice));
+    assert_eq!(
+        handle.select(DeviceId::new(77)),
+        Err(SelectError::UnknownDevice)
+    );
     let id = handle.snapshot().candidates[0].device_id;
-    assert_eq!(handle.select(id), Ok(()));
-    assert!(!handle.snapshot().automatic_selection);
+    assert_eq!(handle.select(Some(id)), Ok(()));
+    assert!(handle.snapshot().pinned_device.is_some());
     let wide = RuntimeSettings {
         range_degrees: 540,
         ..RuntimeSettings::DEFAULT

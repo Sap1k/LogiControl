@@ -352,10 +352,17 @@ fn use_this_wheel_and_automatic_selection_send_select_wheel() {
     assert_eq!(
         requests(&fx)[0],
         Request::SelectWheel {
-            device: DeviceId(3)
+            device: DeviceId::new(3)
         }
     );
-    assert!(!h.state.overview.as_ref().unwrap().is_automatic_selection);
+    assert!(
+        h.state
+            .overview
+            .as_ref()
+            .unwrap()
+            .pinned_device_id
+            .is_some()
+    );
     assert!(!present(&h.state).overview.selection_automatic);
     let fx = h.send(UiEvent::UseThisWheel(G27.to_string()));
     assert!(
@@ -363,12 +370,7 @@ fn use_this_wheel_and_automatic_selection_send_select_wheel() {
         "a disconnected wheel cannot be used"
     );
     let fx = h.send(UiEvent::UseAutomaticSelection);
-    assert_eq!(
-        requests(&fx)[0],
-        Request::SelectWheel {
-            device: DeviceId::AUTOMATIC
-        }
-    );
+    assert_eq!(requests(&fx)[0], Request::SelectWheel { device: None });
     assert!(present(&h.state).overview.selection_automatic);
 }
 

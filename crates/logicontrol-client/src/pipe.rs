@@ -348,7 +348,7 @@ impl ControlApi for PipeControlClient {
         self.call_optional(opcode::GET_OVERVIEW, &payload)
     }
 
-    fn select_wheel(&mut self, device: DeviceId) -> ClientResult<Overview> {
+    fn select_wheel(&mut self, device: Option<DeviceId>) -> ClientResult<Overview> {
         let payload = to_json(&SelectWheelRequest { device_id: device })?;
         self.call_json(opcode::SELECT_WHEEL, &payload)
     }

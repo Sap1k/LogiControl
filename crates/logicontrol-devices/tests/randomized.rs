@@ -212,11 +212,11 @@ fn run(script: &[(u8, u8, u16)]) -> (usize, usize) {
                 sim.next_reply += 1;
                 let candidates = &m.snapshot().candidates;
                 let device = match choice % 4 {
-                    0 => DeviceId::AUTOMATIC,
-                    1 => DeviceId(500),
+                    0 => None,
+                    1 => DeviceId::new(500),
                     _ => candidates
                         .get(usize::from(choice) % candidates.len().max(1))
-                        .map_or(DeviceId::AUTOMATIC, |c| c.device_id),
+                        .map(|c| c.device_id),
                 };
                 DeviceEvent::Select {
                     device,

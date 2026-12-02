@@ -216,10 +216,9 @@ fn select_wheel(
             service.log(
                 Severity::Info,
                 "wheels",
-                if request.device_id.is_automatic() {
-                    "automatic wheel selection".to_owned()
-                } else {
-                    format!("wheel {} selected", request.device_id)
+                match request.device_id {
+                    None => "automatic wheel selection".to_owned(),
+                    Some(device) => format!("wheel {device} selected"),
                 },
             );
             Ok(overview::current(service))
@@ -536,7 +535,7 @@ fn start_monitor(service: &Service, control: SessionId) -> Result<(), Failure> {
         control.get(),
         MonitorStart {
             device,
-            selected: snapshot.selected_device,
+            selected: wheel.device_id,
             devices: Arc::clone(&service.devices),
             counters: Arc::clone(&service.counters),
             diagnostics: Arc::clone(&service.diagnostics),

@@ -260,14 +260,14 @@ impl InlineDriver {
     }
 
     /// Sends a selection and returns its reply id without settling.
-    pub fn start_select(&mut self, device: DeviceId) -> ReplyId {
+    pub fn start_select(&mut self, device: Option<DeviceId>) -> ReplyId {
         let reply = self.reply_id();
         self.send(DeviceEvent::Select { device, reply });
         reply
     }
 
     /// Selects and settles. `None` if the transition is still held.
-    pub fn select(&mut self, device: DeviceId) -> Option<SelectResult> {
+    pub fn select(&mut self, device: Option<DeviceId>) -> Option<SelectResult> {
         let reply = self.start_select(device);
         self.settle();
         match self.take_reply(reply) {

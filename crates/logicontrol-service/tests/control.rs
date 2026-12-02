@@ -7,7 +7,7 @@ mod common;
 
 use common::*;
 use logicontrol_client::{ClientError, ControlApi};
-use logicontrol_common::{ConfigurationId, DeviceId, Micros};
+use logicontrol_common::{ConfigurationId, Micros};
 use logicontrol_hid::testing::{
     FakeHid, FakeInputReader, devices, input_report, synthetic_wheel_device,
 };
@@ -364,7 +364,7 @@ fn a_connected_wheel_cannot_be_removed_but_a_saved_one_can() {
         .iter()
         .find(|w| w.configuration_id == wheel)
         .unwrap();
-    assert_eq!(saved.device_id, DeviceId::AUTOMATIC);
+    assert_eq!(saved.device_id, None);
     assert!(!saved.is_ready);
     // A detach still finishing is refused as "try again".
     assert!(eventually(|| control
@@ -448,7 +448,7 @@ fn selection_changes_the_overview() {
     );
     let mut control = harness.control();
     let before = overview(&mut control);
-    assert!(before.is_automatic_selection);
+    assert_eq!(before.pinned_device_id, None);
     let g27 = before
         .wheels
         .iter()
