@@ -15,7 +15,7 @@ use logicontrol_protocol::control::{
 };
 use logicontrol_protocol::ipc::{ErrorKind, PROTOCOL_MAJOR, PROTOCOL_MINOR, ResultCode};
 use logicontrol_protocol::validate::{
-    MAXIMUM_RANGE_DEGREES, MINIMUM_RANGE_DEGREES, validate_runtime_settings,
+    MAXIMUM_RANGE_DEGREES, MINIMUM_RANGE_DEGREES, runtime_setting_out_of_range,
 };
 use logicontrol_protocol::{NOMINAL_MAX, RuntimeSettings};
 use std::sync::Arc;
@@ -111,18 +111,13 @@ pub(super) fn set_runtime_settings(
     service: &Service,
     settings: RuntimeSettings,
 ) -> Result<(), Failure> {
-    if validate_runtime_settings(&settings).is_err() {
-        let field =
-            if !(MINIMUM_RANGE_DEGREES..=MAXIMUM_RANGE_DEGREES).contains(&settings.range_degrees) {
-                "rangeDegrees"
-            } else {
-                ""
-            };
-        return Err(Failure::invalid(
-            field,
+    if let Some(issue) = runtime_setting_out_of_range(&settings) {
+        return Err(Failure::new(
+            ResultCode::InvalidArgument,
+            issue.kind,
+            issue.field,
             format!(
-                "runtime settings are outside their supported ranges \
-                 (range {MINIMUM_RANGE_DEGREES}..={MAXIMUM_RANGE_DEGREES}, gains 0..={NOMINAL_MAX})"
+                "runtime settings are outside their supported ranges                  (range {MINIMUM_RANGE_DEGREES}..={MAXIMUM_RANGE_DEGREES}, gains 0..={NOMINAL_MAX})"
             ),
         ));
     }

@@ -406,8 +406,9 @@ Semantics:
   `masterGain`, `periodicGain`, `springGain`, `damperGain`, `frictionGain`,
   `boundaryForce` and `idleAutocenter`, every field required. Gains and forces
   are `0..=10000`; the range is `40..=900` degrees. A value outside those bounds
-  is `InvalidArgument` (`field` `rangeDegrees` when the range is the offender);
-  a range the selected wheel does not support is `InvalidArgument` /
+  is `InvalidArgument` with `field` naming the first offending setting:
+  `RangeUnsupported` for `rangeDegrees`, `GainOutOfRange` for a gain or force.
+  A range the selected wheel does not support is also `InvalidArgument` /
   `RangeUnsupported`. Accepted settings take effect at once.
 - **EmergencyStop** latches: output is forced to zero, every provider effect is
   stopped, and provider Hello and StartEffect are refused until

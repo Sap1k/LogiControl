@@ -6,6 +6,7 @@
 //! applies them again on receipt: game-controlled values are never trusted.
 //! The accepted ranges match the legacy `EffectDefinitionValidator` exactly.
 
+use crate::ipc::ErrorKind;
 use crate::model::{EffectDefinition, EffectParameters, NOMINAL_MAX, RuntimeSettings};
 
 /// Most effects one provider session may have downloaded at once.
@@ -99,19 +100,49 @@ pub fn validate_effect(definition: &EffectDefinition) -> Result<(), ValidationEr
 /// Whether a specific wheel supports `range_degrees` (for example the Driving
 /// Force Pro's discrete 200/900) is checked separately against the wheel catalog.
 pub fn validate_runtime_settings(settings: &RuntimeSettings) -> Result<(), ValidationError> {
-    let valid = (MINIMUM_RANGE_DEGREES..=MAXIMUM_RANGE_DEGREES).contains(&settings.range_degrees)
-        && in_unsigned_range(settings.master_gain)
-        && in_unsigned_range(settings.periodic_gain)
-        && in_unsigned_range(settings.spring_gain)
-        && in_unsigned_range(settings.damper_gain)
-        && in_unsigned_range(settings.friction_gain)
-        && in_unsigned_range(settings.boundary_force)
-        && in_unsigned_range(settings.idle_autocenter);
-    if valid {
-        Ok(())
-    } else {
-        Err(ValidationError::RuntimeSettingOutOfRange)
+    match runtime_setting_out_of_range(settings) {
+        None => Ok(()),
+        Some(_) => Err(ValidationError::RuntimeSettingOutOfRange),
     }
+}
+
+/// A runtime setting outside the protocol-wide bounds.
+#[derive(Copy, Clone, Eq, PartialEq, Debug)]
+pub struct RuntimeSettingOutOfRange {
+    /// The setting's camelCase name in the control plane's JSON.
+    pub field: &'static str,
+    /// [`ErrorKind::RangeUnsupported`] for the steering range,
+    /// [`ErrorKind::GainOutOfRange`] for a gain or force.
+    pub kind: ErrorKind,
+}
+
+/// The first runtime setting outside the protocol-wide bounds (the steering
+/// range first, then the gains in field order), or `None` when
+/// [`validate_runtime_settings`] accepts `settings`.
+pub fn runtime_setting_out_of_range(
+    settings: &RuntimeSettings,
+) -> Option<RuntimeSettingOutOfRange> {
+    if !(MINIMUM_RANGE_DEGREES..=MAXIMUM_RANGE_DEGREES).contains(&settings.range_degrees) {
+        return Some(RuntimeSettingOutOfRange {
+            field: "rangeDegrees",
+            kind: ErrorKind::RangeUnsupported,
+        });
+    }
+    [
+        ("masterGain", settings.master_gain),
+        ("periodicGain", settings.periodic_gain),
+        ("springGain", settings.spring_gain),
+        ("damperGain", settings.damper_gain),
+        ("frictionGain", settings.friction_gain),
+        ("boundaryForce", settings.boundary_force),
+        ("idleAutocenter", settings.idle_autocenter),
+    ]
+    .into_iter()
+    .find(|&(_, value)| !in_unsigned_range(value))
+    .map(|(field, _)| RuntimeSettingOutOfRange {
+        field,
+        kind: ErrorKind::GainOutOfRange,
+    })
 }
 
 #[cfg(test)]
@@ -254,6 +285,38 @@ mod tests {
         assert_eq!(
             validate_runtime_settings(&settings),
             Err(ValidationError::RuntimeSettingOutOfRange)
+        );
+    }
+
+    #[test]
+    fn the_offending_runtime_setting_is_named() {
+        assert_eq!(
+            runtime_setting_out_of_range(&RuntimeSettings::DEFAULT),
+            None
+        );
+        let issue = |settings| runtime_setting_out_of_range(&settings).map(|i| (i.field, i.kind));
+        assert_eq!(
+            issue(RuntimeSettings {
+                range_degrees: 901,
+                master_gain: -1,
+                ..RuntimeSettings::DEFAULT
+            }),
+            Some(("rangeDegrees", ErrorKind::RangeUnsupported)),
+            "the range is reported first"
+        );
+        assert_eq!(
+            issue(RuntimeSettings {
+                master_gain: 10_001,
+                ..RuntimeSettings::DEFAULT
+            }),
+            Some(("masterGain", ErrorKind::GainOutOfRange))
+        );
+        assert_eq!(
+            issue(RuntimeSettings {
+                idle_autocenter: -1,
+                ..RuntimeSettings::DEFAULT
+            }),
+            Some(("idleAutocenter", ErrorKind::GainOutOfRange))
         );
     }
 }

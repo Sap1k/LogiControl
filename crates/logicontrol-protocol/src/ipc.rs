@@ -193,6 +193,8 @@ pub enum ErrorKind {
     ProfileLimit = 108,
     ProfileNotFound = 109,
     WheelLimit = 110,
+    /// A runtime gain or force setting outside `0..=10000`.
+    GainOutOfRange = 111,
 
     // Wheels.
     WheelNotFound = 200,

@@ -305,6 +305,36 @@ fn driving_force_pro_rejects_an_unsupported_range() {
 }
 
 #[test]
+fn out_of_range_runtime_settings_name_the_setting() {
+    let harness = TestBroker::synthetic();
+    let mut control = harness.control();
+    let current = control.runtime_settings().unwrap();
+
+    let mut settings = current;
+    settings.range_degrees = 901;
+    assert_eq!(
+        broker_error(control.set_runtime_settings(&settings)),
+        (
+            ResultCode::InvalidArgument,
+            ErrorKind::RangeUnsupported,
+            Some("rangeDegrees".to_owned())
+        )
+    );
+
+    let mut settings = current;
+    settings.spring_gain = 10_001;
+    assert_eq!(
+        broker_error(control.set_runtime_settings(&settings)),
+        (
+            ResultCode::InvalidArgument,
+            ErrorKind::GainOutOfRange,
+            Some("springGain".to_owned())
+        )
+    );
+    assert_eq!(control.runtime_settings().unwrap(), current);
+}
+
+#[test]
 fn import_dry_run_then_commit() {
     let harness = TestBroker::synthetic();
     let mut control = harness.control();

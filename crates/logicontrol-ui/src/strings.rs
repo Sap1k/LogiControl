@@ -404,6 +404,7 @@ pub fn error_kind_text(kind: ErrorKind) -> &'static str {
             "This profile no longer exists. It may have been deleted elsewhere."
         }
         ErrorKind::WheelLimit => "The maximum number of saved wheels has been reached.",
+        ErrorKind::GainOutOfRange => "A force setting is outside its supported range.",
         ErrorKind::WheelNotFound => "This wheel is no longer known to the broker.",
         ErrorKind::WheelNotReady => "The wheel is not ready yet.",
         ErrorKind::WheelConnected => "Disconnect this wheel before removing its saved settings.",
