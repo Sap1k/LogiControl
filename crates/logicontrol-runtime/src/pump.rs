@@ -453,7 +453,8 @@ impl OutputSink for HidOutputPump {
             shared.work.notify_one();
             return BarrierTicket(ticket);
         }
-        let force_reset_version = is_slot_zero_reset(&command).then_some(state.desired_version);
+        let force_reset_version =
+            is_slot_zero_reset(&shared.protocol, &command).then_some(state.desired_version);
         state.queue.push_back(Pending {
             command,
             published_at: now,

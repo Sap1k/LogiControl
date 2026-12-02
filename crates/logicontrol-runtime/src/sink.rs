@@ -149,10 +149,12 @@ pub fn encode_condition_change(
     }
 }
 
-/// True for the barriers that reset firmware slot 0: StopAll (`F3`) and slot-0
-/// stop (`13`) (legacy `IsSlotZeroReset`).
-pub fn is_slot_zero_reset(command: &LogitechCommand) -> bool {
-    matches!(command.0[0], 0xF3 | 0x13)
+/// True for the barriers that reset firmware slot 0: those whose command byte
+/// is `protocol`'s StopAll (`F3`) or slot-0 stop (`13`) (legacy
+/// `IsSlotZeroReset`, which also compared the command byte only).
+pub fn is_slot_zero_reset(protocol: &ClassicWheelProtocol, command: &LogitechCommand) -> bool {
+    let byte = command.0[0];
+    byte == protocol.stop_all().0[0] || byte == protocol.slot_stop(FirmwareSlot::CONSTANT).0[0]
 }
 
 /// A sink that discards everything (legacy `NullForceFeedbackOutputSink`).
@@ -254,14 +256,26 @@ mod tests {
     #[test]
     fn slot_zero_resets_are_stop_all_and_slot_zero_stop() {
         let protocol = ClassicWheelProtocol::new(definition(WheelModel::G27));
-        assert!(is_slot_zero_reset(&protocol.stop_all()));
+        assert!(is_slot_zero_reset(&protocol, &protocol.stop_all()));
         assert!(is_slot_zero_reset(
+            &protocol,
             &protocol.slot_stop(FirmwareSlot::CONSTANT)
         ));
         assert!(!is_slot_zero_reset(
+            &protocol,
             &protocol.slot_stop(FirmwareSlot::new(1).unwrap())
         ));
-        assert!(!is_slot_zero_reset(&protocol.disable_autocenter()));
+        assert!(!is_slot_zero_reset(
+            &protocol,
+            &protocol.disable_autocenter()
+        ));
+        // The command byte alone decides, as in the legacy pump.
+        assert_eq!(protocol.stop_all().0[0], 0xF3);
+        assert_eq!(protocol.slot_stop(FirmwareSlot::CONSTANT).0[0], 0x13);
+        assert!(is_slot_zero_reset(
+            &protocol,
+            &LogitechCommand([0xF3, 1, 2, 3, 4, 5, 6])
+        ));
     }
 
     #[test]

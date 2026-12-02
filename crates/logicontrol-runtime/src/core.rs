@@ -94,12 +94,17 @@ pub enum AttachError {
     AlreadyAttached,
 }
 
-/// The tick core. Owns the mixer and the attached output sink.
+/// An attached output: the sink and the protocol its reports are encoded for.
+struct Output {
+    sink: Arc<dyn OutputSink>,
+    protocol: ClassicWheelProtocol,
+}
+
+/// The tick core. Owns the mixer and the attached output.
 pub struct RuntimeCore<M> {
     mixer: M,
     clock: Arc<dyn Clock>,
-    protocol: Option<ClassicWheelProtocol>,
-    sink: Option<Arc<dyn OutputSink>>,
+    output: Option<Output>,
     output_generation: u64,
     had_active_effects: bool,
     applied_range: Option<i32>,
@@ -119,7 +124,7 @@ pub struct RuntimeCore<M> {
 impl<M: Mixer> fmt::Debug for RuntimeCore<M> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("RuntimeCore")
-            .field("output", &self.sink.as_ref().map(|s| s.id()))
+            .field("output", &self.output.as_ref().map(|o| o.sink.id()))
             .field("deadline", &self.deadline)
             .field("had_active_effects", &self.had_active_effects)
             .field("applied_range", &self.applied_range)
@@ -139,8 +144,7 @@ impl<M: Mixer> RuntimeCore<M> {
             steering: Arc::new(SteeringMailbox::new(Arc::clone(&clock))),
             mixer,
             clock,
-            protocol: None,
-            sink: None,
+            output: None,
             output_generation: 0,
             had_active_effects: false,
             applied_range: None,
@@ -167,7 +171,7 @@ impl<M: Mixer> RuntimeCore<M> {
 
     /// The attached sink, if any.
     pub fn output(&self) -> Option<&Arc<dyn OutputSink>> {
-        self.sink.as_ref()
+        self.output.as_ref().map(|output| &output.sink)
     }
 
     /// Increments whenever an output is attached or removed.
@@ -192,7 +196,7 @@ impl<M: Mixer> RuntimeCore<M> {
 
     pub fn telemetry(&self) -> RuntimeTelemetry {
         let mut snapshot = self.telemetry.snapshot();
-        snapshot.output = self.sink.as_ref().and_then(|sink| sink.telemetry());
+        snapshot.output = self.output().and_then(|sink| sink.telemetry());
         snapshot
     }
 
@@ -260,7 +264,7 @@ impl<M: Mixer> RuntimeCore<M> {
     /// armed for `now`, so this same step renders and publishes it.
     pub fn step(&mut self, now: Micros) -> StepReport {
         self.take_steering(now);
-        let report = if self.sink.as_ref().is_some_and(|sink| sink.is_faulted()) {
+        let report = if self.output().is_some_and(|sink| sink.is_faulted()) {
             self.handle_output_fault(now)
         } else if self.deadline.is_some_and(|deadline| now >= deadline) {
             self.tick(now)
@@ -290,15 +294,14 @@ impl<M: Mixer> RuntimeCore<M> {
         protocol: ClassicWheelProtocol,
         fault_waker: Option<FaultWaker>,
     ) -> Result<(), AttachError> {
-        if self.sink.is_some() {
+        if self.output.is_some() {
             return Err(AttachError::AlreadyAttached);
         }
-        self.protocol = Some(protocol);
         self.applied_range = None;
         self.applied_idle_autocenter = None;
         self.had_active_effects = false;
         sink.set_fault_waker(fault_waker);
-        self.sink = Some(sink);
+        self.output = Some(Output { sink, protocol });
         self.output_generation += 1;
         Ok(())
     }
@@ -307,10 +310,9 @@ impl<M: Mixer> RuntimeCore<M> {
     /// is the last report the runtime ever gives that sink; nothing is published
     /// to the sink afterwards. Returns `None` when nothing was attached.
     pub fn detach_output(&mut self) -> Option<DetachedOutput> {
-        let sink = self.sink.take()?;
+        let Output { sink, protocol } = self.output.take()?;
         sink.set_fault_waker(None);
-        let stop_all = self.stop_all_command();
-        let ticket = sink.publish_barrier(stop_all);
+        let ticket = sink.publish_barrier(protocol.stop_all());
         self.output_generation += 1;
         Some(DetachedOutput {
             sink,
@@ -326,12 +328,9 @@ impl<M: Mixer> RuntimeCore<M> {
         self.mixer.stop_all();
         self.render_and_publish(now);
         if self.last_barrier.is_none() {
-            let stop_all = self.stop_all_command();
-            if let Some(sink) = &self.sink {
-                self.last_barrier = Some(sink.publish_barrier(stop_all));
-            }
+            self.publish(ClassicWheelProtocol::stop_all);
         }
-        let sink = self.sink.as_ref()?;
+        let sink = self.output()?;
         Some((Arc::clone(sink), self.last_barrier.unwrap_or_default()))
     }
 
@@ -352,9 +351,7 @@ impl<M: Mixer> RuntimeCore<M> {
     /// attached sink and detaches it.
     pub fn fail_safe(&mut self) -> Option<DetachedOutput> {
         self.deadline = None;
-        if let Some(sink) = &self.sink {
-            sink.publish_software_force(0);
-        }
+        self.publish_force(0);
         self.detach_output()
     }
 
@@ -372,15 +369,6 @@ impl<M: Mixer> RuntimeCore<M> {
         }
     }
 
-    fn stop_all_command(&self) -> LogitechCommand {
-        match &self.protocol {
-            Some(protocol) => protocol.stop_all(),
-            // Every classic protocol uses the same StopAll; this is only
-            // reachable without an attached sink.
-            None => LogitechCommand([0xF3, 0, 0, 0, 0, 0, 0]),
-        }
-    }
-
     fn after(&self, now: Micros) -> Micros {
         Micros(self.clock.now().0.max(now.0))
     }
@@ -394,14 +382,14 @@ impl<M: Mixer> RuntimeCore<M> {
     }
 
     fn handle_output_fault(&mut self, now: Micros) -> StepReport {
-        let mut output = None;
-        if let Some(sink) = self.sink.take() {
+        let mut faulted = None;
+        if let Some(Output { sink, .. }) = self.output.take() {
             sink.set_fault_waker(None);
-            output = Some(sink.id());
+            faulted = Some(sink.id());
             self.output_generation += 1;
         }
         self.telemetry.record_output_fault();
-        if let Some(output) = output {
+        if let Some(output) = faulted {
             self.push_event(RuntimeEvent::OutputFaulted { output });
         }
         self.mixer.stop_all();
@@ -473,20 +461,20 @@ impl<M: Mixer> RuntimeCore<M> {
     }
 
     fn publish(&mut self, make: impl FnOnce(&ClassicWheelProtocol) -> LogitechCommand) {
-        if let (Some(sink), Some(protocol)) = (&self.sink, &self.protocol) {
+        if let Some(Output { sink, protocol }) = &self.output {
             self.last_barrier = Some(sink.publish_barrier(make(protocol)));
         }
     }
 
     fn publish_force(&self, force: i32) {
-        if let Some(sink) = &self.sink {
+        if let Some(sink) = self.output() {
             sink.publish_software_force(force);
         }
     }
 
     fn publish_condition_changes(&mut self) {
         while let Some(change) = self.mixer.pop_condition_change() {
-            if let Some(sink) = &self.sink {
+            if let Some(sink) = self.output() {
                 sink.publish_condition_change(&change);
             }
         }
@@ -502,7 +490,7 @@ impl<M: Mixer> RuntimeCore<M> {
         let settings = self.mixer.runtime_settings();
         if self.applied_range != Some(settings.range_degrees) {
             let mut unsupported = false;
-            if let (Some(sink), Some(protocol)) = (&self.sink, &self.protocol) {
+            if let Some(Output { sink, protocol }) = &self.output {
                 match protocol.range(settings.range_degrees) {
                     Ok(sequence) => {
                         for command in sequence.as_slice() {
