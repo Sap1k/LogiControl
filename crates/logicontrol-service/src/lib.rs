@@ -47,6 +47,7 @@ mod service;
 mod threads;
 
 pub use config::{HostConfig, HostHid, HostOptions, RuntimeTiming, SoftStop, SteeringSink};
-pub use host::{HostHandle, ShutdownReason, StartError, ThreadStats};
+pub use host::{HostHandle, ShutdownReason, StartError};
 pub use input::{axis_name, steering_position};
 pub use system_info::{RegistrySystemInfo, StaticSystemInfo, SystemInfo};
+pub use threads::{ThreadKind, ThreadStats};

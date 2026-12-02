@@ -47,8 +47,8 @@ use crate::service::{
     BrokerFacts, ConnectionRegistry, ControlSessionIds, DeviceView, RateLimiter, RuntimeAccess,
     Service,
 };
-use crate::threads::{ThreadCounters, ThreadKind};
-use logicontrol_common::{CancelToken, DiagnosticSink, Severity};
+use crate::threads::{ThreadCounters, ThreadKind, ThreadStats, join_worker};
+use logicontrol_common::{CancelToken, DiagnosticSink, Severity, Worker};
 use logicontrol_common::{ignore_poison, lock};
 use logicontrol_devices::{DeviceManagerConfig, DeviceManagerHandle, DeviceSnapshot, HidBackend};
 use logicontrol_engine::{Coordinator, GlobalStatus};
@@ -111,39 +111,6 @@ pub enum ShutdownReason {
     ControlRequest(String),
 }
 
-/// Thread counters (spawned and exited) for the threads this crate owns.
-#[derive(Copy, Clone, Debug, Default, Eq, PartialEq)]
-pub struct ThreadStats {
-    pub accept_spawned: u64,
-    pub accept_exited: u64,
-    pub connection_spawned: u64,
-    pub connection_exited: u64,
-    pub event_spawned: u64,
-    pub event_exited: u64,
-    pub input_monitor_spawned: u64,
-    pub input_monitor_exited: u64,
-    pub steering_feed_spawned: u64,
-    pub steering_feed_exited: u64,
-}
-
-impl ThreadStats {
-    /// Threads spawned and not yet exited (the shutdown thread excluded).
-    pub fn live(&self) -> u64 {
-        (self.accept_spawned
-            + self.connection_spawned
-            + self.event_spawned
-            + self.input_monitor_spawned
-            + self.steering_feed_spawned)
-            .saturating_sub(
-                self.accept_exited
-                    + self.connection_exited
-                    + self.event_exited
-                    + self.input_monitor_exited
-                    + self.steering_feed_exited,
-            )
-    }
-}
-
 /// Where the host is in its life; it only moves forward.
 enum ShutdownState {
     /// No shutdown was requested.
@@ -190,10 +157,8 @@ struct HostInner {
     devices: DeviceManagerHandle,
     provider_pipe: PipeName,
     control_pipe: PipeName,
-    accept_token: CancelToken,
-    accept_threads: Mutex<Vec<JoinHandle<()>>>,
-    event_stop: CancelToken,
-    event_thread: Mutex<Option<JoinHandle<()>>>,
+    accept_workers: Mutex<Vec<Worker>>,
+    event_worker: Mutex<Option<Worker>>,
     shutdown: Mutex<ShutdownState>,
     shutdown_changed: Condvar,
 }
@@ -240,10 +205,11 @@ impl HostInner {
         let service = &self.service;
         service.log(Severity::Info, "lifecycle", "broker shutting down");
         // 1. Stop accepting.
-        self.accept_token.cancel();
-        for thread in std::mem::take(&mut *lock(&self.accept_threads)) {
-            let _ = thread.join();
+        let accept = std::mem::take(&mut *lock(&self.accept_workers));
+        for worker in &accept {
+            worker.cancel();
         }
+        accept.into_iter().for_each(join_worker);
         // 2. End every connection (sessions closed, force tests released).
         service.connections.close_all();
         // 3. StopAll, confirmed.
@@ -271,7 +237,7 @@ impl HostInner {
         // 5. Detach (StopAll last, transport closed).
         self.devices.shutdown();
         // 6. Readers left behind by a hung read.
-        service.link.join_orphans();
+        service.counters.join_orphans(ThreadKind::SteeringFeed);
         // 7. The runtime thread.
         let outcome = service.runtime.handle().shutdown();
         service.log(
@@ -280,9 +246,8 @@ impl HostInner {
             format!("effect runtime stopped: {outcome:?}"),
         );
         // 8. The event thread.
-        self.event_stop.cancel();
-        if let Some(thread) = lock(&self.event_thread).take() {
-            let _ = thread.join();
+        if let Some(worker) = lock(&self.event_worker).take() {
+            join_worker(worker);
         }
         lock(&service.internal).take();
         // 9. Diagnostics.
@@ -441,19 +406,7 @@ impl HostHandle {
 
     /// Thread counters for the threads this crate owns.
     pub fn thread_stats(&self) -> ThreadStats {
-        let counters = &self.inner.service.counters;
-        ThreadStats {
-            accept_spawned: counters.spawned(ThreadKind::Accept),
-            accept_exited: counters.exited(ThreadKind::Accept),
-            connection_spawned: counters.spawned(ThreadKind::Connection),
-            connection_exited: counters.exited(ThreadKind::Connection),
-            event_spawned: counters.spawned(ThreadKind::Event),
-            event_exited: counters.exited(ThreadKind::Event),
-            input_monitor_spawned: counters.spawned(ThreadKind::InputMonitor),
-            input_monitor_exited: counters.exited(ThreadKind::InputMonitor),
-            steering_feed_spawned: counters.spawned(ThreadKind::SteeringFeed),
-            steering_feed_exited: counters.exited(ThreadKind::SteeringFeed),
-        }
+        self.inner.service.counters.stats()
     }
 
     /// Open pipe connections.
@@ -616,6 +569,7 @@ pub fn start(config: HostConfig) -> Result<HostHandle, StartError> {
         Arc::clone(&hid.input),
         options.input_read_timeout,
         options.input_idle_pause,
+        Arc::clone(&counters),
     );
     let facts = BrokerFacts {
         executable_path: executable_path
@@ -655,17 +609,15 @@ pub fn start(config: HostConfig) -> Result<HostHandle, StartError> {
     });
 
     // 5. Event thread.
-    let event_stop = CancelToken::new();
-    let event_thread = {
+    let event_worker = {
         let service = Arc::clone(&service);
         let events = runtime.handle().events();
-        let stop = event_stop.clone();
-        counters.spawn(ThreadKind::Event, "logicontrol-events", move || {
+        counters.spawn_worker(ThreadKind::Event, "logicontrol-events", move |stop| {
             events::run(service, events, internal_receiver, stop)
         })
     };
-    let event_thread = match event_thread {
-        Ok(thread) => thread,
+    let event_worker = match event_worker {
+        Ok(worker) => worker,
         Err(error) => {
             runtime.handle().shutdown();
             return Err(StartError::Thread(error));
@@ -693,8 +645,7 @@ pub fn start(config: HostConfig) -> Result<HostHandle, StartError> {
         Ok(devices) => devices,
         Err(error) => {
             runtime.handle().shutdown();
-            event_stop.cancel();
-            let _ = event_thread.join();
+            join_worker(event_worker);
             return Err(StartError::Thread(error));
         }
     };
@@ -705,10 +656,8 @@ pub fn start(config: HostConfig) -> Result<HostHandle, StartError> {
         devices,
         provider_pipe,
         control_pipe,
-        accept_token: CancelToken::new(),
-        accept_threads: Mutex::new(Vec::new()),
-        event_stop,
-        event_thread: Mutex::new(Some(event_thread)),
+        accept_workers: Mutex::new(Vec::new()),
+        event_worker: Mutex::new(Some(event_worker)),
         shutdown: Mutex::new(ShutdownState::Running),
         shutdown_changed: Condvar::new(),
     });
@@ -726,12 +675,11 @@ pub fn start(config: HostConfig) -> Result<HostHandle, StartError> {
         (control_listener, Role::Control),
     ] {
         let service = Arc::clone(&service);
-        let token = handle.inner.accept_token.clone();
         let name = format!("logicontrol-accept-{}", role.pipe_suffix());
-        match counters.spawn(ThreadKind::Accept, &name, move || {
+        match counters.spawn_worker(ThreadKind::Accept, &name, move |token| {
             accept_loop(service, listener, role, token)
         }) {
-            Ok(thread) => lock(&handle.inner.accept_threads).push(thread),
+            Ok(worker) => lock(&handle.inner.accept_workers).push(worker),
             // Dropping the handle shuts everything started so far down.
             Err(error) => return Err(StartError::Thread(error)),
         }

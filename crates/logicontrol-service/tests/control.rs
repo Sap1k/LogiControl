@@ -20,7 +20,7 @@ use logicontrol_protocol::control::{
 use logicontrol_protocol::ipc::provider::{ProviderRequest, device_state_from_flags};
 use logicontrol_protocol::ipc::{DeviceStateFlags, ErrorKind, ResultCode, opcode};
 use logicontrol_protocol::{ForceTestDirection, LifecycleReason, WheelModel};
-use logicontrol_service::StartError;
+use logicontrol_service::{StartError, ThreadKind};
 use std::time::Duration;
 
 fn broker_error(
@@ -845,6 +845,6 @@ fn every_thread_is_joined_after_shutdown() {
     let host = harness.shutdown();
     let stats = host.thread_stats();
     assert_eq!(stats.live(), 0, "{stats:?}");
-    assert!(stats.connection_spawned >= 3);
-    assert_eq!(stats.accept_spawned, 2);
+    assert!(stats.spawned(ThreadKind::Connection) >= 3);
+    assert_eq!(stats.spawned(ThreadKind::Accept), 2);
 }
