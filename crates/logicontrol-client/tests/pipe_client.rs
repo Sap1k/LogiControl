@@ -5,6 +5,7 @@
 use logicontrol_client::{ClientError, ControlApi, PipeControlClient, control_pipe_exists};
 use logicontrol_common::{ConfigurationId, DeviceId, Severity};
 use logicontrol_ipc::testing::{Action, RecordedRequest, ScriptedServer, unique_instance};
+use logicontrol_protocol::LifecycleReason;
 use logicontrol_protocol::control::*;
 use logicontrol_protocol::ipc::hello::HelloRequest;
 use logicontrol_protocol::ipc::{ErrorKind, ResultCode, Role, opcode};
@@ -39,7 +40,7 @@ fn overview(revision: u64, emergency_stop_latched: bool) -> Overview {
         selected_device_id: DeviceId(7),
         active_configuration_id: Some(wheel_id()),
         lifecycle_state: DeviceLifecycleState::Attached,
-        lifecycle_reason: "ready".into(),
+        lifecycle_reason: LifecycleReason::OutputReady,
         active_executable_path: None,
         active_application_name: None,
         active_profile_name: None,
@@ -54,7 +55,7 @@ fn overview(revision: u64, emergency_stop_latched: bool) -> Overview {
             version_number: 0x1350,
             device_path: r"\\?\hid#test".into(),
             lifecycle_state: DeviceLifecycleState::Attached,
-            lifecycle_reason: String::new(),
+            lifecycle_reason: LifecycleReason::OutputReady,
             is_selected: true,
             is_ready: true,
             minimum_range_degrees: 40,

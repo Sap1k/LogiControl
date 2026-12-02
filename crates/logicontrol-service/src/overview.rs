@@ -22,7 +22,7 @@ use logicontrol_protocol::catalog::definition;
 use logicontrol_protocol::control::{
     Overview, TelemetrySummary, WheelControlInfo, WheelTuningSettings,
 };
-use logicontrol_protocol::{DeviceLifecycleState, WheelIdentityStatus};
+use logicontrol_protocol::{DeviceLifecycleState, LifecycleReason, WheelIdentityStatus};
 use logicontrol_store::file_name;
 
 #[derive(Default)]
@@ -56,7 +56,7 @@ fn connected_wheel(candidate: &WheelCandidate) -> WheelControlInfo {
         version_number: candidate.version_number,
         device_path: candidate.device_path.clone(),
         lifecycle_state: candidate.lifecycle_state,
-        lifecycle_reason: candidate.lifecycle_reason.clone(),
+        lifecycle_reason: candidate.lifecycle_reason,
         is_selected: candidate.is_selected,
         is_ready: candidate.is_ready,
         minimum_range_degrees: candidate.minimum_range_degrees,
@@ -98,7 +98,7 @@ fn build(service: &Service, snapshot: &DeviceSnapshot, view: &RuntimeView) -> Ov
             version_number: saved.version_number,
             device_path: String::new(),
             lifecycle_state: DeviceLifecycleState::Absent,
-            lifecycle_reason: "saved".to_owned(),
+            lifecycle_reason: LifecycleReason::Saved,
             is_selected: false,
             is_ready: false,
             minimum_range_degrees: wheel_definition.minimum_range_degrees(),
@@ -160,7 +160,7 @@ fn build(service: &Service, snapshot: &DeviceSnapshot, view: &RuntimeView) -> Ov
         selected_device_id: snapshot.selected_device,
         active_configuration_id,
         lifecycle_state: snapshot.lifecycle_state,
-        lifecycle_reason: snapshot.lifecycle_reason.clone(),
+        lifecycle_reason: snapshot.lifecycle_reason,
         active_executable_path: executable,
         active_application_name: application_name,
         active_profile_name: profile.map(|(info, _)| info.name),

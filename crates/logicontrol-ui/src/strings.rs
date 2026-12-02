@@ -9,6 +9,7 @@
 
 use logicontrol_client::ClientError;
 use logicontrol_common::Severity;
+use logicontrol_protocol::LifecycleReason;
 use logicontrol_protocol::ipc::ErrorKind;
 use logicontrol_protocol::model::{DeviceLifecycleState, WheelModel};
 
@@ -99,25 +100,47 @@ pub fn lifecycle_text(state: DeviceLifecycleState) -> &'static str {
     }
 }
 
-/// Explanation for a broker lifecycle reason code.
-pub fn friendly_reason(reason: &str) -> &'static str {
+/// Explanation for a broker lifecycle reason.
+pub fn friendly_reason(reason: LifecycleReason) -> &'static str {
     match reason {
-        "selection-required" => "Choose which wheel LogiControl should use.",
-        "no-supported-wheel" => "Connect a supported classic Logitech wheel.",
-        "selected-device-absent" => "The selected wheel is not connected.",
-        "compatibility-device-observed" => {
+        LifecycleReason::SelectionRequired => "Choose which wheel LogiControl should use.",
+        LifecycleReason::NoSupportedWheel => "Connect a supported classic Logitech wheel.",
+        LifecycleReason::SelectedDeviceAbsent => "The selected wheel is not connected.",
+        LifecycleReason::CompatibilityDeviceObserved => {
             "Turn the wheel, then return it to center so setup can continue."
         }
-        "ambiguous-physical-correlation" => {
+        LifecycleReason::AmbiguousPhysicalCorrelation => {
             "The wheel could not be identified unambiguously. Review the Wheel page."
         }
-        "waiting-for-wheel-power" => {
+        LifecycleReason::WaitingForPower => {
             "Waiting for the wheel's power-on calibration. Check its power supply; LogiControl will retry automatically."
         }
-        _ if reason.to_ascii_lowercase().contains("fault") => {
+        LifecycleReason::OutputFault => {
             "The wheel connection failed. Reconnect it and review Diagnostics."
         }
-        _ => "LogiControl is preparing the selected wheel.",
+        LifecycleReason::Initial
+        | LifecycleReason::Observed
+        | LifecycleReason::Saved
+        | LifecycleReason::DeviceAbsent
+        | LifecycleReason::SelectionChanged
+        | LifecycleReason::AlreadyPreferred
+        | LifecycleReason::RevisionIdentified
+        | LifecycleReason::UnexpectedPresentationLength
+        | LifecycleReason::WaitingForCalibration
+        | LifecycleReason::CalibrationFailed(_)
+        | LifecycleReason::SendingModeSwitch
+        | LifecycleReason::ModeSwitchFailed(_)
+        | LifecycleReason::WaitingForNativeMode(_)
+        | LifecycleReason::NativeModeCorrelated(_)
+        | LifecycleReason::AmbiguousNativeCorrelation
+        | LifecycleReason::NativeModeTimeout
+        | LifecycleReason::UnexpectedNativeLength
+        | LifecycleReason::ReplaceDevice
+        | LifecycleReason::RememberedRangeUnsupported
+        | LifecycleReason::AttachFailed(_)
+        | LifecycleReason::OutputReady
+        | LifecycleReason::Shutdown
+        | LifecycleReason::Superseded => "LogiControl is preparing the selected wheel.",
     }
 }
 
@@ -973,15 +996,15 @@ mod tests {
     #[test]
     fn friendly_reason_falls_back() {
         assert_eq!(
-            friendly_reason("selection-required"),
+            friendly_reason(LifecycleReason::SelectionRequired),
             "Choose which wheel LogiControl should use."
         );
         assert_eq!(
-            friendly_reason("hid-write-Fault"),
+            friendly_reason(LifecycleReason::OutputFault),
             "The wheel connection failed. Reconnect it and review Diagnostics."
         );
         assert_eq!(
-            friendly_reason("anything"),
+            friendly_reason(LifecycleReason::NativeModeTimeout),
             "LogiControl is preparing the selected wheel."
         );
     }

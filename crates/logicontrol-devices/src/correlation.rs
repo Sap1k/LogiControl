@@ -13,7 +13,7 @@
 
 use logicontrol_hid::HidDeviceInfo;
 use logicontrol_protocol::catalog::{LOGITECH_VENDOR_ID, WheelDefinition, WheelIdentity};
-use logicontrol_protocol::{WheelModel, try_identify};
+use logicontrol_protocol::{CorrelationMethod, WheelModel, try_identify};
 use uuid::Uuid;
 
 /// Case-insensitive equality (`StringComparison.OrdinalIgnoreCase`).
@@ -90,13 +90,13 @@ pub fn correlates(source: &HidDeviceInfo, candidate: &HidDeviceInfo) -> bool {
 
 /// Which evidence correlated `candidate` with `source` (`CorrelationMethod`).
 /// Only meaningful when [`correlates`] is true.
-pub fn correlation_method(source: &HidDeviceInfo, candidate: &HidDeviceInfo) -> &'static str {
+pub fn correlation_method(source: &HidDeviceInfo, candidate: &HidDeviceInfo) -> CorrelationMethod {
     if source.container_id.is_some() && candidate.container_id == source.container_id {
-        "container-id"
+        CorrelationMethod::ContainerId
     } else if locations_intersect(source, candidate) {
-        "location-path"
+        CorrelationMethod::LocationPath
     } else {
-        "parent-instance"
+        CorrelationMethod::ParentInstance
     }
 }
 
@@ -422,13 +422,22 @@ mod tests {
         source.parent_instance_id = Some("P".into());
         native.parent_instance_id = Some("p".into());
         assert!(correlates(&source, &native));
-        assert_eq!(correlation_method(&source, &native), "parent-instance");
+        assert_eq!(
+            correlation_method(&source, &native),
+            CorrelationMethod::ParentInstance
+        );
         source.location_paths = vec!["L".into()];
         native.location_paths = vec!["l".into()];
-        assert_eq!(correlation_method(&source, &native), "location-path");
+        assert_eq!(
+            correlation_method(&source, &native),
+            CorrelationMethod::LocationPath
+        );
         source.container_id = Some(Uuid::from_u128(5));
         native.container_id = Some(Uuid::from_u128(5));
-        assert_eq!(correlation_method(&source, &native), "container-id");
+        assert_eq!(
+            correlation_method(&source, &native),
+            CorrelationMethod::ContainerId
+        );
     }
 
     #[test]

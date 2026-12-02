@@ -9,11 +9,11 @@ mod common;
 
 use common::*;
 use logicontrol_common::{ConfigurationId, ManualClock, Micros};
-use logicontrol_devices::{DeviceOptions, SelectResult, WheelConfigResolution, reasons};
+use logicontrol_devices::{DeviceOptions, SelectResult, WheelConfigResolution};
 use logicontrol_hid::HidError;
 use logicontrol_hid::testing::{FakeCalibrationMonitor, FakeEnumerator, GateMode};
 use logicontrol_protocol::ipc::ResultCode;
-use logicontrol_protocol::{DeviceLifecycleState, RuntimeSettings, WheelModel};
+use logicontrol_protocol::{DeviceLifecycleState, LifecycleReason, RuntimeSettings, WheelModel};
 use std::time::Duration;
 use uuid::Uuid;
 
@@ -105,7 +105,10 @@ fn compatibility_mode_correlation_falls_back_to_location_when_container_changes(
     let snap = driver.snapshot();
     assert!(snap.ready);
     assert_eq!(snap.lifecycle_state, DeviceLifecycleState::Attached);
-    assert_eq!(snap.lifecycle_reason, "managed-broker-output-ready");
+    assert_eq!(
+        snap.lifecycle_reason.to_string(),
+        "managed-broker-output-ready"
+    );
     assert_eq!(fixture.factory.opened().len(), 2);
     // The native presentation was correlated by its location path.
     assert!(
@@ -349,7 +352,7 @@ fn two_candidates_remain_read_only_until_explicit_selection() {
 
     let snap = driver.snapshot();
     assert!(!snap.ready);
-    assert_eq!(snap.lifecycle_reason, "selection-required");
+    assert_eq!(snap.lifecycle_reason.to_string(), "selection-required");
     assert_eq!(snap.candidates.len(), 2);
     assert_ne!(snap.candidates[0].device_id, snap.candidates[1].device_id);
     assert!(snap.candidates.iter().all(|c| !c.is_selected));
@@ -452,7 +455,7 @@ fn evidence_matching_two_registry_records_remains_read_only() {
 
     assert!(!driver.snapshot().ready);
     assert_eq!(
-        driver.snapshot().lifecycle_reason,
+        driver.snapshot().lifecycle_reason.to_string(),
         "ambiguous-physical-correlation"
     );
     assert!(fixture.factory.opened().is_empty());
@@ -481,7 +484,7 @@ fn saved_alias_conflict_remains_read_only_across_repeated_scans() {
     assert!(second.has_identity_conflict);
     assert!(!second.is_ready);
     assert_eq!(
-        driver.snapshot().lifecycle_reason,
+        driver.snapshot().lifecycle_reason.to_string(),
         "ambiguous-physical-correlation"
     );
     assert!(fixture.factory.opened().is_empty());
@@ -887,7 +890,7 @@ fn pinned_removal_never_transfers_output_to_remaining_wheel() {
     let snap = driver.snapshot();
     assert!(!snap.ready);
     assert_eq!(snap.lifecycle_state, DeviceLifecycleState::Absent);
-    assert_eq!(snap.lifecycle_reason, reasons::SELECTED_DEVICE_ABSENT);
+    assert_eq!(snap.lifecycle_reason, LifecycleReason::SelectedDeviceAbsent);
     assert_eq!(fixture.factory.opened().len(), 1);
     assert_eq!(snap.candidates.len(), 1);
     assert!(!snap.candidates[0].is_selected);

@@ -8,7 +8,7 @@ use crate::correlation::eq_ignore_case;
 use logicontrol_common::{ConfigurationId, DeviceId};
 use logicontrol_hid::DriverInfo;
 use logicontrol_protocol::catalog::WheelDefinition;
-use logicontrol_protocol::{DeviceLifecycleState, WheelModel};
+use logicontrol_protocol::{DeviceLifecycleState, LifecycleReason, WheelModel};
 
 /// One physical wheel the broker currently sees (at most
 /// [`MAXIMUM_CANDIDATES`](logicontrol_protocol::catalog::MAXIMUM_CANDIDATES)).
@@ -34,8 +34,8 @@ pub struct WheelCandidate {
     pub device_path: String,
     /// The device lifecycle state when selected, `Observed` otherwise.
     pub lifecycle_state: DeviceLifecycleState,
-    /// The last transition reason when selected, `"observed"` otherwise.
-    pub lifecycle_reason: String,
+    /// The last transition reason when selected, [`LifecycleReason::Observed`] otherwise.
+    pub lifecycle_reason: LifecycleReason,
     /// This wheel is the selected one.
     pub is_selected: bool,
     /// Selected and ready for effect output.
@@ -67,9 +67,8 @@ pub struct DeviceSnapshot {
     pub revision: u64,
     /// The device lifecycle state.
     pub lifecycle_state: DeviceLifecycleState,
-    /// Legacy reason string of the last transition (for example
-    /// `"managed-broker-output-ready"`, `"selection-required"`).
-    pub lifecycle_reason: String,
+    /// Why the last transition happened.
+    pub lifecycle_reason: LifecycleReason,
     /// No wheel is pinned: the only present wheel is used automatically.
     pub automatic_selection: bool,
     /// The selected wheel, [`DeviceId::AUTOMATIC`] when none. May name a wheel
@@ -89,7 +88,7 @@ impl DeviceSnapshot {
         Self {
             revision: 1,
             lifecycle_state: DeviceLifecycleState::Absent,
-            lifecycle_reason: "initial".to_owned(),
+            lifecycle_reason: LifecycleReason::Initial,
             automatic_selection: true,
             selected_device: DeviceId::AUTOMATIC,
             ready: false,

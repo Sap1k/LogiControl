@@ -16,6 +16,7 @@
 use crate::catalog::WheelDefinition;
 use crate::ipc::ErrorKind;
 use crate::ipc::opcode;
+use crate::lifecycle::LifecycleReason;
 use crate::model::{
     DeviceLifecycleState, ForceTestDirection, RuntimeSettings, WheelIdentityStatus, WheelModel,
 };
@@ -188,7 +189,7 @@ pub struct WheelControlInfo {
     pub version_number: u16,
     pub device_path: String,
     pub lifecycle_state: DeviceLifecycleState,
-    pub lifecycle_reason: String,
+    pub lifecycle_reason: LifecycleReason,
     pub is_selected: bool,
     pub is_ready: bool,
     pub minimum_range_degrees: i32,
@@ -237,7 +238,7 @@ pub struct Overview {
     pub selected_device_id: DeviceId,
     pub active_configuration_id: Option<ConfigurationId>,
     pub lifecycle_state: DeviceLifecycleState,
-    pub lifecycle_reason: String,
+    pub lifecycle_reason: LifecycleReason,
     pub active_executable_path: Option<String>,
     pub active_application_name: Option<String>,
     pub active_profile_name: Option<String>,

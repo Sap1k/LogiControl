@@ -161,20 +161,15 @@ pub fn overview_text(overview: &Overview) -> String {
         None if overview.wheels.is_empty() => format!("none connected ({selection})"),
         None => format!("none selected ({selection})"),
     };
-    let reason = if overview.lifecycle_reason.is_empty() {
-        None
-    } else {
-        Some(overview.lifecycle_reason.clone())
-    };
     let effects = if overview.has_active_effects {
         "effects playing"
     } else {
         "no active effects"
     };
-    let mut pairs = vec![("Wheel", wheel)];
-    if let Some(reason) = reason {
-        pairs.push(("State detail", reason));
-    }
+    let mut pairs = vec![
+        ("Wheel", wheel),
+        ("State detail", overview.lifecycle_reason.to_string()),
+    ];
     pairs.extend([
         (
             "Emergency Stop",
@@ -446,8 +441,8 @@ pub fn info_text(info: &BrokerInfo) -> String {
 pub(crate) mod tests {
     use super::*;
     use logicontrol_common::{ConfigurationId, DeviceId};
-    use logicontrol_protocol::WheelModel;
     use logicontrol_protocol::control::{GameProfileInfo, TelemetrySummary};
+    use logicontrol_protocol::{LifecycleReason, WheelModel};
 
     pub fn wheel() -> WheelControlInfo {
         WheelControlInfo {
@@ -462,7 +457,7 @@ pub(crate) mod tests {
             version_number: 0x1326,
             device_path: "fake-hid".into(),
             lifecycle_state: DeviceLifecycleState::Attached,
-            lifecycle_reason: String::new(),
+            lifecycle_reason: LifecycleReason::OutputReady,
             is_selected: true,
             is_ready: true,
             minimum_range_degrees: 40,
@@ -490,7 +485,7 @@ pub(crate) mod tests {
             selected_device_id: DeviceId(1),
             active_configuration_id: Some(wheel().configuration_id),
             lifecycle_state: DeviceLifecycleState::Attached,
-            lifecycle_reason: String::new(),
+            lifecycle_reason: LifecycleReason::OutputReady,
             active_executable_path: None,
             active_application_name: None,
             active_profile_name: None,

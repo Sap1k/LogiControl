@@ -18,6 +18,7 @@ use std::time::Duration;
 
 use logicontrol_client::{ClientError, ClientResult, ControlApi};
 use logicontrol_common::{ConfigurationId, DeviceId, Severity};
+use logicontrol_protocol::LifecycleReason;
 use logicontrol_protocol::catalog;
 use logicontrol_protocol::control::*;
 use logicontrol_protocol::ipc::{ErrorKind, ResultCode, limits};
@@ -295,7 +296,7 @@ impl FakeBroker {
             if status == WheelIdentityStatus::Conflicting {
                 w.info.is_ready = false;
                 w.info.lifecycle_state = DeviceLifecycleState::Faulted;
-                w.info.lifecycle_reason = "ambiguous-physical-correlation".into();
+                w.info.lifecycle_reason = LifecycleReason::AmbiguousPhysicalCorrelation;
             }
         }
     }
@@ -450,12 +451,12 @@ impl State {
             lifecycle_reason: sel.map_or_else(
                 || {
                     if self.wheels.iter().any(|w| w.info.device_id.0 != 0) {
-                        "selection-required".to_owned()
+                        LifecycleReason::SelectionRequired
                     } else {
-                        "no-supported-wheel".to_owned()
+                        LifecycleReason::NoSupportedWheel
                     }
                 },
-                |w| w.info.lifecycle_reason.clone(),
+                |w| w.info.lifecycle_reason,
             ),
             active_executable_path: session.map(|s| s.executable.clone()),
             active_application_name: session.map(|s| s.application.clone()),
@@ -1350,7 +1351,11 @@ pub mod demo {
             } else {
                 DeviceLifecycleState::Absent
             },
-            lifecycle_reason: String::new(),
+            lifecycle_reason: if connected {
+                LifecycleReason::OutputReady
+            } else {
+                LifecycleReason::Saved
+            },
             is_selected: false,
             is_ready: connected,
             minimum_range_degrees: 40,
@@ -1377,7 +1382,7 @@ pub mod demo {
             version_number: 0x1230,
             device_path: String::new(),
             lifecycle_state: DeviceLifecycleState::Absent,
-            lifecycle_reason: "selected-device-absent".into(),
+            lifecycle_reason: LifecycleReason::SelectedDeviceAbsent,
             is_selected: false,
             is_ready: false,
             minimum_range_degrees: 40,
@@ -1412,7 +1417,11 @@ pub mod demo {
             } else {
                 DeviceLifecycleState::Absent
             },
-            lifecycle_reason: String::new(),
+            lifecycle_reason: if connected {
+                LifecycleReason::OutputReady
+            } else {
+                LifecycleReason::Saved
+            },
             is_selected: false,
             is_ready: connected,
             minimum_range_degrees: 200,

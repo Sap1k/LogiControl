@@ -13,7 +13,7 @@ use logicontrol_hid::{
     HidTransportFactory,
 };
 use logicontrol_protocol::catalog::WheelDefinition;
-use logicontrol_protocol::{ClassicWheelProtocol, RuntimeSettings};
+use logicontrol_protocol::{ClassicWheelProtocol, LifecycleReason, RuntimeSettings};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -236,7 +236,7 @@ impl Executor {
             // (nothing was visible yet), StopAll written by the link.
             self.link.detach(&DetachRequest {
                 attach,
-                reason: crate::machine::reasons::SUPERSEDED.to_owned(),
+                reason: LifecycleReason::Superseded,
                 reset_effects: false,
                 stop_timeout: self.timeout(),
             });

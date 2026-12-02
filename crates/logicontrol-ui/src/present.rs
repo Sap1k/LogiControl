@@ -396,7 +396,7 @@ pub fn status(s: &AppState) -> (BrokerStatus, String, String, MessageKind) {
                     ),
                     Some(w) => (
                         strings::lifecycle_text(w.lifecycle_state).to_owned(),
-                        strings::friendly_reason(&w.lifecycle_reason).to_owned(),
+                        strings::friendly_reason(w.lifecycle_reason).to_owned(),
                         MessageKind::Warning,
                     ),
                     None if o.wheels.iter().filter(|w| w.device_id.0 != 0).count() > 1 => (
@@ -409,7 +409,7 @@ pub fn status(s: &AppState) -> (BrokerStatus, String, String, MessageKind) {
                         // example an ambiguous identity): its own state.
                         Some(w) => (
                             strings::lifecycle_text(w.lifecycle_state).to_owned(),
-                            strings::friendly_reason(&w.lifecycle_reason).to_owned(),
+                            strings::friendly_reason(w.lifecycle_reason).to_owned(),
                             MessageKind::Warning,
                         ),
                         None => (

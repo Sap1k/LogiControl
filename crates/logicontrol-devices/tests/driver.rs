@@ -48,7 +48,10 @@ fn native_wheel_is_initialised_in_order_and_shutdown_writes_stop_all_last() {
     );
     assert_eq!(fixture.factory.live_count(), 0);
     assert!(fixture.link.events().contains(&LinkEvent::Ready(false)));
-    assert_eq!(handle.snapshot().lifecycle_reason, "broker-shutdown");
+    assert_eq!(
+        handle.snapshot().lifecycle_reason.to_string(),
+        "broker-shutdown"
+    );
     handle.shutdown(); // idempotent
 }
 
@@ -119,7 +122,8 @@ fn output_fault_from_the_pump_faults_and_recovers_after_the_debounce() {
     assert_eq!(handle.set_settings(narrow), Ok(()));
     // The pump fails; the link reports it through the handle.
     assert!(fixture.link.inject_pump_fault().is_some());
-    assert!(wait_until(&handle, |s| s.lifecycle_reason == "continuous-output-fault"));
+    assert!(wait_until(&handle, |s| s.lifecycle_reason.to_string()
+        == "continuous-output-fault"));
     assert_eq!(
         handle.snapshot().lifecycle_state,
         DeviceLifecycleState::Faulted

@@ -11,10 +11,10 @@ use logicontrol_common::DeviceId;
 use logicontrol_hid::testing::{FakeHid, devices};
 use logicontrol_ipc::testing::RawClient;
 use logicontrol_ipc::{ClientConnection, PipeName};
-use logicontrol_protocol::WheelModel;
 use logicontrol_protocol::ipc::frame::FrameHeader;
 use logicontrol_protocol::ipc::provider::ProviderRequest;
 use logicontrol_protocol::ipc::{ErrorKind, ResultCode, Role, opcode};
+use logicontrol_protocol::{LifecycleReason, WheelModel};
 use std::time::Duration;
 
 fn two_wheels() -> Harness {
@@ -26,7 +26,7 @@ fn two_wheels() -> Harness {
         harness
             .host()
             .wait_for_devices(WAIT, |s| s.candidates.len() == 2
-                && s.lifecycle_reason == "selection-required")
+                && s.lifecycle_reason == LifecycleReason::SelectionRequired)
     );
     harness
 }
@@ -227,7 +227,10 @@ fn overview_lists_wheels_and_select_is_bounded() {
     let overview = overview(&mut control);
     assert_eq!(overview.wheels.len(), 2);
     assert!(!overview.device_ready);
-    assert_eq!(overview.lifecycle_reason, "selection-required");
+    assert_eq!(
+        overview.lifecycle_reason,
+        LifecycleReason::SelectionRequired
+    );
     assert!(
         overview
             .wheels

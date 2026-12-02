@@ -19,7 +19,7 @@ use logicontrol_protocol::control::{
 };
 use logicontrol_protocol::ipc::provider::{ProviderRequest, device_state_from_flags};
 use logicontrol_protocol::ipc::{DeviceStateFlags, ErrorKind, ResultCode, opcode};
-use logicontrol_protocol::{ForceTestDirection, WheelModel};
+use logicontrol_protocol::{ForceTestDirection, LifecycleReason, WheelModel};
 use logicontrol_service::StartError;
 use std::time::Duration;
 
@@ -387,7 +387,7 @@ fn overview_revision_changes_exactly_when_content_changes() {
     assert!(
         harness
             .host()
-            .wait_for_devices(WAIT, |s| s.lifecycle_reason != "initial")
+            .wait_for_devices(WAIT, |s| s.lifecycle_reason != LifecycleReason::Initial)
     );
     let mut control = harness.control();
     let first = overview(&mut control);
@@ -444,7 +444,7 @@ fn selection_changes_the_overview() {
         harness
             .host()
             .wait_for_devices(WAIT, |s| s.candidates.len() == 2
-                && s.lifecycle_reason == "selection-required")
+                && s.lifecycle_reason == LifecycleReason::SelectionRequired)
     );
     let mut control = harness.control();
     let before = overview(&mut control);
@@ -575,7 +575,7 @@ fn force_test_refusals_have_specific_kinds() {
         harness
             .host()
             .wait_for_devices(WAIT, |s| s.candidates.len() == 2
-                && s.lifecycle_reason == "selection-required")
+                && s.lifecycle_reason == LifecycleReason::SelectionRequired)
     );
     let mut control = harness.control();
     let (_, kind, _) = broker_error(control.set_force_test(&request));

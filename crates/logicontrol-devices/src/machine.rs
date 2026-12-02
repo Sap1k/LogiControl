@@ -28,7 +28,7 @@
 //! | `AwaitingNativeMode` (`waiting-for-C29A`, ...) | switch sent | poll timer → `Enumerate` → native presentation correlated, or timeout |
 //! | `NativeModeReady` (`already-preferred`, `container-id`, `location-path`, `parent-instance`) | native presentation chosen | settle timer → detach → `OpenAndInitialize` |
 //! | `Attached` (`managed-broker-output-ready`) | `AttachDone` ok | removal, selection change, fault, shutdown |
-//! | `Faulted` (see [`reasons`]) | any failure | next scan / selection |
+//! | `Faulted` (see [`LifecycleReason`]) | any failure | next scan / selection |
 //!
 //! Timers: rescan debounce, power retry, native-mode poll, native-mode settle.
 
@@ -37,7 +37,8 @@ use crate::correlation::{
     group_presentations, is_preferred_presentation_of, persistent_aliases, select_representative,
 };
 use crate::link::{
-    AttachId, DetachRequest, LinkError, WheelConfigResolver, WheelIdentityRequest, hid_error_name,
+    AttachId, DetachRequest, LinkError, WheelConfigResolver, WheelIdentityRequest,
+    hid_failure_cause,
 };
 use crate::options::DeviceOptions;
 use crate::snapshot::{DeviceSnapshot, WheelCandidate};
@@ -51,67 +52,12 @@ use logicontrol_protocol::catalog::{
 use logicontrol_protocol::ipc::ResultCode;
 use logicontrol_protocol::validate::validate_runtime_settings;
 use logicontrol_protocol::{
-    ClassicWheelProtocol, DeviceLifecycleState, LogitechCommand, RuntimeSettings, try_identify,
+    ClassicWheelProtocol, DeviceLifecycleState, FailureCause, LifecycleReason, LogitechCommand,
+    RuntimeSettings, try_identify,
 };
 use std::collections::{BTreeMap, HashMap};
 use std::fmt;
 use std::sync::Arc;
-
-/// Lifecycle reason strings (legacy texts; the UI and tests depend on them).
-pub mod reasons {
-    /// Before the first scan.
-    pub const INITIAL: &str = "initial";
-    /// Automatic selection and no wheel present.
-    pub const NO_SUPPORTED_WHEEL: &str = "no-supported-wheel";
-    /// The pinned wheel is not present; no other wheel is used instead.
-    pub const SELECTED_DEVICE_ABSENT: &str = "selected-device-absent";
-    /// Detach reason when the automatically used wheel disappeared.
-    pub const DEVICE_ABSENT: &str = "device-absent";
-    /// Several wheels present in automatic mode.
-    pub const SELECTION_REQUIRED: &str = "selection-required";
-    /// Evidence matched several wheels or saved configurations.
-    pub const AMBIGUOUS_PHYSICAL_CORRELATION: &str = "ambiguous-physical-correlation";
-    /// Detach reason when another wheel is used.
-    pub const SELECTION_CHANGED: &str = "selection-changed";
-    /// The wheel is already in its native presentation.
-    pub const ALREADY_PREFERRED: &str = "already-preferred";
-    /// A compatibility presentation was seen.
-    pub const COMPATIBILITY_DEVICE_OBSERVED: &str = "compatibility-device-observed";
-    /// The compatibility presentation's revision identified a model.
-    pub const REVISION_IDENTIFIED: &str = "revision-identified-classic-wheel";
-    /// The compatibility presentation's output report length is not the catalog's.
-    pub const UNEXPECTED_PRESENTATION_LENGTH: &str = "unexpected-presentation-output-report-length";
-    /// Calibrating.
-    pub const WAITING_FOR_CALIBRATION: &str = "waiting-for-power-on-calibration";
-    /// Calibration timed out; retried after the power-retry delay.
-    pub const WAITING_FOR_POWER: &str = "waiting-for-wheel-power";
-    /// Prefix of a calibration failure reason (`power-on-calibration-failed:<error>`).
-    pub const CALIBRATION_FAILED_PREFIX: &str = "power-on-calibration-failed:";
-    /// Sending the mode switch.
-    pub const SENDING_MODE_SWITCH: &str = "sending-preferred-mode-sequence";
-    /// Prefix of a mode-switch failure reason (`mode-switch-failed:<error>`). New in the rewrite.
-    pub const MODE_SWITCH_FAILED_PREFIX: &str = "mode-switch-failed:";
-    /// More than one native presentation correlated with the switched wheel.
-    pub const AMBIGUOUS_NATIVE: &str = "ambiguous-native-mode-correlation";
-    /// The native presentation did not appear in time.
-    pub const NATIVE_MODE_TIMEOUT: &str = "native-mode-timeout";
-    /// The native presentation's output report length is not the catalog's.
-    pub const UNEXPECTED_NATIVE_LENGTH: &str = "unexpected-native-output-report-length";
-    /// Detach reason before opening the native presentation.
-    pub const REPLACE_DEVICE: &str = "replace-device";
-    /// The remembered range is not supported by the wheel.
-    pub const REMEMBERED_RANGE_UNSUPPORTED: &str = "remembered-steering-range-unsupported";
-    /// Prefix of an attach failure reason (`broker-attach-failed:<error>`).
-    pub const ATTACH_FAILED_PREFIX: &str = "broker-attach-failed:";
-    /// Attached and ready.
-    pub const OUTPUT_READY: &str = "managed-broker-output-ready";
-    /// The output pump failed while attached.
-    pub const OUTPUT_FAULT: &str = "continuous-output-fault";
-    /// Detach reason at shutdown.
-    pub const SHUTDOWN: &str = "broker-shutdown";
-    /// Detach reason when an attach that completed after its supersession is undone.
-    pub const SUPERSEDED: &str = "superseded";
-}
 
 /// Where a settings change comes from.
 #[derive(Copy, Clone, Eq, PartialEq, Hash, Debug)]
@@ -160,12 +106,12 @@ pub enum OperationError {
 }
 
 impl OperationError {
-    /// Short name used in lifecycle reasons.
-    pub fn name(&self) -> &'static str {
+    /// The cause carried in the lifecycle reason of the failed step.
+    pub fn cause(&self) -> FailureCause {
         match self {
-            Self::Hid(error) => hid_error_name(error),
-            Self::Link(error) => error.name(),
-            Self::Cancelled => "Cancelled",
+            Self::Hid(error) => hid_failure_cause(error),
+            Self::Link(error) => error.cause(),
+            Self::Cancelled => FailureCause::Cancelled,
         }
     }
 }
@@ -486,7 +432,7 @@ enum OpKind {
 struct InFlight {
     id: OpId,
     kind: OpKind,
-    detach_reason: Option<String>,
+    detach_reason: Option<LifecycleReason>,
     attach_target: Option<(DeviceId, String)>,
     superseded: bool,
 }
@@ -523,7 +469,7 @@ pub struct DeviceMachine {
     pinned: DeviceId,
     selected: DeviceId,
     state: DeviceLifecycleState,
-    reason: String,
+    reason: LifecycleReason,
     attachment: Option<Attachment>,
     transition: Option<Transition>,
     op: Option<InFlight>,
@@ -576,7 +522,7 @@ impl DeviceMachine {
             pinned: DeviceId::AUTOMATIC,
             selected: DeviceId::AUTOMATIC,
             state: DeviceLifecycleState::Absent,
-            reason: reasons::INITIAL.to_owned(),
+            reason: LifecycleReason::Initial,
             attachment: None,
             transition: None,
             op: None,
@@ -693,10 +639,10 @@ impl DeviceMachine {
 
     // ----- bookkeeping -------------------------------------------------------
 
-    fn set_state(&mut self, state: DeviceLifecycleState, reason: &str) {
+    fn set_state(&mut self, state: DeviceLifecycleState, reason: LifecycleReason) {
         let previous = self.state;
         self.state = state;
-        reason.clone_into(&mut self.reason);
+        self.reason = reason;
         if previous != state {
             let severity = if state == DeviceLifecycleState::Faulted {
                 Severity::Error
@@ -787,7 +733,7 @@ impl DeviceMachine {
         self.try_start(now);
     }
 
-    fn fault(&mut self, now: Micros, reason: &str) {
+    fn fault(&mut self, now: Micros, reason: LifecycleReason) {
         self.set_state(DeviceLifecycleState::Faulted, reason);
         self.end_transition(now);
     }
@@ -846,7 +792,7 @@ impl DeviceMachine {
             if let Some(attachment) = &self.attachment {
                 let attach = attachment.attach;
                 self.begin(false, Vec::new());
-                self.detach(attach, reasons::SHUTDOWN, AfterDetach::Shutdown);
+                self.detach(attach, LifecycleReason::Shutdown, AfterDetach::Shutdown);
             } else {
                 for reply in std::mem::take(&mut self.shutdown_replies) {
                     self.reply(reply, ReplyOutcome::ShutdownComplete);
@@ -861,7 +807,7 @@ impl DeviceMachine {
             && attachment.attach == fault
         {
             self.begin(false, Vec::new());
-            self.detach(fault, reasons::OUTPUT_FAULT, AfterDetach::Fault);
+            self.detach(fault, LifecycleReason::OutputFault, AfterDetach::Fault);
             return;
         }
         if self.pending.scan || self.pending.selection_detach || !self.pending.replies.is_empty() {
@@ -872,7 +818,7 @@ impl DeviceMachine {
             match &self.attachment {
                 Some(attachment) if detach => {
                     let attach = attachment.attach;
-                    self.detach(attach, reasons::SELECTION_CHANGED, AfterDetach::Scan);
+                    self.detach(attach, LifecycleReason::SelectionChanged, AfterDetach::Scan);
                 }
                 _ => self.start_scan(),
             }
@@ -893,22 +839,22 @@ impl DeviceMachine {
         self.start_op(OpKind::Enumerate, |op| DeviceAction::Enumerate { op });
     }
 
-    fn detach(&mut self, attach: AttachId, reason: &str, then: AfterDetach) {
+    fn detach(&mut self, attach: AttachId, reason: LifecycleReason, then: AfterDetach) {
         self.step(Step::Detaching(then));
         let request = DetachRequest {
             attach,
-            reason: reason.to_owned(),
+            reason,
             reset_effects: true,
             stop_timeout: self.options.output_ready_timeout.to_duration(),
         };
         self.start_op(OpKind::Detach, |op| DeviceAction::Detach { op, request });
         if let Some(op) = &mut self.op {
-            op.detach_reason = Some(reason.to_owned());
+            op.detach_reason = Some(reason);
         }
     }
 
     /// Detaches the current attach (if any), then continues with `then`.
-    fn detach_then(&mut self, now: Micros, reason: &str, then: AfterDetach) {
+    fn detach_then(&mut self, now: Micros, reason: LifecycleReason, then: AfterDetach) {
         match &self.attachment {
             Some(attachment) => {
                 let attach = attachment.attach;
@@ -954,7 +900,11 @@ impl DeviceMachine {
                     self.start_op(OpKind::Enumerate, |op| DeviceAction::Enumerate { op });
                 }
                 Some(Step::Settling(target)) => {
-                    self.detach_then(now, reasons::REPLACE_DEVICE, AfterDetach::Replace(target));
+                    self.detach_then(
+                        now,
+                        LifecycleReason::ReplaceDevice,
+                        AfterDetach::Replace(target),
+                    );
                 }
                 _ => {}
             }
@@ -1039,18 +989,18 @@ impl DeviceMachine {
             None => {
                 self.selected = self.pinned;
                 let reason = if count > 1 && automatic {
-                    reasons::SELECTION_REQUIRED
+                    LifecycleReason::SelectionRequired
                 } else if !automatic {
-                    reasons::SELECTED_DEVICE_ABSENT
+                    LifecycleReason::SelectedDeviceAbsent
                 } else {
-                    reasons::DEVICE_ABSENT
+                    LifecycleReason::DeviceAbsent
                 };
                 self.detach_then(now, reason, AfterDetach::NoSelection { automatic, count });
             }
             Some(candidate) if candidate.ambiguous => {
                 self.detach_then(
                     now,
-                    reasons::AMBIGUOUS_PHYSICAL_CORRELATION,
+                    LifecycleReason::AmbiguousPhysicalCorrelation,
                     AfterDetach::Ambiguous,
                 );
             }
@@ -1063,7 +1013,7 @@ impl DeviceMachine {
                 if other {
                     self.detach_then(
                         now,
-                        reasons::SELECTION_CHANGED,
+                        LifecycleReason::SelectionChanged,
                         AfterDetach::ContinueWith(candidate),
                     );
                 } else {
@@ -1174,20 +1124,23 @@ impl DeviceMachine {
                         self.attempts.clear();
                     }
                     let reason = if automatic {
-                        reasons::NO_SUPPORTED_WHEEL
+                        LifecycleReason::NoSupportedWheel
                     } else {
-                        reasons::SELECTED_DEVICE_ABSENT
+                        LifecycleReason::SelectedDeviceAbsent
                     };
                     self.set_state(DeviceLifecycleState::Absent, reason);
                 } else {
-                    self.set_state(DeviceLifecycleState::Observed, reasons::SELECTION_REQUIRED);
+                    self.set_state(
+                        DeviceLifecycleState::Observed,
+                        LifecycleReason::SelectionRequired,
+                    );
                 }
                 self.end_transition(now);
             }
             AfterDetach::Ambiguous => {
                 self.set_state(
                     DeviceLifecycleState::Observed,
-                    reasons::AMBIGUOUS_PHYSICAL_CORRELATION,
+                    LifecycleReason::AmbiguousPhysicalCorrelation,
                 );
                 self.end_transition(now);
             }
@@ -1195,7 +1148,7 @@ impl DeviceMachine {
             AfterDetach::Replace(target) => self.open_native(now, target),
             AfterDetach::Shutdown => self.end_transition(now),
             AfterDetach::Fault => {
-                self.set_state(DeviceLifecycleState::Faulted, reasons::OUTPUT_FAULT);
+                self.set_state(DeviceLifecycleState::Faulted, LifecycleReason::OutputFault);
                 self.arm_debounce(now);
                 self.end_transition(now);
             }
@@ -1215,18 +1168,18 @@ impl DeviceMachine {
             self.attach_native(
                 now,
                 candidate.wheel_target(),
-                reasons::ALREADY_PREFERRED,
+                LifecycleReason::AlreadyPreferred,
                 false,
             );
             return;
         }
         self.set_state(
             DeviceLifecycleState::Observed,
-            reasons::COMPATIBILITY_DEVICE_OBSERVED,
+            LifecycleReason::CompatibilityDeviceObserved,
         );
         self.set_state(
             DeviceLifecycleState::Identified,
-            reasons::REVISION_IDENTIFIED,
+            LifecycleReason::RevisionIdentified,
         );
         let suppressed = match self.attempts.get(&candidate.id) {
             Some(Attempt::ModeSwitchCommitted | Attempt::Calibrating | Attempt::Attached) => true,
@@ -1246,12 +1199,12 @@ impl DeviceMachine {
         if usize::from(target.source.output_report_len)
             != target.identity.presentation.report_layout.output_report_len
         {
-            self.fault(now, reasons::UNEXPECTED_PRESENTATION_LENGTH);
+            self.fault(now, LifecycleReason::UnexpectedPresentationLength);
             return;
         }
         self.set_state(
             DeviceLifecycleState::Calibrating,
-            reasons::WAITING_FOR_CALIBRATION,
+            LifecycleReason::WaitingForCalibration,
         );
         let device = target.source.clone();
         let timeout = self.options.calibration_timeout;
@@ -1290,12 +1243,12 @@ impl DeviceMachine {
                     })
                     .collect();
                 let Some(steps) = steps else {
-                    self.fault(now, reasons::UNEXPECTED_PRESENTATION_LENGTH);
+                    self.fault(now, LifecycleReason::UnexpectedPresentationLength);
                     return;
                 };
                 self.set_state(
                     DeviceLifecycleState::Switching,
-                    reasons::SENDING_MODE_SWITCH,
+                    LifecycleReason::SendingModeSwitch,
                 );
                 // Committed before anything is sent: never a second switch for this attempt.
                 self.attempts
@@ -1315,7 +1268,7 @@ impl DeviceMachine {
                     .insert(target.wheel, Attempt::WaitingForPower { retry_after });
                 self.set_state(
                     DeviceLifecycleState::WaitingForPower,
-                    reasons::WAITING_FOR_POWER,
+                    LifecycleReason::WaitingForPower,
                 );
                 let old = self.timers.power_retry.take();
                 self.cancel_timer(old);
@@ -1325,12 +1278,10 @@ impl DeviceMachine {
             Err(error) => {
                 self.attempts
                     .insert(target.wheel, Attempt::ModeSwitchCommitted);
-                let reason = format!(
-                    "{}{}",
-                    reasons::CALIBRATION_FAILED_PREFIX,
-                    hid_error_name(&error)
+                self.fault(
+                    now,
+                    LifecycleReason::CalibrationFailed(hid_failure_cause(&error)),
                 );
-                self.fault(now, &reason);
             }
         }
     }
@@ -1342,11 +1293,11 @@ impl DeviceMachine {
         };
         match result {
             Ok(()) => {
-                let reason = format!(
-                    "waiting-for-{:04X}",
-                    target.identity.definition.preferred_product_id()
+                let product_id = target.identity.definition.preferred_product_id();
+                self.set_state(
+                    DeviceLifecycleState::AwaitingNativeMode,
+                    LifecycleReason::WaitingForNativeMode(product_id),
                 );
-                self.set_state(DeviceLifecycleState::AwaitingNativeMode, &reason);
                 self.step(Step::AwaitingNative {
                     target,
                     started: now,
@@ -1358,8 +1309,7 @@ impl DeviceMachine {
             Err(error) => {
                 // Fix: the legacy manager let a non-tolerated error escape and
                 // stopped device management. The attempt stays committed.
-                let reason = format!("{}{}", reasons::MODE_SWITCH_FAILED_PREFIX, error.name());
-                self.fault(now, &reason);
+                self.fault(now, LifecycleReason::ModeSwitchFailed(error.cause()));
             }
         }
     }
@@ -1400,7 +1350,10 @@ impl DeviceMachine {
                     vendor_id: native.vendor_id,
                     version_number: native.version,
                 };
-                let method = correlation_method(&target.source, native);
+                let method = LifecycleReason::NativeModeCorrelated(correlation_method(
+                    &target.source,
+                    native,
+                ));
                 let native_target = PartialTarget {
                     wheel: target.wheel,
                     device: native.clone(),
@@ -1410,7 +1363,7 @@ impl DeviceMachine {
             }
             [] => {
                 if now.saturating_since(started) >= self.options.native_mode_timeout {
-                    self.fault(now, reasons::NATIVE_MODE_TIMEOUT);
+                    self.fault(now, LifecycleReason::NativeModeTimeout);
                 } else {
                     self.step(Step::AwaitingNative {
                         target,
@@ -1421,11 +1374,17 @@ impl DeviceMachine {
                     self.timers.transition = Some(self.schedule(at));
                 }
             }
-            _ => self.fault(now, reasons::AMBIGUOUS_NATIVE),
+            _ => self.fault(now, LifecycleReason::AmbiguousNativeCorrelation),
         }
     }
 
-    fn attach_native(&mut self, now: Micros, target: PartialTarget, reason: &str, settle: bool) {
+    fn attach_native(
+        &mut self,
+        now: Micros,
+        target: PartialTarget,
+        reason: LifecycleReason,
+        settle: bool,
+    ) {
         self.mark_not_ready();
         self.set_state(DeviceLifecycleState::NativeModeReady, reason);
         let protocol = ClassicWheelProtocol::new(target.identity.definition);
@@ -1433,7 +1392,7 @@ impl DeviceMachine {
         if length != protocol.report_len()
             || length != target.identity.presentation.report_layout.output_report_len
         {
-            self.fault(now, reasons::UNEXPECTED_NATIVE_LENGTH);
+            self.fault(now, LifecycleReason::UnexpectedNativeLength);
             return;
         }
         let native = NativeTarget {
@@ -1447,7 +1406,11 @@ impl DeviceMachine {
             let at = now.saturating_add(self.options.native_mode_settle_delay);
             self.timers.transition = Some(self.schedule(at));
         } else {
-            self.detach_then(now, reasons::REPLACE_DEVICE, AfterDetach::Replace(native));
+            self.detach_then(
+                now,
+                LifecycleReason::ReplaceDevice,
+                AfterDetach::Replace(native),
+            );
         }
     }
 
@@ -1476,7 +1439,7 @@ impl DeviceMachine {
         let settings = self.remembered_settings(target.wheel, definition);
         let protocol = target.protocol;
         let Ok(range) = protocol.range(settings.range_degrees) else {
-            self.fault(now, reasons::REMEMBERED_RANGE_UNSUPPORTED);
+            self.fault(now, LifecycleReason::RememberedRangeUnsupported);
             return;
         };
         let report_id = protocol.report_id();
@@ -1489,7 +1452,7 @@ impl DeviceMachine {
             .map(|command| frame(command, report_id, length))
             .collect();
         let Some(init_reports) = init_reports else {
-            self.fault(now, reasons::UNEXPECTED_NATIVE_LENGTH);
+            self.fault(now, LifecycleReason::UnexpectedNativeLength);
             return;
         };
         let attach = AttachId(self.next_attach);
@@ -1567,13 +1530,12 @@ impl DeviceMachine {
                     attach,
                     ready: true,
                 });
-                self.set_state(DeviceLifecycleState::Attached, reasons::OUTPUT_READY);
+                self.set_state(DeviceLifecycleState::Attached, LifecycleReason::OutputReady);
                 self.attempts.insert(target.wheel, Attempt::Attached);
                 self.end_transition(now);
             }
             Err(error) => {
-                let reason = format!("{}{}", reasons::ATTACH_FAILED_PREFIX, error.name());
-                self.fault(now, &reason);
+                self.fault(now, LifecycleReason::AttachFailed(error.cause()));
             }
         }
     }
@@ -1593,7 +1555,7 @@ impl DeviceMachine {
         {
             self.settings_by_wheel.insert(attachment.device, settings);
         }
-        if let Some(reason) = &current.detach_reason {
+        if let Some(reason) = current.detach_reason {
             let state = self.state;
             self.set_state(state, reason);
         }
@@ -1794,9 +1756,9 @@ impl DeviceMachine {
                         DeviceLifecycleState::Observed
                     },
                     lifecycle_reason: if selected {
-                        self.reason.clone()
+                        self.reason
                     } else {
-                        "observed".to_owned()
+                        LifecycleReason::Observed
                     },
                     is_selected: selected,
                     is_ready: selected && ready,
@@ -1814,7 +1776,7 @@ impl DeviceMachine {
         DeviceSnapshot {
             revision: self.snapshot.revision,
             lifecycle_state: self.state,
-            lifecycle_reason: self.reason.clone(),
+            lifecycle_reason: self.reason,
             automatic_selection: self.pinned.is_automatic(),
             selected_device: self.selected,
             ready,

@@ -19,7 +19,7 @@ use logicontrol_hid::testing::{
     OutputPath, devices,
 };
 use logicontrol_hid::{HidDeviceInfo, HidTransport};
-use logicontrol_protocol::{ClassicWheelProtocol, RuntimeSettings, WheelModel};
+use logicontrol_protocol::{ClassicWheelProtocol, LifecycleReason, RuntimeSettings, WheelModel};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -78,7 +78,7 @@ pub enum LinkEvent {
     },
     Detach {
         attach: AttachId,
-        reason: String,
+        reason: LifecycleReason,
         reset_effects: bool,
     },
     DeviceRemoved,
@@ -265,7 +265,7 @@ impl OutputLink for RecordingLink {
         let mut state = self.lock();
         state.events.push(LinkEvent::Detach {
             attach: request.attach,
-            reason: request.reason.clone(),
+            reason: request.reason,
             reset_effects: request.reset_effects,
         });
         if request.reset_effects {
