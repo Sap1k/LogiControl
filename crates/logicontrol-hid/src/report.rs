@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! Output report framing (port of the legacy `HidOutputReportFormatter`).
+//! Output report framing.
 //!
 //! A Logitech command is seven bytes. On the wire it is preceded by the report
 //! ID byte (zero for the unnumbered reports every supported wheel uses) and
@@ -122,7 +122,7 @@ mod tests {
         }
     }
 
-    // Ported from HidContractTests.SnapshotPreservesReportMetadata.
+    // A device snapshot keeps its output report length, revision and joystick usage.
     #[test]
     fn snapshot_preserves_report_metadata() {
         let snapshot = snapshot();
@@ -131,7 +131,8 @@ mod tests {
         assert!(snapshot.is_joystick());
     }
 
-    // Ported from HidContractTests.UnnumberedReportIsFramedAndShortReportIsRejected.
+    // An unnumbered report is the zero report ID, the command and zero padding;
+    // a report too short for the command is refused.
     #[test]
     fn unnumbered_report_is_framed_and_short_report_is_rejected() {
         let command = command([0xF8, 0x0A, 0, 0, 0, 0, 0]);
@@ -146,7 +147,7 @@ mod tests {
         );
     }
 
-    // Ported from HidContractTests.ExplicitReportIdIsRepresentedWithoutChangingCommandLayout.
+    // A non-zero report ID only replaces the first byte; the command layout is unchanged.
     #[test]
     fn explicit_report_id_is_represented_without_changing_command_layout() {
         let command = command([0xF8, 0x01, 0, 0, 0, 0, 0]);

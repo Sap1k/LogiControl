@@ -8,7 +8,7 @@ use std::io;
 use std::os::windows::io::{AsRawHandle, FromRawHandle};
 use windows::Win32::Foundation::{
     ERROR_BROKEN_PIPE, ERROR_HANDLE_EOF, ERROR_NO_DATA, ERROR_PIPE_NOT_CONNECTED, HANDLE, HLOCAL,
-    INVALID_HANDLE_VALUE,
+    INVALID_HANDLE_VALUE, WIN32_ERROR,
 };
 use windows::Win32::System::Threading::CreateEventW;
 use windows::core::{Owned, PCWSTR};
@@ -18,18 +18,18 @@ pub(crate) use std::os::windows::io::OwnedHandle;
 /// The Win32 error code carried by a `windows` error (`HRESULT_FROM_WIN32`
 /// is unwrapped; any other HRESULT is returned as its raw bits).
 pub(crate) fn win32_code(error: &windows::core::Error) -> u32 {
-    let hr = error.code().0 as u32;
-    if hr & 0xFFFF_0000 == 0x8007_0000 {
-        hr & 0xFFFF
-    } else {
-        hr
-    }
+    WIN32_ERROR::from_error(error).map_or(error.code().0 as u32, |code| code.0)
 }
 
 /// Converts a `windows` error into an `io::Error` with the plain Win32 code
 /// (the crate's own `From` keeps the HRESULT, which `io::ErrorKind` cannot classify).
 pub(crate) fn io_error(error: &windows::core::Error) -> io::Error {
     io::Error::from_raw_os_error(win32_code(error) as i32)
+}
+
+/// The Win32 code of an OS `io::Error`; `None` for any other error.
+pub(crate) fn os_code(error: &io::Error) -> Option<WIN32_ERROR> {
+    error.raw_os_error().map(|code| WIN32_ERROR(code as u32))
 }
 
 /// An `io::Error` for a bare Win32 code.

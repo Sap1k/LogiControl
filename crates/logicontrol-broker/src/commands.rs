@@ -327,7 +327,7 @@ pub fn run(request: Request, client: ClientArgs) -> Outcome {
             );
         }
     };
-    let mut api = match PipeControlClient::disconnected(instance.as_ref().map(|i| i.as_str())) {
+    let mut api = match PipeControlClient::disconnected(instance.as_ref()) {
         Ok(api) => api,
         Err(error) => return Outcome::fail(error_text(&error), Exit::from_client_error(&error)),
     };

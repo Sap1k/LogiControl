@@ -12,21 +12,13 @@ use windows::Win32::Devices::DeviceAndDriverInstallation::{
     CM_Unregister_Notification, CR_SUCCESS, HCMNOTIFICATION,
 };
 use windows::Win32::Devices::HumanInterfaceDevice::HidD_GetHidGuid;
-
-/// `ERROR_NOT_SUPPORTED`, the fallback when a CONFIGRET has no Win32 equivalent.
-const ERROR_NOT_SUPPORTED: u32 = 50;
+use windows::Win32::Foundation::ERROR_NOT_SUPPORTED;
 
 /// Reports HID interface arrivals and removals through
-/// `CM_Register_Notification` (port of `WindowsHidNotificationSource`).
+/// `CM_Register_Notification`. Nothing is registered until
+/// [`HidNotificationSource::subscribe`].
 #[derive(Copy, Clone, Debug, Default)]
 pub struct Win32HidNotificationSource;
-
-impl Win32HidNotificationSource {
-    /// Creates the source. Nothing is registered until [`HidNotificationSource::subscribe`].
-    pub fn new() -> Self {
-        Self
-    }
-}
 
 /// Heap state the callback reads through its context pointer.
 struct CallbackContext {
@@ -120,8 +112,9 @@ impl HidNotificationSource for Win32HidNotificationSource {
         if result != CR_SUCCESS {
             // SAFETY: registration failed, so no callback holds `context`.
             drop(unsafe { Box::from_raw(context) });
-            // SAFETY: CM_MapCrToWin32Err is a pure mapping function.
-            let code = unsafe { CM_MapCrToWin32Err(result, ERROR_NOT_SUPPORTED) };
+            // SAFETY: CM_MapCrToWin32Err is a pure mapping function; it
+            // returns ERROR_NOT_SUPPORTED when the CONFIGRET has no Win32 equivalent.
+            let code = unsafe { CM_MapCrToWin32Err(result, ERROR_NOT_SUPPORTED.0) };
             return Err(hid_error_from_win32(code));
         }
         Ok(Box::new(Registration { handle, context }))

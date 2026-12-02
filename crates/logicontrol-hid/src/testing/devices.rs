@@ -2,11 +2,11 @@
 
 //! Realistic [`HidDeviceInfo`] values for every supported wheel.
 //!
-//! The VID/PIDs come from the legacy `ClassicWheelCatalog.cs`; the revisions
-//! from the legacy broker tests; the report lengths, location path and driver
-//! binding from the recorded DFGT run in `docs/hardware-matrix.md`. They are
-//! hard-coded here (instead of read from the protocol crate's catalog) so that
-//! this module does not depend on the catalog's API.
+//! The vendor ID is the catalog's; the PIDs are the legacy wheel catalog's;
+//! the revisions those the legacy broker tests used; the report lengths,
+//! location path and driver binding come from the recorded DFGT run in
+//! `docs/hardware-matrix.md`. The PIDs and revisions are hard-coded here
+//! rather than read from the protocol crate's catalog.
 //!
 //! Only the DFGT values were observed on hardware. The G27, G25 and Driving
 //! Force Pro devices reuse the DFGT report lengths and driver binding: an
@@ -24,11 +24,9 @@
 //! ```
 
 use crate::api::{DriverInfo, HidDeviceInfo};
+use logicontrol_protocol::catalog::LOGITECH_VENDOR_ID;
 use logicontrol_protocol::model::WheelModel;
 use uuid::Uuid;
-
-/// Logitech's USB vendor ID.
-pub const LOGITECH_VENDOR_ID: u16 = 0x046D;
 /// The shared Driving Force compatibility presentation of every classic wheel.
 pub const PID_COMPATIBILITY: u16 = 0xC294;
 /// Driving Force Pro presentation (native for the DFP).
@@ -335,7 +333,7 @@ mod tests {
 
     #[test]
     fn revisions_satisfy_the_catalog_matchers() {
-        // (mask, value) pairs copied from ClassicWheelCatalog.cs.
+        // The (mask, value) revision matchers of the legacy wheel catalog.
         let matchers = [
             (WheelModel::DrivingForceGT, 0xFF00, 0x1300),
             (WheelModel::G27, 0xFFF0, 0x1230),

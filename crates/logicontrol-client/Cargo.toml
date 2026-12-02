@@ -13,13 +13,13 @@ publish.workspace = true
 logicontrol-common = { workspace = true, features = ["serde"] }
 logicontrol-protocol = { workspace = true, features = ["control"] }
 logicontrol-ipc = { workspace = true }
-serde = { workspace = true }
-serde_json = { workspace = true }
-uuid = { workspace = true, features = ["serde"] }
 
 [dev-dependencies]
 logicontrol-ipc = { workspace = true, features = ["testing"] }
+serde = { workspace = true }
+serde_json = { workspace = true }
 time = { workspace = true }
+uuid = { workspace = true, features = ["serde"] }
 
 [lints]
 workspace = true

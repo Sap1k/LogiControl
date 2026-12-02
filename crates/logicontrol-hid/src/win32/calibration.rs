@@ -7,33 +7,19 @@ use crate::calibration::{
     SteeringCalibrationTracker, SteeringSampleSource, steering_bounds, wait_for_calibration,
 };
 use crate::guard::check_hardware_access;
-use logicontrol_common::{CancelToken, Clock, Micros};
-use std::time::{Duration, Instant};
+use logicontrol_common::{CancelToken, MonotonicClock};
+use std::time::Duration;
 use windows::Win32::Foundation::GENERIC_READ;
 use windows::Win32::Storage::FileSystem::FILE_FLAG_OVERLAPPED;
 
 /// Watches a compatibility-mode wheel's steering axis until its power-on
-/// calibration has finished (port of `WindowsHidCalibrationMonitor`).
+/// calibration has finished.
 ///
 /// The loop itself is [`wait_for_calibration`]; this type supplies samples
-/// from overlapped reads and a monotonic clock.
+/// from overlapped reads and a monotonic clock. No device is touched until a
+/// wait starts.
 #[derive(Copy, Clone, Debug, Default)]
 pub struct Win32HidCalibrationMonitor;
-
-impl Win32HidCalibrationMonitor {
-    /// Creates the monitor. No device is touched until a wait starts.
-    pub fn new() -> Self {
-        Self
-    }
-}
-
-struct MonotonicClock(Instant);
-
-impl Clock for MonotonicClock {
-    fn now(&self) -> Micros {
-        Micros::from_duration(self.0.elapsed())
-    }
-}
 
 struct SteeringSource<'a> {
     reader: OverlappedReader,
@@ -75,7 +61,7 @@ impl HidCalibrationMonitor for Win32HidCalibrationMonitor {
             preparsed: &preparsed,
             link_collection: axis.link_collection,
         };
-        let clock = MonotonicClock(Instant::now());
+        let clock = MonotonicClock::new();
         wait_for_calibration(&mut source, &mut tracker, &clock, timeout, cancel)
     }
 }

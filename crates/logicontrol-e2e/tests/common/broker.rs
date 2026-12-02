@@ -261,8 +261,7 @@ impl Broker {
 
     /// A control client (the UI's) on this broker.
     pub fn control(&self) -> PipeControlClient {
-        let mut client =
-            PipeControlClient::connect(Some(self.instance.as_str())).expect("control client");
+        let mut client = PipeControlClient::connect(Some(&self.instance)).expect("control client");
         client.set_request_deadline(WAIT);
         client
     }

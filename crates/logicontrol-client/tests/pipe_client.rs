@@ -254,7 +254,7 @@ fn start_canned() -> ScriptedServer {
 }
 
 fn client_for(server: &ScriptedServer) -> PipeControlClient {
-    PipeControlClient::connect(Some(server.instance().as_str())).unwrap()
+    PipeControlClient::connect(Some(server.instance())).unwrap()
 }
 
 fn json_of(request: &RecordedRequest) -> Option<Value> {
@@ -684,12 +684,12 @@ fn bad_replies_are_protocol_errors() {
 #[test]
 fn not_running_when_no_pipe_exists() {
     let instance = unique_instance();
-    assert_eq!(control_pipe_exists(Some(instance.as_str())), Ok(false));
+    assert_eq!(control_pipe_exists(Some(&instance)), Ok(false));
     assert_eq!(
-        PipeControlClient::connect(Some(instance.as_str())).unwrap_err(),
+        PipeControlClient::connect(Some(&instance)).unwrap_err(),
         ClientError::NotRunning
     );
-    let mut client = PipeControlClient::disconnected(Some(instance.as_str())).unwrap();
+    let mut client = PipeControlClient::disconnected(Some(&instance)).unwrap();
     assert!(!client.is_connected());
     assert_eq!(
         client.emergency_stop().unwrap_err(),
@@ -724,7 +724,7 @@ fn version_mismatch_and_hello_refusals() {
         })
         .unwrap();
     assert_eq!(
-        PipeControlClient::connect(Some(server.instance().as_str())).unwrap_err(),
+        PipeControlClient::connect(Some(server.instance())).unwrap_err(),
         ClientError::VersionMismatch {
             broker_major: 3,
             broker_minor: 2
@@ -743,7 +743,7 @@ fn version_mismatch_and_hello_refusals() {
         })
         .unwrap();
     assert_eq!(
-        PipeControlClient::connect(Some(full.instance().as_str())).unwrap_err(),
+        PipeControlClient::connect(Some(full.instance())).unwrap_err(),
         ClientError::Broker {
             code: ResultCode::DeviceFull,
             kind: ErrorKind::Unspecified,
@@ -793,7 +793,7 @@ fn disconnect_is_reported_and_reconnect_recovers() {
 #[test]
 fn reconnect_after_the_broker_went_away_is_not_running() {
     let server = start_canned();
-    let instance = server.instance().as_str().to_owned();
+    let instance = server.instance().clone();
     let mut client = client_for(&server);
     assert!(control_pipe_exists(Some(&instance)).unwrap());
     server.stop();

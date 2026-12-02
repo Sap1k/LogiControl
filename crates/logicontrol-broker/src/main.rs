@@ -42,7 +42,7 @@ fn main() -> ExitCode {
         Some(Command::List { json }) => emit(list::run(
             json,
             logicontrol_hid::guard::hardware_access_forbidden(),
-            || Box::new(logicontrol_hid::win32::Win32HidEnumerator::new()),
+            || Box::new(logicontrol_hid::win32::Win32HidEnumerator),
         )),
         Some(Command::BenchRuntime(args)) => {
             emit(bench::run(args.seconds, args.runs, args.stress, args.json))

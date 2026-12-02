@@ -68,15 +68,14 @@ mod win;
 pub mod testing;
 
 pub use client::{
-    ClientConnection, ConnectError, ProtocolFault, RequestError, Response, default_hello_deadline,
-    pipe_exists,
+    ClientConnection, ConnectError, ProtocolFault, RequestError, Response, pipe_exists,
 };
-pub use name::{INSTANCE_ENV_VAR, InstanceName, NameError, PIPE_BASE_NAME, PipeName};
-pub use security::{AceReport, SecurityReport, pipe_sddl};
+pub use name::{INSTANCE_ENV_VAR, InstanceName, NameError, PipeName};
+// `AceReport` is the element type of the public `SecurityReport::aces`.
+pub use security::{AceReport, SecurityReport};
 pub use server::{
-    ACCEPT_POLL_INTERVAL, AcceptError, BindError, ConnectionCanceller, DEFAULT_IO_TIMEOUT, Frame,
-    Listener, ReadError, ServerConnection, Violation, WriteError, buffer_size, max_instances,
-    process_image_path,
+    AcceptError, BindError, ConnectionCanceller, Frame, Listener, ReadError, ServerConnection,
+    Violation, WriteError,
 };
 pub use session::{HelloAccept, HelloRefusal, ServerSession, SessionConfig, SessionEnd};
 pub use sid::{UserSid, owner_is_current_user};

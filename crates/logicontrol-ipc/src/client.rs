@@ -31,7 +31,7 @@ use windows::Win32::System::Pipes::WaitNamedPipeW;
 
 /// The Hello exchange deadline used by [`ClientConnection::connect`] for `role`:
 /// the provider request deadline (250 ms) or the control request deadline (5 s).
-pub const fn default_hello_deadline(role: Role) -> Duration {
+const fn default_hello_deadline(role: Role) -> Duration {
     match role {
         Role::Provider => Duration::from_millis(PROVIDER_REQUEST_DEADLINE_MS as u64),
         Role::Control => Duration::from_millis(CONTROL_REQUEST_DEADLINE_MS as u64),
@@ -39,151 +39,131 @@ pub const fn default_hello_deadline(role: Role) -> Duration {
 }
 
 /// A response that broke the protocol. The connection is poisoned.
-#[derive(Clone, Eq, PartialEq, Debug)]
+#[derive(Clone, Eq, PartialEq, Debug, thiserror::Error)]
 pub enum ProtocolFault {
     /// The response header failed `check_response_header`.
+    #[error("bad response header: {0}")]
     Header(HeaderError),
     /// The payload is larger than the negotiated maximum.
-    PayloadTooLarge { len: u32, max: u32 },
+    #[error("response payload of {len} bytes exceeds the {max}-byte limit")]
+    PayloadTooLarge {
+        /// The announced payload length in bytes.
+        len: u32,
+        /// The negotiated maximum in bytes.
+        max: u32,
+    },
     /// An error response whose body is longer than an error body can be.
-    ErrorBodyTooLarge { len: u32 },
+    #[error("error body of {len} bytes exceeds {max}", max = MAX_ERROR_BODY_LEN)]
+    ErrorBodyTooLarge {
+        /// The announced body length in bytes.
+        len: u32,
+    },
     /// The Hello response payload did not decode.
+    #[error("bad Hello response: {0}")]
     HelloPayload(PayloadError),
     /// The Hello response negotiated a minor above the one the client offered.
-    NegotiatedMinorTooHigh { offered: u16, negotiated: u16 },
-}
-
-impl fmt::Display for ProtocolFault {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Header(error) => write!(f, "bad response header: {error}"),
-            Self::PayloadTooLarge { len, max } => {
-                write!(
-                    f,
-                    "response payload of {len} bytes exceeds the {max}-byte limit"
-                )
-            }
-            Self::ErrorBodyTooLarge { len } => {
-                write!(f, "error body of {len} bytes exceeds {MAX_ERROR_BODY_LEN}")
-            }
-            Self::HelloPayload(error) => write!(f, "bad Hello response: {error}"),
-            Self::NegotiatedMinorTooHigh {
-                offered,
-                negotiated,
-            } => write!(
-                f,
-                "broker negotiated minor {negotiated}, above the offered {offered}"
-            ),
-        }
-    }
+    #[error("broker negotiated minor {negotiated}, above the offered {offered}")]
+    NegotiatedMinorTooHigh {
+        /// The minor version the client offered.
+        offered: u16,
+        /// The minor version the broker answered.
+        negotiated: u16,
+    },
 }
 
 /// Why [`ClientConnection::connect`] failed. Nothing stays open afterwards.
-#[derive(Debug)]
+#[derive(Debug, thiserror::Error)]
 pub enum ConnectError {
     /// No pipe with this name exists (the broker is not running).
+    #[error("the broker pipe does not exist")]
     NotFound,
     /// Every pipe instance stayed busy for the whole wait.
+    #[error("every broker pipe instance is busy")]
     Busy,
     /// The pipe exists but its DACL does not admit the current user, so it
     /// belongs to someone else.
+    #[error("access to the broker pipe was denied")]
     AccessDenied,
     /// The pipe's owner is not the current user.
+    #[error("the broker pipe is not owned by the current user")]
     ServerNotOwnedByUser,
     /// The broker speaks another protocol version. `broker_major` and
     /// `broker_minor` come from the response header.
+    #[error("the broker speaks protocol {broker_major}.{broker_minor}")]
     VersionMismatch {
+        /// The broker's protocol major version.
         broker_major: u16,
+        /// The broker's protocol minor version.
         broker_minor: u16,
     },
     /// The broker says the Hello role does not match the pipe.
-    WrongRole { body: Option<ErrorBody> },
+    #[error("the broker refused the role")]
+    WrongRole {
+        /// The broker's error body, when it decoded.
+        body: Option<ErrorBody>,
+    },
     /// The role's connection limit is reached (`DeviceFull`).
-    ConnectionLimit { body: Option<ErrorBody> },
+    #[error("the broker's connection limit is reached")]
+    ConnectionLimit {
+        /// The broker's error body, when it decoded.
+        body: Option<ErrorBody>,
+    },
     /// A provider Hello while Emergency Stop is latched.
-    EmergencyStopLatched { body: Option<ErrorBody> },
+    #[error("Emergency Stop is latched")]
+    EmergencyStopLatched {
+        /// The broker's error body, when it decoded.
+        body: Option<ErrorBody>,
+    },
     /// Any other refusal of the Hello.
+    #[error("the broker refused Hello with {status}")]
     Refused {
+        /// The non-`Ok` status of the Hello response.
         status: ResultCode,
+        /// The broker's error body, when it decoded.
         body: Option<ErrorBody>,
     },
     /// The Hello exchange did not finish within its deadline.
+    #[error("the broker did not answer Hello in time")]
     Timeout,
     /// The broker closed the pipe during the handshake.
+    #[error("the broker closed the pipe during Hello")]
     Disconnected,
     /// The Hello response broke the protocol.
+    #[error("{0}")]
     Protocol(ProtocolFault),
     /// Any other Win32 failure.
+    #[error("cannot connect to the broker: {0}")]
     Io(io::Error),
 }
 
-impl fmt::Display for ConnectError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::NotFound => f.write_str("the broker pipe does not exist"),
-            Self::Busy => f.write_str("every broker pipe instance is busy"),
-            Self::AccessDenied => f.write_str("access to the broker pipe was denied"),
-            Self::ServerNotOwnedByUser => {
-                f.write_str("the broker pipe is not owned by the current user")
-            }
-            Self::VersionMismatch {
-                broker_major,
-                broker_minor,
-            } => write!(
-                f,
-                "the broker speaks protocol {broker_major}.{broker_minor}"
-            ),
-            Self::WrongRole { .. } => f.write_str("the broker refused the role"),
-            Self::ConnectionLimit { .. } => f.write_str("the broker's connection limit is reached"),
-            Self::EmergencyStopLatched { .. } => f.write_str("Emergency Stop is latched"),
-            Self::Refused { status, .. } => write!(f, "the broker refused Hello with {status}"),
-            Self::Timeout => f.write_str("the broker did not answer Hello in time"),
-            Self::Disconnected => f.write_str("the broker closed the pipe during Hello"),
-            Self::Protocol(fault) => fault.fmt(f),
-            Self::Io(error) => write!(f, "cannot connect to the broker: {error}"),
-        }
-    }
-}
-
-impl std::error::Error for ConnectError {}
-
 /// Why [`ClientConnection::request`] failed.
-#[derive(Debug)]
+#[derive(Debug, thiserror::Error)]
 pub enum RequestError {
     /// An earlier failure poisoned the connection; reconnect.
+    #[error("the connection failed earlier; reconnect")]
     Poisoned,
     /// The request payload exceeds the negotiated maximum. Nothing was sent
     /// and the connection is still usable.
-    PayloadTooLarge { len: usize, max: u32 },
+    #[error("request payload of {len} bytes exceeds the {max}-byte limit")]
+    PayloadTooLarge {
+        /// The request payload length in bytes.
+        len: usize,
+        /// The negotiated maximum in bytes.
+        max: u32,
+    },
     /// The deadline passed. The connection is poisoned.
+    #[error("the broker did not answer in time")]
     Timeout,
     /// The broker closed the pipe. The connection is poisoned.
+    #[error("the broker closed the pipe")]
     Disconnected,
     /// The response broke the protocol. The connection is poisoned.
+    #[error("{0}")]
     Protocol(ProtocolFault),
     /// Any other Win32 failure. The connection is poisoned.
+    #[error("pipe I/O failed: {0}")]
     Io(io::Error),
 }
-
-impl fmt::Display for RequestError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Poisoned => f.write_str("the connection failed earlier; reconnect"),
-            Self::PayloadTooLarge { len, max } => {
-                write!(
-                    f,
-                    "request payload of {len} bytes exceeds the {max}-byte limit"
-                )
-            }
-            Self::Timeout => f.write_str("the broker did not answer in time"),
-            Self::Disconnected => f.write_str("the broker closed the pipe"),
-            Self::Protocol(fault) => fault.fmt(f),
-            Self::Io(error) => write!(f, "pipe I/O failed: {error}"),
-        }
-    }
-}
-
-impl std::error::Error for RequestError {}
 
 impl From<IoFailure> for RequestError {
     fn from(value: IoFailure) -> Self {
@@ -199,6 +179,7 @@ impl From<IoFailure> for RequestError {
 /// One response.
 #[derive(Clone, Eq, PartialEq, Debug)]
 pub struct Response {
+    /// The response status.
     pub status: ResultCode,
     /// The opcode-specific payload when `status` is `Ok`, otherwise the raw
     /// error body (see [`Self::error_body`]).
@@ -206,6 +187,7 @@ pub struct Response {
 }
 
 impl Response {
+    /// Whether the status is `Ok`.
     pub fn is_ok(&self) -> bool {
         self.status.is_ok()
     }
@@ -314,7 +296,8 @@ pub fn pipe_exists(name: &PipeName) -> bool {
 
 impl ClientConnection {
     /// Connects to `name`, verifies the pipe is owned by the current user,
-    /// and performs Hello with [`default_hello_deadline`].
+    /// and performs Hello within the role's request deadline (250 ms for the
+    /// provider, 5 s for control).
     ///
     /// `wait` bounds only the wait for a free pipe instance; a missing pipe
     /// fails at once with [`ConnectError::NotFound`].
@@ -417,6 +400,7 @@ impl ClientConnection {
         Ok(response)
     }
 
+    /// The pipe's role.
     pub fn role(&self) -> Role {
         self.role
     }

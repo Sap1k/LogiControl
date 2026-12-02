@@ -28,7 +28,7 @@ use crate::name::{InstanceName, PipeName};
 use crate::security::{SecurityReport, inspect};
 use crate::server::{AcceptError, ConnectionCanceller, Listener, ServerConnection};
 use crate::win::{OwnedHandle, RawHandleExt, io_from_code};
-use logicontrol_common::CancelToken;
+use logicontrol_common::{CancelToken, ignore_poison, lock};
 use logicontrol_protocol::ipc::error_body::ErrorBody;
 use logicontrol_protocol::ipc::frame::FrameHeader;
 use logicontrol_protocol::ipc::hello::{HelloResponse, pack_version};
@@ -274,11 +274,11 @@ impl ScriptedServer {
     /// passes) and returns them all.
     pub fn wait_for_requests(&self, count: usize, timeout: Duration) -> Vec<RecordedRequest> {
         let guard = lock(&self.shared.requests);
-        let (guard, _) = self
-            .shared
-            .changed
-            .wait_timeout_while(guard, timeout, |r| r.len() < count)
-            .unwrap_or_else(|e| e.into_inner());
+        let (guard, _) = ignore_poison(self.shared.changed.wait_timeout_while(
+            guard,
+            timeout,
+            |r| r.len() < count,
+        ));
         guard.clone()
     }
 
@@ -306,10 +306,6 @@ impl Drop for ScriptedServer {
     fn drop(&mut self) {
         self.shutdown();
     }
-}
-
-fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(|e| e.into_inner())
 }
 
 fn accept_loop(listener: &mut Listener, shared: &Arc<Shared>, cancel: &CancelToken) {

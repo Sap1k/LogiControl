@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 use super::handles::{
-    CancelOutcome, Event, OwnedHandle, cancel_and_wait, last_error, open_device, overlapped_result,
-    wait_millis, win32_code,
+    CancelOutcome, Event, OwnedHandle, RawHandleExt, cancel_and_wait, last_error, open_device,
+    overlapped_result, wait_millis, win32_code,
 };
 use crate::api::{HidDeviceInfo, HidError, HidTransport, HidTransportFactory};
 use crate::error::{AbortCause, map_aborted_io};
@@ -19,16 +19,12 @@ use windows::Win32::Storage::FileSystem::{FILE_FLAG_OVERLAPPED, WriteFile};
 use windows::Win32::System::IO::{CancelIoEx, OVERLAPPED};
 use windows::Win32::System::Threading::WaitForSingleObject;
 
-/// Opens output handles on real devices (port of `WindowsHidTransport.OpenForOutput`).
+/// Opens output handles on real devices. No device is touched until a
+/// transport is opened.
 #[derive(Copy, Clone, Debug, Default)]
 pub struct Win32HidTransportFactory;
 
 impl Win32HidTransportFactory {
-    /// Creates the factory. No device is touched until a transport is opened.
-    pub fn new() -> Self {
-        Self
-    }
-
     /// Opens the concrete transport: `CreateFileW` with `GENERIC_WRITE`,
     /// shared read/write, `FILE_FLAG_OVERLAPPED`.
     pub fn open(&self, device: &HidDeviceInfo) -> Result<Win32HidTransport, HidError> {
@@ -87,7 +83,7 @@ struct RawHandle(HANDLE);
 // SAFETY: a kernel handle value may be used from any thread.
 unsafe impl Send for RawHandle {}
 
-/// An open output handle (port of `WindowsHidTransport`).
+/// An open output handle.
 ///
 /// Mode switching ([`set_output_report`](HidTransport::set_output_report))
 /// uses `HidD_SetOutputReport`; force feedback

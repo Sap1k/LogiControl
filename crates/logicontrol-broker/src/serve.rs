@@ -122,11 +122,11 @@ fn windows_backend() -> Backend {
     };
     Backend {
         hid: HostHid {
-            enumerator: Arc::new(Win32HidEnumerator::new()),
-            transports: Arc::new(Win32HidTransportFactory::new()),
-            calibration: Arc::new(Win32HidCalibrationMonitor::new()),
-            input: Arc::new(Win32HidInputReader::new()),
-            notifications: Arc::new(Win32HidNotificationSource::new()),
+            enumerator: Arc::new(Win32HidEnumerator),
+            transports: Arc::new(Win32HidTransportFactory),
+            calibration: Arc::new(Win32HidCalibrationMonitor),
+            input: Arc::new(Win32HidInputReader),
+            notifications: Arc::new(Win32HidNotificationSource),
         },
         fake_log: None,
         description: "Windows HID",

@@ -8,6 +8,7 @@
 //! the hardware guard. Children are killed when a test fails (see [`Child`]).
 
 use logicontrol_client::{ControlApi, PipeControlClient};
+use logicontrol_ipc::InstanceName;
 use std::io::{BufRead, BufReader, Read};
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
@@ -210,7 +211,8 @@ impl Broker {
                 "the broker exited early: {:?}",
                 self.child.take_output()
             );
-            if let Ok(mut client) = PipeControlClient::connect(Some(&self.instance))
+            if let Ok(mut client) =
+                PipeControlClient::connect(Some(&InstanceName::new(&self.instance).unwrap()))
                 && let Ok(Some(overview)) = client.overview(None)
                 && overview.device_ready
                 && overview
@@ -529,7 +531,10 @@ fn version_and_help_touch_nothing() {
         assert_eq!(code(&output), 0, "{flag}: {}", text(&output.stderr));
         let stdout = text(&output.stdout);
         assert!(!data_dir.exists(), "{flag} created the data directory");
-        assert!(!logicontrol_client::control_pipe_exists(Some(&instance)).unwrap());
+        assert!(
+            !logicontrol_client::control_pipe_exists(Some(&InstanceName::new(&instance).unwrap()))
+                .unwrap()
+        );
         if flag.contains('V') || flag == "--version" {
             assert!(
                 stdout.starts_with(&format!(
@@ -597,7 +602,10 @@ fn serve_without_fake_hid_refuses_under_the_guard() {
     assert!(stderr.contains("LOGICONTROL_FORBID_HID"), "{stderr}");
     assert!(stderr.contains("--fake-hid"), "{stderr}");
     assert!(!data_dir.exists());
-    assert!(!logicontrol_client::control_pipe_exists(Some(&instance)).unwrap());
+    assert!(
+        !logicontrol_client::control_pipe_exists(Some(&InstanceName::new(&instance).unwrap()))
+            .unwrap()
+    );
 }
 
 #[test]

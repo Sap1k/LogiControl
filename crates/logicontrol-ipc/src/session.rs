@@ -4,7 +4,9 @@
 //! automatic answers to header-level violations, and the
 //! three-protocol-errors-then-close rule.
 
-use crate::server::{Frame, ReadError, ServerConnection, Violation, WriteError};
+use crate::server::{
+    DEFAULT_IO_TIMEOUT, Frame, ReadError, ServerConnection, Violation, WriteError,
+};
 use logicontrol_protocol::ipc::error_body::ErrorBody;
 use logicontrol_protocol::ipc::frame::FrameHeader;
 use logicontrol_protocol::ipc::hello::HelloRequest;
@@ -35,7 +37,7 @@ impl Default for SessionConfig {
         Self {
             hello_deadline: Duration::from_millis(u64::from(HELLO_DEADLINE_MS)),
             max_protocol_errors: MAX_PROTOCOL_ERRORS_PER_CONNECTION,
-            io_timeout: crate::server::DEFAULT_IO_TIMEOUT,
+            io_timeout: DEFAULT_IO_TIMEOUT,
         }
     }
 }
@@ -56,51 +58,43 @@ pub struct HelloAccept {
 pub struct HelloRefusal {
     /// A non-`Ok` status.
     pub status: ResultCode,
+    /// The error body sent with the refusal.
     pub body: ErrorBody,
 }
 
 /// Why a session ended. Every variant means "drop the connection now"; any
 /// reply the protocol requires has already been sent.
-#[derive(Debug)]
+#[derive(Debug, thiserror::Error)]
 pub enum SessionEnd {
     /// The client disconnected.
+    #[error("client disconnected")]
     Disconnected,
     /// No complete Hello within [`SessionConfig::hello_deadline`].
+    #[error("no Hello within the deadline")]
     HelloTimeout,
     /// The first frame was not a well-formed Hello (answered with `ProtocolError`).
+    #[error("the first request was not a valid Hello")]
     HelloMissing,
     /// Hello was refused with this status (`VersionMismatch`, `WrongRole`,
     /// `DeviceFull`, or the broker's own refusal).
+    #[error("Hello refused with {0}")]
     HelloRefused(ResultCode),
     /// A payload or reply did not move within [`SessionConfig::io_timeout`].
+    #[error("I/O deadline passed")]
     Timeout,
     /// The connection's canceller was used (broker shutdown).
+    #[error("connection cancelled")]
     Cancelled,
     /// Receiver rules 1 to 3.
+    #[error("protocol violation: {0}")]
     Closed(Violation),
     /// The protocol-error limit was reached.
+    #[error("too many protocol errors")]
     TooManyProtocolErrors,
     /// Any other I/O failure.
+    #[error("pipe I/O failed: {0}")]
     Io(io::Error),
 }
-
-impl fmt::Display for SessionEnd {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Disconnected => f.write_str("client disconnected"),
-            Self::HelloTimeout => f.write_str("no Hello within the deadline"),
-            Self::HelloMissing => f.write_str("the first request was not a valid Hello"),
-            Self::HelloRefused(status) => write!(f, "Hello refused with {status}"),
-            Self::Timeout => f.write_str("I/O deadline passed"),
-            Self::Cancelled => f.write_str("connection cancelled"),
-            Self::Closed(v) => write!(f, "protocol violation: {v}"),
-            Self::TooManyProtocolErrors => f.write_str("too many protocol errors"),
-            Self::Io(error) => write!(f, "pipe I/O failed: {error}"),
-        }
-    }
-}
-
-impl std::error::Error for SessionEnd {}
 
 impl From<WriteError> for SessionEnd {
     fn from(value: WriteError) -> Self {
@@ -108,9 +102,9 @@ impl From<WriteError> for SessionEnd {
             WriteError::Disconnected => Self::Disconnected,
             WriteError::Timeout => Self::Timeout,
             WriteError::Cancelled => Self::Cancelled,
-            WriteError::PayloadTooLarge { len, max } => Self::Io(io::Error::other(format!(
-                "reply payload of {len} bytes exceeds the {max}-byte limit"
-            ))),
+            error @ WriteError::PayloadTooLarge { .. } => {
+                Self::Io(io::Error::other(error.to_string()))
+            }
             WriteError::Io(error) => Self::Io(error),
         }
     }
@@ -151,6 +145,7 @@ impl fmt::Debug for ServerSession {
 }
 
 impl ServerSession {
+    /// Wraps an accepted connection; applies `config.io_timeout` to it.
     pub fn new(mut conn: ServerConnection, config: SessionConfig) -> Self {
         conn.set_io_timeout(config.io_timeout);
         Self {
@@ -161,16 +156,9 @@ impl ServerSession {
         }
     }
 
+    /// The underlying connection (client process, security, canceller).
     pub fn connection(&self) -> &ServerConnection {
         &self.conn
-    }
-
-    pub fn connection_mut(&mut self) -> &mut ServerConnection {
-        &mut self.conn
-    }
-
-    pub fn into_connection(self) -> ServerConnection {
-        self.conn
     }
 
     /// Protocol errors counted so far.

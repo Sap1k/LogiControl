@@ -22,7 +22,7 @@ use windows::core::PCWSTR;
 
 /// The SDDL string for a pipe owned by `sid` that only `sid` may open:
 /// `O:{sid}D:P(A;;GA;;;{sid})`.
-pub fn pipe_sddl(sid: &str) -> String {
+pub(crate) fn pipe_sddl(sid: &str) -> String {
     format!("O:{sid}D:P(A;;GA;;;{sid})")
 }
 

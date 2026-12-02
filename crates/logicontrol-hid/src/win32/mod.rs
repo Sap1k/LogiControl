@@ -9,13 +9,13 @@
 //! `LOGICONTROL_FORBID_HID=1` it returns [`HidError::Forbidden`](crate::HidError::Forbidden)
 //! before touching any device API.
 //!
-//! | Type | Ported from |
+//! | Type | Implements |
 //! |---|---|
-//! | [`Win32HidEnumerator`] | `WindowsHidDeviceEnumerator.cs` |
-//! | [`Win32HidTransportFactory`] / [`Win32HidTransport`] | `WindowsHidTransport.cs` |
-//! | [`Win32HidInputReader`] / [`Win32HidInputStream`] | `WindowsHidInputReader.cs` |
-//! | [`Win32HidCalibrationMonitor`] | `WindowsHidCalibrationMonitor.cs` |
-//! | [`Win32HidNotificationSource`] | `WindowsHidNotificationSource.cs` |
+//! | [`Win32HidEnumerator`] | [`HidEnumerator`](crate::HidEnumerator): SetupAPI and CfgMgr enumeration |
+//! | [`Win32HidTransportFactory`] / [`Win32HidTransport`] | [`HidTransportFactory`](crate::HidTransportFactory): output reports |
+//! | [`Win32HidInputReader`] / [`Win32HidInputStream`] | [`HidInputReader`](crate::HidInputReader): overlapped input reads |
+//! | [`Win32HidCalibrationMonitor`] | [`HidCalibrationMonitor`](crate::HidCalibrationMonitor): the power-on calibration wait |
+//! | [`Win32HidNotificationSource`] | [`HidNotificationSource`](crate::HidNotificationSource): `CM_Register_Notification` |
 //!
 //! Every handle and allocation is owned by an RAII type in `handles`.
 

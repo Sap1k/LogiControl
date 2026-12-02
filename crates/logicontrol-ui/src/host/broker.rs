@@ -22,7 +22,8 @@ use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
-use logicontrol_client::{ClientError, ControlApi, PipeControlClient};
+use logicontrol_client::{ClientError, ControlApi};
+use logicontrol_ipc::InstanceName;
 use windows::Win32::Foundation::{HANDLE, WAIT_OBJECT_0};
 use windows::Win32::System::Threading::{CREATE_NO_WINDOW, WaitForSingleObject};
 
@@ -231,7 +232,10 @@ impl BrokerSystem for RealSystem {
     }
 
     fn pipe_exists(&self) -> bool {
-        logicontrol_client::control_pipe_exists(self.instance.as_deref()).unwrap_or(false)
+        let Ok(instance) = self.instance.as_deref().map(InstanceName::new).transpose() else {
+            return false;
+        };
+        logicontrol_client::control_pipe_exists(instance.as_ref()).unwrap_or(false)
     }
 
     fn spawn(&self, exe: &Path, args: &[OsString]) -> io::Result<Arc<dyn BrokerChild>> {
@@ -271,7 +275,7 @@ impl BrokerSystem for RealSystem {
     }
 
     fn shutdown(&self) -> Result<(), ClientError> {
-        let mut client = PipeControlClient::disconnected(self.instance.as_deref())?;
+        let mut client = crate::connection::disconnected(self.instance.as_deref())?;
         client.set_request_deadline(Duration::from_secs(2));
         client.shutdown("control panel")
     }

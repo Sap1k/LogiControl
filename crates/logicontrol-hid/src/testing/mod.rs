@@ -44,13 +44,9 @@ pub use transport::{
     OutputLog, OutputPath, OutputRecord,
 };
 
-use std::sync::{Mutex, MutexGuard};
-
-/// Locks a mutex, ignoring poisoning (a panicking test thread must not
-/// cascade into unrelated assertions).
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(|e| e.into_inner())
-}
+// Poisoning is ignored: a panicking test thread must not cascade into
+// unrelated assertions.
+use logicontrol_common::lock;
 
 /// Case-insensitive key for device paths (the legacy fakes compared paths
 /// with `OrdinalIgnoreCase`, as Windows does).

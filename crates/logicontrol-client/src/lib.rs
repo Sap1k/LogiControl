@@ -11,7 +11,6 @@ pub mod pipe;
 
 pub use api::*;
 pub use pipe::{
-    BUILD_ID_ENV_VAR, DEFAULT_CONNECT_WAIT, DEFAULT_REQUEST_DEADLINE, GOODBYE_DEADLINE,
-    PipeControlClient, SHORT_REQUEST_DEADLINE, client_build_id, client_version, control_hello,
-    control_pipe_exists, parse_build_id,
+    DEFAULT_CONNECT_WAIT, DEFAULT_REQUEST_DEADLINE, GOODBYE_DEADLINE, PipeControlClient,
+    SHORT_REQUEST_DEADLINE, control_hello, control_pipe_exists,
 };

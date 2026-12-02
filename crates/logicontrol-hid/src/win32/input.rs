@@ -9,16 +9,12 @@ use std::time::{Duration, SystemTime};
 use windows::Win32::Foundation::GENERIC_READ;
 use windows::Win32::Storage::FileSystem::FILE_FLAG_OVERLAPPED;
 
-/// Opens input streams on real devices (port of `WindowsHidInputReader`).
+/// Opens input streams on real devices. No device is touched until
+/// [`HidInputReader::open`].
 #[derive(Copy, Clone, Debug, Default)]
 pub struct Win32HidInputReader;
 
 impl Win32HidInputReader {
-    /// Creates the reader. No device is touched until [`HidInputReader::open`].
-    pub fn new() -> Self {
-        Self
-    }
-
     /// Opens the concrete stream.
     pub fn open_stream(&self, device: &HidDeviceInfo) -> Result<Win32HidInputStream, HidError> {
         check_hardware_access()?;
