@@ -47,9 +47,34 @@ Phase 1 and attributes it to that implementation.
 | Soft stop behind a flag, off by default | The .NET broker never fed the soft stop a steering position, so it never worked. The Rust broker can, but the sign, thresholds and feel can only be confirmed on a wheel. |
 | Provider installation through a separate tool | `logicontrol-setup` is backup-first and removes only what its manifest records, so it can coexist with and restore other providers. It runs elevated only when installing, repairing or uninstalling. |
 
+## Decisions of the cleanup (December 2026)
+
+A cleanup pass after the rewrite removed duplication and settled these
+conventions:
+
+- Shared primitives live in `logicontrol-common`: `Worker` (a background
+  thread with a bounded stop), `lock` (poison-tolerant locking),
+  `MonotonicClock` (std `Instant`), and IDs that cannot be zero (`DeviceId`;
+  `Option` where there may be none).
+- Control-pipe operations are defined once, as typed requests in
+  `logicontrol_protocol::control` (`ControlRequest`, `AnyControlRequest`);
+  the broker and the client both go through them.
+- `thiserror` for error types, `num_enum` for enum/integer conversions and
+  `bitflags` for flag words are the standard everywhere, the provider DLL
+  included.
+- Test-only helpers sit behind `testing` cargo features (for example the
+  in-process test broker in `logicontrol_service::testing`), never in
+  production builds.
+- Each crate has one integration-test binary, `tests/it/main.rs`. A test
+  file stays a binary of its own only when it needs its own process (a
+  counting global allocator, or counts of the process's threads, handles or
+  COM objects).
+
 ## Done
 
-All automated-test-only; nothing below has run on a physical wheel.
+All automated-test-only. The stack ran end to end on a wheel once,
+informally (2026-11-29), but nothing below has been through a recorded
+validation run.
 
 - The workspace and its crates (listed in `AGENTS.md`): protocol, HID with
   the Win32 backend and fakes, engine, runtime, device lifecycle, store,
@@ -71,6 +96,9 @@ All automated-test-only; nothing below has run on a physical wheel.
   broker restart can never address a new effect.
 - `tools/build/check.ps1`, the CI and release workflows, packaging with
   generated license texts.
+- The cleanup pass (December 2026): shared primitives in
+  `logicontrol-common`, typed control requests, one test broker and one
+  integration-test binary per crate (see the decisions above).
 
 ## In progress
 
