@@ -25,7 +25,7 @@ use std::sync::Arc;
 pub const FREQUENCY_HZ: i64 = 500;
 /// Tick period (2 ms).
 pub const PERIOD: Micros = Micros(1_000_000 / FREQUENCY_HZ);
-/// The waitable timer is armed this much before the deadline; the rest is spun on QPC.
+/// The waitable timer is armed this much before the deadline; the rest is spun on the clock.
 pub const DEADLINE_GUARD: Micros = Micros(250);
 /// Pending host events kept by the core between drains; older non-critical ones are dropped.
 pub const CORE_EVENT_CAPACITY: usize = 256;

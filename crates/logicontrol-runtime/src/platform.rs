@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! Win32 pieces of the runtime: the performance counter, the high-resolution
-//! waitable timer, and thread priority (MMCSS). Nothing here touches HID.
+//! Win32 pieces of the runtime: the high-resolution waitable timer and thread
+//! priority (MMCSS). Nothing here touches HID.
 
 use crate::core::DEADLINE_GUARD;
 use crate::timer::{TickTimer, TimerWaker, WaitOutcome};
@@ -9,7 +9,6 @@ use logicontrol_common::{Clock, Micros};
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 use std::sync::Arc;
 use windows::Win32::Foundation::{HANDLE, WAIT_OBJECT_0};
-use windows::Win32::System::Performance::{QueryPerformanceCounter, QueryPerformanceFrequency};
 use windows::Win32::System::Threading::{
     AVRT_PRIORITY_CRITICAL, AvRevertMmThreadCharacteristics, AvSetMmThreadCharacteristicsW,
     AvSetMmThreadPriority, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, CancelWaitableTimer,
@@ -18,22 +17,6 @@ use windows::Win32::System::Threading::{
     TIMER_ALL_ACCESS, WaitForMultipleObjects, WaitForSingleObject,
 };
 use windows::core::w;
-
-/// `QueryPerformanceFrequency`, ticks per second.
-pub(crate) fn qpc_frequency() -> Option<i64> {
-    let mut frequency = 0i64;
-    // SAFETY: the out-pointer refers to a live, writable local.
-    unsafe { QueryPerformanceFrequency(&mut frequency) }.ok()?;
-    Some(frequency)
-}
-
-/// `QueryPerformanceCounter`, in ticks.
-pub(crate) fn qpc_counter() -> Option<i64> {
-    let mut counter = 0i64;
-    // SAFETY: the out-pointer refers to a live, writable local.
-    unsafe { QueryPerformanceCounter(&mut counter) }.ok()?;
-    Some(counter)
-}
 
 /// Takes ownership of a handle returned by a `Create*` call. `std`'s
 /// [`OwnedHandle`] closes it on drop and is `Send + Sync`.

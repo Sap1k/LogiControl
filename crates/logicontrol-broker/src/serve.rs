@@ -8,7 +8,7 @@ use crate::datadir;
 use crate::exit::Exit;
 use crate::signals::{self, SIGNAL, Trigger};
 use crate::version;
-use logicontrol_common::{CancelToken, Clock, Severity};
+use logicontrol_common::{CancelToken, Clock, MonotonicClock, Severity};
 use logicontrol_hid::guard::{FORBID_HID_ENV, hardware_access_forbidden};
 use logicontrol_hid::testing::{FakeHid, OutputLog};
 use logicontrol_ipc::InstanceName;
@@ -277,13 +277,7 @@ pub fn run(args: ServeArgs) -> Exit {
         eprintln!("warning: logoff and system shutdown may not stop the broker cleanly: {error}");
     }
 
-    let clock: Arc<dyn Clock> = match logicontrol_runtime::QpcClock::new() {
-        Ok(clock) => Arc::new(clock),
-        Err(error) => {
-            eprintln!("error: {error}");
-            return Exit::StartFailure;
-        }
-    };
+    let clock: Arc<dyn Clock> = Arc::new(MonotonicClock::new());
     let backend = if args.fake_hid {
         fake_backend()
     } else {

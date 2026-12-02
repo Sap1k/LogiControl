@@ -14,7 +14,7 @@ use crate::sink::{FlushError, OutputSink};
 use crate::steering::SteeringInput;
 use crate::telemetry::{RuntimeTelemetry, RuntimeTelemetryRecorder};
 use crate::timer::{TickTimer, TimerWaker};
-use logicontrol_common::{Clock, Micros};
+use logicontrol_common::{Clock, Micros, MonotonicClock};
 use logicontrol_engine::Mixer;
 use logicontrol_protocol::ClassicWheelProtocol;
 use std::collections::VecDeque;
@@ -385,14 +385,13 @@ pub fn start<M: Mixer + 'static>(
     })
 }
 
-/// Starts the runtime with the production clock (`QueryPerformanceCounter`)
-/// and the high-resolution waitable timer.
+/// Starts the runtime with the production clock ([`MonotonicClock`]) and the
+/// high-resolution waitable timer.
 pub fn start_default<M: Mixer + 'static>(
     mixer: M,
     options: RuntimeOptions,
 ) -> Result<RuntimeHandle<M>, RuntimeError> {
-    let clock: Arc<dyn Clock> =
-        Arc::new(crate::clock::QpcClock::new().map_err(|e| RuntimeError::Start(e.to_string()))?);
+    let clock: Arc<dyn Clock> = Arc::new(MonotonicClock::new());
     let timer = crate::platform::Win32TickTimer::new(Arc::clone(&clock))
         .map_err(|e| RuntimeError::Start(format!("CreateWaitableTimerExW failed: {e}")))?;
     start(mixer, clock, Box::new(timer), options)

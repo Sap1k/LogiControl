@@ -9,8 +9,9 @@
 //!   touch the mixer only through [`RuntimeHandle::invoke`].
 //! - [`OutputSink`]: what the runtime publishes to; [`HidOutputPump`] is the
 //!   production sink over a [`logicontrol_hid::HidTransport`].
-//! - [`QpcClock`], [`Win32TickTimer`]: production time sources; tests use
-//!   `ManualClock` and [`ManualTimer`].
+//! - [`Win32TickTimer`]: the production tick timer, over
+//!   `logicontrol_common::MonotonicClock`; tests use `ManualClock` and
+//!   [`ManualTimer`].
 //!
 //! # Protocol for the device and service layers
 //!
@@ -36,7 +37,6 @@
 //! [`RuntimeError::Faulted`]; the device layer still owns its pump and should
 //! drop it (which writes a final StopAll).
 
-mod clock;
 mod core;
 mod driver;
 mod events;
@@ -48,7 +48,6 @@ pub mod telemetry;
 pub mod testing;
 mod timer;
 
-pub use crate::clock::{ClockUnavailable, QpcClock, ScaleError, scale_timestamp_to_micros};
 pub use crate::core::{
     AttachError, CORE_EVENT_CAPACITY, Command, Completion, DEADLINE_GUARD, DetachedOutput,
     FREQUENCY_HZ, PERIOD, RuntimeCore, StepKind, StepReport,
