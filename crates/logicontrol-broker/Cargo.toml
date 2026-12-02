@@ -49,6 +49,7 @@ windows = { workspace = true, features = [
 ] }
 
 [dev-dependencies]
+logicontrol-ipc = { workspace = true, features = ["testing"] }
 tempfile = { workspace = true }
 
 [lints]
