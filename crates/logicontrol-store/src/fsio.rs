@@ -9,7 +9,8 @@ use std::io::{self, Write};
 use std::os::windows::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use windows::Win32::Foundation::{
-    ERROR_ALREADY_EXISTS, ERROR_FILE_EXISTS, ERROR_UNABLE_TO_MOVE_REPLACEMENT_2,
+    ERROR_ALREADY_EXISTS, ERROR_FILE_EXISTS, ERROR_SHARING_VIOLATION,
+    ERROR_UNABLE_TO_MOVE_REPLACEMENT_2,
 };
 use windows::Win32::Storage::FileSystem::{
     FILE_FLAG_WRITE_THROUGH, MOVEFILE_WRITE_THROUGH, MoveFileExW, REPLACEFILE_IGNORE_ACL_ERRORS,
@@ -87,7 +88,7 @@ pub fn atomic_save(path: &Path, bytes: &[u8]) -> io::Result<()> {
     })();
     if let Err(error) = written {
         // Only remove a temporary file this call created; a locked one stays.
-        if error.raw_os_error() != Some(32) {
+        if error.raw_os_error() != Some(ERROR_SHARING_VIOLATION.0 as i32) {
             let _ = std::fs::remove_file(&temporary);
         }
         return Err(error);

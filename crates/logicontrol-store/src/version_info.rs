@@ -93,49 +93,47 @@ fn read_block(path: &str) -> Option<Vec<u8>> {
     Some(block)
 }
 
-/// Queries `sub_block`, returning a pointer into `block` and the value length
-/// as reported by the API, after checking the range lies inside `block`.
-fn query(block: &[u8], sub_block: &str) -> Option<(*const u8, usize)> {
+/// Queries `sub_block`. Returns the part of `block` from the value's start to
+/// the end of `block`, and the value length as the API reports it (bytes for
+/// binary values, UTF-16 units for strings). `None` when the value is missing
+/// or does not start inside `block`.
+fn query<'a>(block: &'a [u8], sub_block: &str) -> Option<(&'a [u8], usize)> {
     let wide = HSTRING::from(sub_block);
     let mut pointer: *mut core::ffi::c_void = core::ptr::null_mut();
     let mut length = 0u32;
     // SAFETY: `block` is a version-info block filled by GetFileVersionInfoW;
     // the sub-block name is NUL-terminated; both out-pointers are valid.
     let found = unsafe { VerQueryValueW(block.as_ptr().cast(), &wide, &mut pointer, &mut length) };
-    if !found.as_bool() || pointer.is_null() {
+    if !found.as_bool() {
         return None;
     }
-    let start = block.as_ptr() as usize;
-    let at = pointer as usize;
-    if at < start || at >= start + block.len() {
-        return None;
-    }
-    Some((pointer as *const u8, length as usize))
+    // Only the address is used: the value is read through `block`.
+    let offset = (pointer as usize).checked_sub(block.as_ptr() as usize)?;
+    let value = block.get(offset..).filter(|value| !value.is_empty())?;
+    Some((value, length as usize))
 }
 
 fn first_translation(block: &[u8]) -> Option<String> {
-    let (pointer, length) = query(block, "\\VarFileInfo\\Translation")?;
-    let offset = pointer as usize - block.as_ptr() as usize;
     // For Translation the length is in bytes; each entry is two u16 values.
-    if length < 4 || offset + 4 > block.len() {
-        return None;
+    match query(block, "\\VarFileInfo\\Translation")? {
+        (&[l0, l1, c0, c1, ..], length) if length >= 4 => {
+            let language = u16::from_le_bytes([l0, l1]);
+            let code_page = u16::from_le_bytes([c0, c1]);
+            Some(format!("{language:04X}{code_page:04X}"))
+        }
+        _ => None,
     }
-    let language = u16::from_le_bytes([block[offset], block[offset + 1]]);
-    let code_page = u16::from_le_bytes([block[offset + 2], block[offset + 3]]);
-    Some(format!("{language:04X}{code_page:04X}"))
 }
 
 fn query_string(block: &[u8], sub_block: &str) -> Option<String> {
-    let (pointer, length) = query(block, sub_block)?;
-    let offset = pointer as usize - block.as_ptr() as usize;
+    let (value, length) = query(block, sub_block)?;
     // For strings the length is in UTF-16 units (including the terminator).
-    let units = length.min(MAX_VALUE_UNITS as usize);
-    let available = (block.len() - offset) / 2;
-    let units = units.min(available);
-    let text: Vec<u16> = (0..units)
-        .map(|i| u16::from_le_bytes([block[offset + 2 * i], block[offset + 2 * i + 1]]))
+    let units: Vec<u16> = value
+        .chunks_exact(2)
+        .take(length.min(MAX_VALUE_UNITS as usize))
+        .map(|pair| u16::from_le_bytes([pair[0], pair[1]]))
         .take_while(|unit| *unit != 0)
         .collect();
-    let text = String::from_utf16_lossy(&text);
+    let text = String::from_utf16_lossy(&units);
     if text.is_empty() { None } else { Some(text) }
 }
