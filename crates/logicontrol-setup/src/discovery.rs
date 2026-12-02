@@ -3,7 +3,6 @@
 //! Finds the provider DLLs next to the setup executable.
 
 use serde::Serialize;
-use std::fmt;
 use std::path::{Path, PathBuf};
 
 /// Packaged x64 provider name (release folder).
@@ -58,34 +57,33 @@ pub struct Missing {
     pub looked_in: Vec<PathBuf>,
 }
 
-/// Discovery failed for one or both architectures.
-#[derive(Clone, Eq, PartialEq, Debug, Serialize)]
+/// Discovery failed for one or both architectures. Displays one sentence per
+/// missing architecture, naming every place looked in.
+#[derive(Clone, Eq, PartialEq, Debug, Serialize, thiserror::Error)]
 #[serde(rename_all = "camelCase")]
+#[error("{}", describe(.missing))]
 pub struct DiscoveryError {
     /// The architectures not found.
     pub missing: Vec<Missing>,
 }
 
-impl fmt::Display for DiscoveryError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        for (index, missing) in self.missing.iter().enumerate() {
-            if index > 0 {
-                f.write_str(" ")?;
-            }
+fn describe(missing: &[Missing]) -> String {
+    missing
+        .iter()
+        .map(|missing| {
             let places: Vec<String> = missing
                 .looked_in
                 .iter()
                 .map(|p| p.display().to_string())
                 .collect();
-            write!(
-                f,
+            format!(
                 "The {} provider DLL was not found; looked for {}.",
                 missing.architecture,
                 places.join(" and ")
-            )?;
-        }
-        Ok(())
-    }
+            )
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 /// Picks the first existing candidate for each architecture in `dir`.

@@ -52,7 +52,8 @@ pub enum Ownership {
     /// LogiControl's CLSID without this tool's record, and its DLL is gone.
     StaleLogicontrol,
     /// LogiControl's CLSID without this tool's record, with a live DLL
-    /// (typically the legacy `Register-Development.ps1` and the C++ DLL).
+    /// (typically the old development script `Register-Development.ps1` with
+    /// the C++ provider DLL).
     UnmanagedLogicontrol,
     /// Another provider.
     Other,
@@ -133,13 +134,26 @@ pub struct WheelStatus {
     pub ready: bool,
 }
 
+/// What a [`ForeignEntry`] is. Serialized in camelCase (`comServer`, ...).
+#[derive(Copy, Clone, Eq, PartialEq, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ForeignKind {
+    /// LogiControl's COM class names a DLL this tool did not register.
+    ComServer,
+    /// A wheel's `OEMForceFeedback` key names a provider this tool did not
+    /// register (another provider, or LogiControl's CLSID without a record).
+    WheelProvider,
+    /// A wheel's `Effects` key lists effects LogiControl does not provide.
+    UnknownEffects,
+}
+
 /// An entry `install` would replace only with `--replace-existing-provider`
 /// (or replaces anyway because it is stale), for the UI to explain.
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ForeignEntry {
-    /// `comServer`, `wheelProvider`, `unknownEffects`.
-    pub kind: &'static str,
+    /// What the entry is.
+    pub kind: ForeignKind,
     /// Where it is.
     pub key: KeyLocation,
     /// What is registered there now (a DLL path, a CLSID, effect names).
@@ -405,7 +419,7 @@ fn fill(
             Ownership::UnmanagedLogicontrol | Ownership::StaleLogicontrol
         ) {
             report.foreign.push(ForeignEntry {
-                kind: "comServer",
+                kind: ForeignKind::ComServer,
                 key: key.clone(),
                 current: path.clone(),
                 stale,
@@ -472,7 +486,7 @@ fn fill(
             let clsid_text = clsid.as_ref().map(RegValue::display_data);
             match owner {
                 Ownership::Other => report.foreign.push(ForeignEntry {
-                    kind: "wheelProvider",
+                    kind: ForeignKind::WheelProvider,
                     key: key.clone(),
                     current: clsid_text.clone().unwrap_or_default(),
                     stale: false,
@@ -484,7 +498,7 @@ fn fill(
                 }),
                 Ownership::UnmanagedLogicontrol | Ownership::StaleLogicontrol => {
                     report.foreign.push(ForeignEntry {
-                        kind: "wheelProvider",
+                        kind: ForeignKind::WheelProvider,
                         key: key.clone(),
                         current: clsid_text.clone().unwrap_or_default(),
                         stale: owner == Ownership::StaleLogicontrol,
@@ -498,7 +512,7 @@ fn fill(
             }
             if !foreign_effects.is_empty() {
                 report.foreign.push(ForeignEntry {
-                    kind: "unknownEffects",
+                    kind: ForeignKind::UnknownEffects,
                     key: effects.clone(),
                     current: foreign_effects.join(", "),
                     stale: false,

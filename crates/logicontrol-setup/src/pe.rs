@@ -38,30 +38,20 @@ pub struct PeInfo {
 }
 
 /// Why a file is not a readable PE image.
-#[derive(Clone, Eq, PartialEq, Debug)]
+#[derive(Clone, Eq, PartialEq, Debug, thiserror::Error)]
 pub enum PeError {
     /// No `MZ` signature.
+    #[error("not a Windows executable (no MZ header)")]
     NotMz,
     /// The file ends before the headers do.
+    #[error("the file is truncated before the end of its headers")]
     Truncated,
     /// `e_lfanew` points outside the bytes the tool reads.
+    #[error("the PE header offset 0x{0:X} is beyond the first {HEADER_READ_LIMIT} bytes")]
     HeaderOutOfRange(u32),
     /// No `PE\0\0` signature at `e_lfanew`.
+    #[error("not a PE image (no PE signature)")]
     NotPe,
-}
-
-impl fmt::Display for PeError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::NotMz => f.write_str("not a Windows executable (no MZ header)"),
-            Self::Truncated => f.write_str("the file is truncated before the end of its headers"),
-            Self::HeaderOutOfRange(offset) => write!(
-                f,
-                "the PE header offset 0x{offset:X} is beyond the first {HEADER_READ_LIMIT} bytes"
-            ),
-            Self::NotPe => f.write_str("not a PE image (no PE signature)"),
-        }
-    }
 }
 
 /// Bytes read from the start of a file; real images keep their headers in
@@ -110,32 +100,24 @@ pub fn parse(bytes: &[u8]) -> Result<PeInfo, PeError> {
 }
 
 /// A file that cannot be checked.
-#[derive(Debug)]
+#[derive(Debug, thiserror::Error)]
 pub enum InspectError {
     /// The file could not be read.
-    Io(std::io::Error),
+    #[error("cannot read the file: {0}")]
+    Io(#[from] std::io::Error),
     /// The file is not a PE image.
-    Pe(PeError),
-}
-
-impl fmt::Display for InspectError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Io(error) => write!(f, "cannot read the file: {error}"),
-            Self::Pe(error) => error.fmt(f),
-        }
-    }
+    #[error(transparent)]
+    Pe(#[from] PeError),
 }
 
 /// Reads at most [`HEADER_READ_LIMIT`] bytes of `path` and parses them.
 /// The file is only read, never loaded.
 pub fn inspect(path: &Path) -> Result<PeInfo, InspectError> {
-    let file = std::fs::File::open(path).map_err(InspectError::Io)?;
+    let file = std::fs::File::open(path)?;
     let mut bytes = Vec::new();
     file.take(HEADER_READ_LIMIT as u64)
-        .read_to_end(&mut bytes)
-        .map_err(InspectError::Io)?;
-    parse(&bytes).map_err(InspectError::Pe)
+        .read_to_end(&mut bytes)?;
+    Ok(parse(&bytes)?)
 }
 
 #[cfg(test)]

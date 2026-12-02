@@ -14,7 +14,8 @@ use serde::Serialize;
 // names around them, as `Register-Development.ps1` writes them).
 
 /// COM server subkey. The registry is case-insensitive; this is the
-/// conventional Windows spelling (the legacy script wrote `InProcServer32`).
+/// conventional Windows spelling; the old development script writes
+/// `InProcServer32`, which names the same key.
 pub const IN_PROC_SERVER_32: &str = "InprocServer32";
 /// `REG_SZ` threading model value of [`IN_PROC_SERVER_32`].
 pub const THREADING_MODEL: &str = "ThreadingModel";
@@ -36,9 +37,9 @@ pub const CLSID: &str = "CLSID";
 pub const DEFAULT: &str = "";
 
 /// Hives the OEM data is written to, in write order. DirectInput reads the
-/// joystick OEM data per user and per machine; the legacy installer wrote both
-/// so either lookup finds the provider, and this tool does the same. `HKCU`
-/// is the hive of the account the (elevated) tool runs as.
+/// joystick OEM data per user and per machine; both are written so either
+/// lookup finds the provider. `HKCU` is the hive of the account the
+/// (elevated) tool runs as.
 pub const OEM_HIVES: [Hive; 2] = [Hive::LocalMachine, Hive::CurrentUser];
 
 /// Which step of the registration a key belongs to, in write order.

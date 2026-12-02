@@ -5,6 +5,7 @@
 //! entries. Never prompts and never self-elevates. See [`logicontrol_setup::cli`].
 
 use logicontrol_setup::cli::{self, Host};
+use logicontrol_setup::win32::SystemError;
 use logicontrol_setup::{Registry, WindowsRegistry, discovery, win32};
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -14,11 +15,11 @@ struct SystemHost {
 }
 
 impl Host for SystemHost {
-    fn is_elevated(&self) -> Result<bool, String> {
+    fn is_elevated(&self) -> Result<bool, SystemError> {
         win32::is_elevated()
     }
 
-    fn default_state_dir(&self) -> Result<PathBuf, String> {
+    fn default_state_dir(&self) -> Result<PathBuf, SystemError> {
         win32::default_state_dir()
     }
 
@@ -32,7 +33,7 @@ impl Host for SystemHost {
 }
 
 fn main() -> ExitCode {
-    let args: Vec<String> = std::env::args().skip(1).collect();
+    let args: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
     let mut host = SystemHost {
         registry: WindowsRegistry,
     };

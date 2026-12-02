@@ -7,8 +7,9 @@ use crate::value::{KeyLocation, RegValue};
 use std::collections::BTreeMap;
 use std::fmt;
 
-/// A failed registry operation.
-#[derive(Clone, Eq, PartialEq, Debug)]
+/// A failed registry operation: `<operation> failed for <key>[ value <name>]: <message>`.
+#[derive(Clone, Eq, PartialEq, Debug, thiserror::Error)]
+#[error("{operation} failed for {key}{}: {message}", value_suffix(.value.as_deref()))]
 pub struct RegistryError {
     /// What was being done (`create key`, `write value`, ...).
     pub operation: &'static str,
@@ -16,21 +17,16 @@ pub struct RegistryError {
     pub key: KeyLocation,
     /// The value name, when the operation was on a value.
     pub value: Option<String>,
-    /// The cause (a Win32 error message, or the fake's injected failure).
+    /// The cause as text: the system's message for a Win32 error, the
+    /// in-memory registry's description, or a test's injected failure.
     pub message: String,
 }
 
-impl fmt::Display for RegistryError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{} failed for {}", self.operation, self.key)?;
-        if let Some(value) = &self.value {
-            write!(f, " value {}", display_value_name(value))?;
-        }
-        write!(f, ": {}", self.message)
-    }
+fn value_suffix(value: Option<&str>) -> String {
+    value
+        .map(|name| format!(" value {}", display_value_name(name)))
+        .unwrap_or_default()
 }
-
-impl std::error::Error for RegistryError {}
 
 /// `(default)` for the unnamed value, otherwise the name.
 pub fn display_value_name(name: &str) -> &str {
