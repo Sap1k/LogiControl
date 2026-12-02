@@ -47,8 +47,8 @@ use logicontrol_common::{Micros, SessionId};
 use logicontrol_protocol::ipc::{ResultCode, StartFlags, limits};
 use logicontrol_protocol::validate::validate_runtime_settings;
 use logicontrol_protocol::{
-    EffectCommon, EffectDefinition, EffectParameters, EffectPlaybackState, EffectUpdateMask,
-    ForceTestDirection, ProviderDeviceCommand, ProviderDeviceState, RuntimeSettings,
+    EffectCommon, EffectDefinition, EffectPlaybackState, EffectUpdateMask, ForceTestDirection,
+    ProviderDeviceCommand, ProviderDeviceState, RuntimeSettings,
 };
 use std::collections::VecDeque;
 use std::num::NonZeroU64;
@@ -839,75 +839,6 @@ impl Coordinator {
 
     // ---------------------------------------------------------------- internals
 
-    fn render_inner(&mut self, now: Micros) -> MixerSnapshot {
-        self.expire_owner_lease(now);
-        self.expire_force_test_lease(now);
-        self.expire_range_lock(now);
-        if self.emergency_stop_latched {
-            return MixerSnapshot {
-                timestamp: now,
-                ..MixerSnapshot::default()
-            };
-        }
-
-        if let Some(test) = self.force_test {
-            let elapsed = now.wrapping_sub(test.started_at).as_micros().max(0);
-            // Legacy: `elapsed * 3000` wrapped for absurd spans; saturate instead
-            // so the magnitude can never exceed the constant.
-            let magnitude = elapsed
-                .saturating_mul(i64::from(Self::FORCE_TEST_MAGNITUDE))
-                .checked_div(Self::FORCE_TEST_RAMP.as_micros())
-                .unwrap_or(0)
-                .min(i64::from(Self::FORCE_TEST_MAGNITUDE)) as i32;
-            let force = if test.direction == ForceTestDirection::Left {
-                -magnitude
-            } else {
-                magnitude
-            };
-            return MixerSnapshot {
-                timestamp: now,
-                software_force: force,
-                active_effect_count: 1,
-                condition_slot_mask: 0,
-                unclamped_peak: i64::from(force.unsigned_abs()),
-                clipped_ticks: 0,
-                rendered_ticks: 0,
-            };
-        }
-
-        let boundary = self.boundary_force();
-        let Some(owner) = self.owner else {
-            return MixerSnapshot {
-                timestamp: now,
-                software_force: boundary.unwrap_or(0),
-                ..MixerSnapshot::default()
-            };
-        };
-
-        let engine = &mut self.session_mut(owner).engine;
-        let mut snapshot = engine.render(now);
-        // The engine composed its own output (without a range lock of its own
-        // in coordinator use); apply the global boundary with the same rule.
-        snapshot.software_force = compose_output(
-            snapshot.software_force,
-            boundary,
-            engine.is_paused(),
-            engine.actuators_enabled(),
-        );
-
-        self.release_if_idle(owner);
-        snapshot
-    }
-
-    fn pop_inner(&mut self) -> Option<ConditionSlotChange> {
-        if let Some(change) = self.released.pop() {
-            return Some(change);
-        }
-
-        let owner = self.owner?;
-        self.session_mut(owner).engine.pop_condition_change()
-    }
-
     /// Ends the force test, releases the range lock, stops the owner's
     /// effects, requests a StopAll barrier and releases ownership.
     fn stop_owner(&mut self) {
@@ -1081,12 +1012,79 @@ impl Coordinator {
 }
 
 impl Mixer for Coordinator {
+    /// Expires the owner lease, the force test lease and a stale range lock,
+    /// then renders: nothing while Emergency Stop is latched, the force test
+    /// while it runs, otherwise the owner's mix with the range lock's
+    /// boundary force applied (the boundary force alone without an owner).
+    /// Releases an owner whose effects have all ended.
     fn render(&mut self, now: Micros) -> MixerSnapshot {
-        self.render_inner(now)
+        self.expire_owner_lease(now);
+        self.expire_force_test_lease(now);
+        self.expire_range_lock(now);
+        if self.emergency_stop_latched {
+            return MixerSnapshot {
+                timestamp: now,
+                ..MixerSnapshot::default()
+            };
+        }
+
+        if let Some(test) = self.force_test {
+            let elapsed = now.wrapping_sub(test.started_at).as_micros().max(0);
+            // Legacy: `elapsed * 3000` wrapped for absurd spans; saturate instead
+            // so the magnitude can never exceed the constant.
+            let magnitude = elapsed
+                .saturating_mul(i64::from(Self::FORCE_TEST_MAGNITUDE))
+                .checked_div(Self::FORCE_TEST_RAMP.as_micros())
+                .unwrap_or(0)
+                .min(i64::from(Self::FORCE_TEST_MAGNITUDE)) as i32;
+            let force = if test.direction == ForceTestDirection::Left {
+                -magnitude
+            } else {
+                magnitude
+            };
+            return MixerSnapshot {
+                timestamp: now,
+                software_force: force,
+                active_effect_count: 1,
+                condition_slot_mask: 0,
+                unclamped_peak: i64::from(force.unsigned_abs()),
+                clipped_ticks: 0,
+                rendered_ticks: 0,
+            };
+        }
+
+        let boundary = self.boundary_force();
+        let Some(owner) = self.owner else {
+            return MixerSnapshot {
+                timestamp: now,
+                software_force: boundary.unwrap_or(0),
+                ..MixerSnapshot::default()
+            };
+        };
+
+        let engine = &mut self.session_mut(owner).engine;
+        let mut snapshot = engine.render(now);
+        // The engine composed its own output (without a range lock of its own
+        // in coordinator use); apply the global boundary with the same rule.
+        snapshot.software_force = compose_output(
+            snapshot.software_force,
+            boundary,
+            engine.is_paused(),
+            engine.actuators_enabled(),
+        );
+
+        self.release_if_idle(owner);
+        snapshot
     }
 
+    /// Changes left behind by released owners first, then the owner's.
     fn pop_condition_change(&mut self) -> Option<ConditionSlotChange> {
-        self.pop_inner()
+        if let Some(change) = self.released.pop() {
+            return Some(change);
+        }
+
+        let owner = self.owner?;
+        self.session_mut(owner).engine.pop_condition_change()
     }
 
     fn take_stop_all_barrier(&mut self) -> bool {
@@ -1167,56 +1165,27 @@ pub fn merge(
         return None;
     }
 
-    let old = &existing.common;
-    let incoming = &update.common;
-    let axis = if mask.contains(EffectUpdateMask::AXIS) {
-        incoming.axis
-    } else {
-        old.axis
+    // The definition each field is taken from.
+    let source = |bit: EffectUpdateMask| {
+        if mask.contains(bit) { update } else { existing }
     };
-    if axis != old.axis {
+    let axis = source(EffectUpdateMask::AXIS).common.axis;
+    if axis != existing.common.axis {
         return None;
     }
 
-    let pick = |bit: EffectUpdateMask| mask.contains(bit);
     let common = EffectCommon {
-        duration_us: if pick(EffectUpdateMask::DURATION) {
-            incoming.duration_us
-        } else {
-            old.duration_us
-        },
-        start_delay_us: if pick(EffectUpdateMask::START_DELAY) {
-            incoming.start_delay_us
-        } else {
-            old.start_delay_us
-        },
-        sample_period_us: if pick(EffectUpdateMask::SAMPLE_PERIOD) {
-            incoming.sample_period_us
-        } else {
-            old.sample_period_us
-        },
-        gain: if pick(EffectUpdateMask::GAIN) {
-            incoming.gain
-        } else {
-            old.gain
-        },
-        direction: if pick(EffectUpdateMask::DIRECTION) {
-            incoming.direction
-        } else {
-            old.direction
-        },
-        envelope: if pick(EffectUpdateMask::ENVELOPE) {
-            incoming.envelope
-        } else {
-            old.envelope
-        },
+        duration_us: source(EffectUpdateMask::DURATION).common.duration_us,
+        start_delay_us: source(EffectUpdateMask::START_DELAY).common.start_delay_us,
+        sample_period_us: source(EffectUpdateMask::SAMPLE_PERIOD)
+            .common
+            .sample_period_us,
+        gain: source(EffectUpdateMask::GAIN).common.gain,
+        direction: source(EffectUpdateMask::DIRECTION).common.direction,
+        envelope: source(EffectUpdateMask::ENVELOPE).common.envelope,
         axis,
     };
-    let parameters: EffectParameters = if pick(EffectUpdateMask::TYPE_SPECIFIC) {
-        update.parameters.clone()
-    } else {
-        existing.parameters.clone()
-    };
+    let parameters = source(EffectUpdateMask::TYPE_SPECIFIC).parameters.clone();
     let merged = EffectDefinition { common, parameters };
     logicontrol_protocol::validate::validate_effect(&merged).ok()?;
     Some(merged)
