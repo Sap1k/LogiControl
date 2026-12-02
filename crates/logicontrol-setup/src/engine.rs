@@ -3,7 +3,7 @@
 //! `register` and `unregister` as pure logic over [`Registry`] and [`StateDir`].
 
 use crate::plan::{self, Plan};
-use crate::registry::{self, KeyTree, Registry, RegistryError, display_value_name};
+use crate::registry::{self, KeyTree, Registry, RegistryError};
 use crate::state::{
     self, BACKUP_FORMAT, Backup, BackupRef, FORMAT_VERSION, MANIFEST_FORMAT, Manifest,
     ManifestState, OwnedValue, PriorKey, PriorTree, PriorValue, StateDir, StateError,
@@ -779,24 +779,5 @@ pub fn unregister(
             errors,
             report: Box::new(report),
         })
-    }
-}
-
-/// One line describing a value outcome, for human output.
-pub fn describe_value(key: &KeyLocation, name: &str, outcome: &ValueOutcome) -> String {
-    let name = display_value_name(name);
-    match outcome {
-        ValueOutcome::Restored(prior) => format!(
-            "restored {key} {name} to its earlier {} {}",
-            prior.type_name(),
-            prior.display_data()
-        ),
-        ValueOutcome::Removed => format!("removed {key} {name}"),
-        ValueOutcome::AlreadyAbsent => format!("{key} {name} was already gone"),
-        ValueOutcome::LeftAlone { current, recorded } => format!(
-            "left {key} {name} alone: it was changed after registration (now {}, registered {})",
-            current.display_data(),
-            recorded.display_data()
-        ),
     }
 }
