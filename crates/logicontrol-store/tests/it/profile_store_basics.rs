@@ -5,9 +5,7 @@
 //! connected-wheel, coordinator and input-monitor checks belong to the
 //! service crate).
 
-mod common;
-
-use common::*;
+use crate::common::*;
 use logicontrol_protocol::control::{SetWheelDefaultRequest, WheelTuningSettings};
 use logicontrol_protocol::ipc::{ErrorKind, ResultCode};
 use logicontrol_protocol::model::{RuntimeSettings, WheelIdentityStatus, WheelModel};

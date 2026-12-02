@@ -3,9 +3,7 @@
 //! New behaviour of the Rust store: quarantine, atomic-save faults, validation
 //! kinds, import/export, limits, tolerant reading and concurrency.
 
-mod common;
-
-use common::*;
+use crate::common::*;
 use logicontrol_common::{ConfigurationId, Severity};
 use logicontrol_protocol::control::{
     DeleteProfileRequest, ImportAction, ImportConflictPolicy, ImportRequest, ProfileExportDocument,

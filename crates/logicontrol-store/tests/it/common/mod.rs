@@ -2,8 +2,6 @@
 
 //! Shared test support: a settable clock, sequential IDs, store construction.
 
-#![allow(dead_code)]
-
 use logicontrol_common::{ConfigurationId, MemoryDiagnostics};
 use logicontrol_protocol::control::{UpsertProfileRequest, WheelTuningSettings};
 use logicontrol_store::{IdGenerator, ProfileStore, StoreOptions, WallClock};

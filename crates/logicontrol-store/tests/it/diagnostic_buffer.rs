@@ -2,9 +2,7 @@
 
 //! Ports of `DiagnosticBufferTests.cs` plus ring, paging and writer tests.
 
-mod common;
-
-use common::TestClock;
+use crate::common::TestClock;
 use logicontrol_common::{DiagnosticSink, Severity};
 use logicontrol_store::{DiagnosticBuffer, DiagnosticOptions};
 use std::path::Path;
