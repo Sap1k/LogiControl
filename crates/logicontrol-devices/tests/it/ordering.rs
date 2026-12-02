@@ -9,9 +9,7 @@
 //!   operation reported its end (its transport is closed by then) and after
 //!   the new wheel's own transition finished.
 
-mod common;
-
-use common::FakeResolver;
+use crate::common::FakeResolver;
 use logicontrol_common::{Micros, NullDiagnostics};
 use logicontrol_devices::{
     DeviceAction, DeviceEvent, DeviceMachine, OpId, OperationError, ReplyId, ReplyOutcome,
@@ -26,7 +24,7 @@ const NOW: Micros = Micros(5_000);
 
 fn machine() -> DeviceMachine {
     DeviceMachine::new(
-        common::test_options(),
+        crate::common::test_options(),
         Arc::new(FakeResolver::default()),
         Arc::new(NullDiagnostics),
     )
@@ -67,7 +65,7 @@ fn scanned(m: &mut DeviceMachine) {
 fn the_snapshot_is_published_before_the_selection_is_answered() {
     let mut m = machine();
     scanned(&mut m);
-    let dfgt = common::id_of(m.snapshot(), WheelModel::DrivingForceGT);
+    let dfgt = crate::common::id_of(m.snapshot(), WheelModel::DrivingForceGT);
     let reply = ReplyId(1);
     let actions = m.handle(
         NOW,
@@ -103,8 +101,8 @@ fn the_snapshot_is_published_before_the_selection_is_answered() {
 fn a_superseding_selection_is_answered_only_after_the_old_operation_ended() {
     let mut m = machine();
     scanned(&mut m);
-    let dfgt = common::id_of(m.snapshot(), WheelModel::DrivingForceGT);
-    let g27 = common::id_of(m.snapshot(), WheelModel::G27);
+    let dfgt = crate::common::id_of(m.snapshot(), WheelModel::DrivingForceGT);
+    let g27 = crate::common::id_of(m.snapshot(), WheelModel::G27);
     let old = ReplyId(1);
     let new = ReplyId(2);
     let actions = m.handle(

@@ -4,9 +4,7 @@
 //! `ManualClock` with the HID fakes. Real-time waits are bounded and only
 //! cover thread hand-off.
 
-mod common;
-
-use common::*;
+use crate::common::*;
 use logicontrol_common::{ConfigurationId, DeviceId, ManualClock, Micros};
 use logicontrol_devices::SelectError;
 use logicontrol_hid::testing::{FakeCalibrationMonitor, FakeEnumerator, OutputPath, devices};

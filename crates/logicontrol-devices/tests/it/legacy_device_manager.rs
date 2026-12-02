@@ -5,9 +5,7 @@
 //! time, real executor and HID fakes); the ones about blocking HID calls run
 //! the threaded driver on a `ManualClock`.
 
-mod common;
-
-use common::*;
+use crate::common::*;
 use logicontrol_common::{ConfigurationId, ManualClock, Micros};
 use logicontrol_devices::{DeviceOptions, SelectResult, WheelConfigResolution};
 use logicontrol_hid::HidError;

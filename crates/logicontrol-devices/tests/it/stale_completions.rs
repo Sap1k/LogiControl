@@ -6,9 +6,7 @@
 //! transition starts (its first action is always `Enumerate` or `Detach`).
 //! Driven on `DeviceMachine` directly.
 
-mod common;
-
-use common::FakeResolver;
+use crate::common::FakeResolver;
 use logicontrol_common::{DeviceId, Micros, NullDiagnostics};
 use logicontrol_devices::{
     DeviceAction, DeviceEvent, DeviceMachine, OpId, OperationError, ReplyId, TimerId,
@@ -22,7 +20,7 @@ const NOW: Micros = Micros(1_000);
 
 fn machine() -> DeviceMachine {
     DeviceMachine::new(
-        common::test_options(),
+        crate::common::test_options(),
         Arc::new(FakeResolver::default()),
         Arc::new(NullDiagnostics),
     )
@@ -60,8 +58,8 @@ fn scanned(devices: Vec<HidDeviceInfo>) -> DeviceMachine {
 
 fn ids(m: &DeviceMachine) -> (DeviceId, DeviceId) {
     let snap = m.snapshot();
-    let dfgt = common::id_of(snap, WheelModel::DrivingForceGT);
-    let g27 = common::id_of(snap, WheelModel::G27);
+    let dfgt = crate::common::id_of(snap, WheelModel::DrivingForceGT);
+    let g27 = crate::common::id_of(snap, WheelModel::G27);
     (dfgt, g27)
 }
 

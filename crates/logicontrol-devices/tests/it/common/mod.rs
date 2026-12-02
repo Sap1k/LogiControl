@@ -4,8 +4,6 @@
 //! that writes through the fake HID transports, a scripted
 //! [`WheelConfigResolver`], and fixture builders.
 
-#![allow(dead_code)]
-
 use logicontrol_common::{
     CancelToken, ConfigurationId, DeviceId, ManualClock, MemoryDiagnostics, Micros,
 };
@@ -307,7 +305,6 @@ pub struct FakeResolver {
 struct ResolverState {
     fixed: Option<WheelConfigResolution>,
     defaults: HashMap<WheelModel, RuntimeSettings>,
-    requests: Vec<WheelIdentityRequest>,
     removed: Vec<ConfigurationId>,
     next: u128,
     refuse_removal: bool,
@@ -328,19 +325,14 @@ impl FakeResolver {
         self.lock().defaults.insert(model, settings);
     }
 
-    pub fn requests(&self) -> Vec<WheelIdentityRequest> {
-        self.lock().requests.clone()
-    }
-
     pub fn removed(&self) -> Vec<ConfigurationId> {
         self.lock().removed.clone()
     }
 }
 
 impl WheelConfigResolver for FakeResolver {
-    fn resolve(&self, request: &WheelIdentityRequest) -> WheelConfigResolution {
+    fn resolve(&self, _request: &WheelIdentityRequest) -> WheelConfigResolution {
         let mut state = self.lock();
-        state.requests.push(request.clone());
         if let Some(fixed) = state.fixed {
             return fixed;
         }

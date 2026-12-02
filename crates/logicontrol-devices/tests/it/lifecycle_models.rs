@@ -5,9 +5,7 @@
 //! failure paths and the deliberate fixes. Deterministic: InlineDriver on
 //! manual time with the HID fakes.
 
-mod common;
-
-use common::*;
+use crate::common::*;
 use logicontrol_common::Micros;
 use logicontrol_devices::{DeviceEvent, DeviceOptions, SelectResult};
 use logicontrol_hid::HidError;

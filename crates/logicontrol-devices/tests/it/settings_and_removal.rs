@@ -3,9 +3,7 @@
 //! Settings changes (no reports from the device layer; game profiles never
 //! remembered for the wheel) and removal of a saved wheel right after it left.
 
-mod common;
-
-use common::*;
+use crate::common::*;
 use logicontrol_common::{Micros, NullDiagnostics};
 use logicontrol_devices::{
     DeviceAction, DeviceEvent, DeviceMachine, OpId, ReplyId, ReplyOutcome, SettingsOrigin,

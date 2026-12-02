@@ -11,9 +11,7 @@
 //! - never an `OpenAndInitialize` while the simulated link holds a transport;
 //! - after `Shutdown` and draining, `Exit` was emitted and nothing is attached.
 
-mod common;
-
-use common::FakeResolver;
+use crate::common::FakeResolver;
 use logicontrol_common::{ConfigurationId, DeviceId, Micros, NullDiagnostics};
 use logicontrol_devices::{
     AttachId, DeviceAction, DeviceEvent, DeviceMachine, OpId, OperationError, ReplyId,
@@ -164,7 +162,7 @@ impl Sim {
 fn run(script: &[(u8, u8, u16)]) -> (usize, usize) {
     let pool = pool();
     let mut m = DeviceMachine::new(
-        common::test_options(),
+        crate::common::test_options(),
         Arc::new(FakeResolver::default()),
         Arc::new(NullDiagnostics),
     );
