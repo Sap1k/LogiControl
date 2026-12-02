@@ -7,7 +7,7 @@
 //! The runtime thread is the only caller, so every method takes `&mut self`
 //! and time-dependent ones take `now`; nothing here reads a clock, blocks, or
 //! performs I/O. The legacy implementation was `BrokerSessionCoordinator.cs`;
-//! its traces are replayed in `tests/legacy_traces.rs`.
+//! its traces are replayed in `tests/it/legacy_traces.rs`.
 //!
 //! # Lease
 //!

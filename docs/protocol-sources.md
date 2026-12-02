@@ -45,7 +45,8 @@ replaced them.
 | `crates/logicontrol-protocol/src/encoder.rs` | GPL-3.0-or-later, with provenance comment | Protocol behavior independently expressed from new-lg4ff at the pinned commit (GPL-2.0-or-later); condition scaling preserves behavior translated from DFGT Control at the pinned commit (MIT) |
 | `crates/logicontrol-protocol/src/catalog.rs` | GPL-3.0-or-later, with provenance comment | Protocol behavior independently expressed from new-lg4ff at the pinned commit |
 | `crates/logicontrol-ffb/logicontrol_ffb.def` | `SPDX-License-Identifier: MIT`, "Adapted from DFGT Control" | The provider DLL's export list |
-| `crates/logicontrol-ffb/tests/loader_smoke.rs` | `SPDX-License-Identifier: MIT`, "Adapted from DFGT Control" | The COM ABI smoke test (load the DLL, resolve the exports, create the effect driver, run a lifecycle, unload) |
+| `crates/logicontrol-e2e/tests/loader.rs` | `SPDX-License-Identifier: MIT`, "Adapted from DFGT Control" | The COM ABI smoke test (load the DLL, resolve the exports, create the effect driver, run a lifecycle, unload) |
+| `crates/logicontrol-e2e/tests/it/common/dll.rs` | `SPDX-License-Identifier: MIT`, "Adapted from DFGT Control" | The end-to-end tests' DLL loader (the same steps, shared by every end-to-end test) |
 
 Every other source file carries `SPDX-License-Identifier: GPL-3.0-or-later`.
 
@@ -76,7 +77,7 @@ From DFGT Control (MIT):
 - the constant, spring, damper and friction report scaling and bit packing,
   translated into `encoder.rs` and checked against the shared golden vectors
   (`fixtures/legacy/golden_reports.json`, test
-  `crates/logicontrol-protocol/tests/golden_reports.rs`);
+  `crates/logicontrol-protocol/tests/it/golden_reports.rs`);
 - the DirectInput provider and COM/OEM registration design of the first
   implementation, from which the current provider (`logicontrol-ffb`) and
   registration data (`logicontrol-protocol` `provider_registry.rs`,

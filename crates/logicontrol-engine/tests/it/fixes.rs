@@ -2,7 +2,7 @@
 
 //! One focused regression test per legacy defect fixed in the rewrite. The
 //! numbers match the fix list in the crate's commit message and in
-//! `tests/legacy_traces.rs`.
+//! `tests/it/legacy_traces.rs`.
 
 use crate::common::*;
 use logicontrol_common::SessionId;

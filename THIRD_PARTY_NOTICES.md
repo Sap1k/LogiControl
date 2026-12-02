@@ -21,7 +21,9 @@ Files in this repository adapted from DFGT Control, which keep
 
 - `crates/logicontrol-ffb/logicontrol_ffb.def`: the provider DLL's export
   list;
-- `crates/logicontrol-ffb/tests/loader_smoke.rs`: the COM ABI smoke test.
+- `crates/logicontrol-e2e/tests/loader.rs`: the COM ABI smoke test;
+- `crates/logicontrol-e2e/tests/it/common/dll.rs`: the end-to-end tests'
+  DLL loader, which performs the same steps.
 
 Behavior translated from DFGT Control, covered by this notice:
 

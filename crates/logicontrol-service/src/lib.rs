@@ -30,8 +30,9 @@
 //! shutdown, control `Shutdown`, provider disconnect or Goodbye, provider hang
 //! (lease), invalid input (never reaches the engine), device removal, output
 //! write fault, runtime panic, Emergency Stop and the force test's own lease.
-//! The tests in `tests/stop_all.rs`, `tests/control.rs` and `tests/soft_stop.rs`
-//! pin each path to the fake transport's ordered output log.
+//! The tests in `tests/it/stop_all.rs`, `tests/it/control.rs` and
+//! `tests/it/soft_stop.rs` pin each path to the fake transport's ordered
+//! output log.
 
 pub mod config;
 pub mod host;
