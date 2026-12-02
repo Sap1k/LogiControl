@@ -6,16 +6,17 @@
 use super::DeviceMachine;
 use super::state::{AfterDetach, Candidate, Step, WheelRecord};
 use crate::correlation::{
-    PhysicalWheelRecord, Presentation, eq_ignore_case, group_presentations, persistent_aliases,
+    PhysicalWheelRecord, Presentation, group_presentations, persistent_aliases,
     select_representative,
 };
 use crate::link::WheelIdentityRequest;
-use logicontrol_common::{DeviceId, Micros, Severity};
+use logicontrol_common::{ConfigurationId, DeviceId, Micros, Severity};
 use logicontrol_hid::{HidDeviceInfo, HidError};
 use logicontrol_protocol::catalog::{
     COMPATIBILITY_PRODUCT_ID, LOGITECH_VENDOR_ID, MAXIMUM_CANDIDATES,
 };
 use logicontrol_protocol::{LifecycleReason, try_identify};
+use std::collections::HashSet;
 
 impl DeviceMachine {
     pub(super) fn on_scanned(&mut self, now: Micros, result: Result<Vec<HidDeviceInfo>, HidError>) {
@@ -45,23 +46,21 @@ impl DeviceMachine {
     /// catalog does not know, once while it stays present. Such a
     /// presentation never becomes a candidate, so it is never opened.
     fn log_read_only(&mut self, devices: &[HidDeviceInfo]) {
-        self.logged_read_only.retain(|(path, version)| {
-            devices
-                .iter()
-                .any(|d| d.version == *version && eq_ignore_case(&d.path, path))
-        });
+        let present: HashSet<(String, u16)> = devices
+            .iter()
+            .map(|d| (d.path.to_ascii_uppercase(), d.version))
+            .collect();
+        self.logged_read_only.retain(|key| present.contains(key));
         for device in devices {
             if device.product_id != COMPATIBILITY_PRODUCT_ID
                 || try_identify(device.vendor_id, device.product_id, device.version).is_some()
             {
                 continue;
             }
-            let seen = self.logged_read_only.iter().any(|(path, version)| {
-                *version == device.version && eq_ignore_case(path, &device.path)
-            });
-            if !seen {
-                self.logged_read_only
-                    .push((device.path.clone(), device.version));
+            if self
+                .logged_read_only
+                .insert((device.path.to_ascii_uppercase(), device.version))
+            {
                 self.diagnostics.record(
                     Severity::Warning,
                     "wheel-identity",
@@ -132,13 +131,12 @@ impl DeviceMachine {
     /// Groups the identified presentations into physical wheels and matches
     /// each with the registry, registering wheels seen for the first time.
     fn create_candidates(&mut self, devices: Vec<HidDeviceInfo>) -> Vec<Candidate> {
-        let mut seen: Vec<&str> = Vec::new();
+        let mut seen = HashSet::new();
         let mut presentations = Vec::new();
         for device in &devices {
-            if seen.iter().any(|path| eq_ignore_case(path, &device.path)) {
+            if !seen.insert(device.path.to_ascii_uppercase()) {
                 continue;
             }
-            seen.push(&device.path);
             if let Some(identity) =
                 try_identify(device.vendor_id, device.product_id, device.version)
             {
@@ -154,21 +152,23 @@ impl DeviceMachine {
             let Some(first) = group.first() else {
                 continue;
             };
-            let matches: Vec<DeviceId> = self
+            let matches: Vec<(DeviceId, ConfigurationId, bool)> = self
                 .registry
                 .iter()
                 .filter(|(_, record)| group.iter().any(|p| record.evidence.matches(p)))
-                .map(|(id, _)| *id)
+                .map(|(id, record)| {
+                    (
+                        *id,
+                        record.configuration,
+                        record.evidence.has_configuration_conflict,
+                    )
+                })
                 .collect();
             let registry_ambiguous = matches.len() > 1;
-            let mut ambiguous = registry_ambiguous
-                || matches.iter().any(|id| {
-                    self.registry
-                        .get(id)
-                        .is_some_and(|r| r.evidence.has_configuration_conflict)
-                });
-            let id = match matches.first() {
-                Some(id) => *id,
+            let mut ambiguous =
+                registry_ambiguous || matches.iter().any(|(_, _, conflict)| *conflict);
+            let (id, configuration) = match matches.first() {
+                Some(&(id, configuration, _)) => (id, configuration),
                 None => {
                     let id = DeviceId::from(self.next_device);
                     self.next_device = self.next_device.saturating_add(1);
@@ -191,7 +191,7 @@ impl DeviceMachine {
                         },
                     );
                     ambiguous |= resolution.conflict;
-                    id
+                    (id, resolution.configuration)
                 }
             };
             if !registry_ambiguous
@@ -213,6 +213,7 @@ impl DeviceMachine {
             }
             discovered.push(Candidate {
                 id,
+                configuration,
                 device: representative.device.clone(),
                 identity: representative.identity,
                 ambiguous: ambiguous || endpoint_ambiguous,

@@ -551,7 +551,7 @@ pub fn id_of(snapshot: &DeviceSnapshot, model: WheelModel) -> DeviceId {
     snapshot
         .candidates
         .iter()
-        .find(|c| c.model == model)
+        .find(|c| c.definition.model == model)
         .map(|c| c.device_id)
         .expect("candidate of model")
 }

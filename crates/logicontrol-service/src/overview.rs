@@ -48,8 +48,8 @@ fn connected_wheel(candidate: &WheelCandidate) -> WheelControlInfo {
     WheelControlInfo {
         configuration_id: candidate.configuration_id,
         device_id: Some(candidate.device_id),
-        model: candidate.model,
-        display_name: candidate.display_name.to_owned(),
+        model: candidate.definition.model,
+        display_name: candidate.definition.display_name.to_owned(),
         vendor_id: candidate.vendor_id,
         presented_product_id: candidate.presented_product_id,
         version_number: candidate.version_number,
@@ -58,9 +58,13 @@ fn connected_wheel(candidate: &WheelCandidate) -> WheelControlInfo {
         lifecycle_reason: candidate.lifecycle_reason,
         is_selected: candidate.is_selected,
         is_ready: candidate.is_ready,
-        minimum_range_degrees: candidate.minimum_range_degrees,
-        maximum_range_degrees: candidate.maximum_range_degrees,
-        discrete_ranges: candidate.discrete_ranges.to_vec(),
+        minimum_range_degrees: candidate.definition.minimum_range_degrees(),
+        maximum_range_degrees: candidate.definition.maximum_range_degrees(),
+        discrete_ranges: candidate
+            .definition
+            .steering_range
+            .discrete_degrees
+            .to_vec(),
         driver_service: candidate.driver.service.clone(),
         driver_provider: candidate.driver.provider.clone(),
         driver_inf_path: candidate.driver.inf_path.clone(),

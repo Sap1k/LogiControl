@@ -8,9 +8,7 @@ use super::state::{
     AfterDetach, Attempt, Candidate, NativeTarget, OpKind, PartialTarget, Step, SwitchTarget,
 };
 use super::{DeviceAction, DeviceMachine, OperationError, SwitchReport, frame};
-use crate::correlation::{
-    correlates, correlation_method, eq_ignore_case, is_preferred_presentation_of,
-};
+use crate::correlation::{correlates, correlation_method, is_preferred_presentation_of};
 use crate::link::hid_failure_cause;
 use logicontrol_common::{Micros, Severity};
 use logicontrol_hid::{HidDeviceInfo, HidError, SteeringCalibrationObservation};
@@ -26,7 +24,7 @@ impl DeviceMachine {
             let same = self
                 .attachment
                 .as_ref()
-                .is_some_and(|a| a.ready && eq_ignore_case(&a.path, &candidate.device.path));
+                .is_some_and(|a| a.ready && a.path.eq_ignore_ascii_case(&candidate.device.path));
             if same {
                 self.end_transition();
                 return;

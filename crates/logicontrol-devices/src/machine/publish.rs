@@ -3,28 +3,21 @@
 //! The snapshot the machine publishes after every event that changed it.
 
 use super::{DeviceAction, DeviceMachine};
-use crate::snapshot::{DeviceSnapshot, WheelCandidate};
-use logicontrol_common::ConfigurationId;
+use crate::snapshot::{DeviceSnapshot, DeviceStatus, WheelCandidate};
 use logicontrol_protocol::{DeviceLifecycleState, LifecycleReason};
 
 impl DeviceMachine {
-    fn build_snapshot(&self) -> DeviceSnapshot {
+    fn status(&self) -> DeviceStatus {
         let ready = self.ready();
         let candidates = self
             .candidates
             .iter()
             .map(|c| {
                 let selected = Some(c.id) == self.selected;
-                let definition = c.identity.definition;
                 WheelCandidate {
                     device_id: c.id,
-                    configuration_id: self
-                        .registry
-                        .get(&c.id)
-                        .map_or(ConfigurationId(uuid::Uuid::nil()), |r| r.configuration),
-                    definition,
-                    model: definition.model,
-                    display_name: definition.display_name,
+                    configuration_id: c.configuration,
+                    definition: c.identity.definition,
                     vendor_id: c.device.vendor_id,
                     version_number: c.device.version,
                     presented_product_id: c.device.product_id,
@@ -42,9 +35,6 @@ impl DeviceMachine {
                     is_selected: selected,
                     is_ready: selected && ready,
                     has_identity_conflict: c.ambiguous,
-                    minimum_range_degrees: definition.minimum_range_degrees(),
-                    maximum_range_degrees: definition.maximum_range_degrees(),
-                    discrete_ranges: definition.steering_range.discrete_degrees,
                     driver: c.device.driver.clone(),
                     input_report_len: c.device.input_report_len,
                     output_report_len: c.device.output_report_len,
@@ -52,8 +42,7 @@ impl DeviceMachine {
                 }
             })
             .collect();
-        DeviceSnapshot {
-            revision: self.snapshot.revision,
+        DeviceStatus {
             lifecycle_state: self.state,
             lifecycle_reason: self.reason,
             pinned_device: self.pinned,
@@ -64,26 +53,29 @@ impl DeviceMachine {
         }
     }
 
-    /// Publishes a new snapshot revision when anything in it changed, ahead
+    /// Publishes the next snapshot revision when the status changed, ahead
     /// of the first answer in the actions of this event.
     pub(super) fn publish_if_changed(&mut self) {
-        let mut next = self.build_snapshot();
-        if !next.same_content(&self.snapshot) {
-            next.revision = self.snapshot.revision + 1;
-            self.snapshot = next;
-            // The snapshot must be visible before any requester is answered:
-            // a caller woken by its reply reads the snapshot next.
-            let first_reply = self
-                .out
-                .iter()
-                .position(|action| {
-                    matches!(
-                        action,
-                        DeviceAction::Reply { .. } | DeviceAction::ApplySettings { .. }
-                    )
-                })
-                .unwrap_or(self.out.len());
-            self.out.insert(first_reply, DeviceAction::Publish);
+        let status = self.status();
+        if status == self.snapshot.status {
+            return;
         }
+        self.snapshot = DeviceSnapshot {
+            revision: self.snapshot.revision + 1,
+            status,
+        };
+        // The snapshot must be visible before any requester is answered:
+        // a caller woken by its reply reads the snapshot next.
+        let first_reply = self
+            .out
+            .iter()
+            .position(|action| {
+                matches!(
+                    action,
+                    DeviceAction::Reply { .. } | DeviceAction::ApplySettings { .. }
+                )
+            })
+            .unwrap_or(self.out.len());
+        self.out.insert(first_reply, DeviceAction::Publish);
     }
 }

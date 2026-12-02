@@ -3,47 +3,42 @@
 //! Connection-evidence rules: which HID presentations belong to the same
 //! physical wheel, and which native presentation a mode switch produced.
 //!
-//! Ported exactly from `BrokerDeviceManager.cs` (`SamePhysicalEvidence`,
-//! `PhysicalWheelRecord.Matches`/`Absorb`, `Correlates`, `CorrelationMethod`,
-//! `SelectRepresentative`, `PresentationRank`). The correlation and ambiguity
-//! policy is device-safety logic and unchanged from legacy; the store alias
-//! format ([`persistent_aliases`]) is this crate's own (the store is a clean
-//! break). All string comparisons are case-insensitive like the legacy
-//! `OrdinalIgnoreCase`.
+//! The rules are those of the legacy `BrokerDeviceManager.cs`
+//! (`SamePhysicalEvidence`, `PhysicalWheelRecord.Matches`/`Absorb`,
+//! `Correlates`, `CorrelationMethod`, `SelectRepresentative`,
+//! `PresentationRank`): the correlation and ambiguity policy is
+//! device-safety logic and unchanged. The store alias format
+//! ([`persistent_aliases`]) is this crate's own (the store is a clean break).
+//!
+//! String evidence (paths, instance IDs) is compared ignoring ASCII case, as
+//! the legacy `OrdinalIgnoreCase` did for these ASCII device strings.
 
 use logicontrol_hid::HidDeviceInfo;
 use logicontrol_protocol::catalog::{LOGITECH_VENDOR_ID, WheelDefinition, WheelIdentity};
 use logicontrol_protocol::{CorrelationMethod, WheelModel, try_identify};
+use std::collections::HashSet;
 use uuid::Uuid;
 
-/// Case-insensitive equality (`StringComparison.OrdinalIgnoreCase`).
-pub fn eq_ignore_case(left: &str, right: &str) -> bool {
-    left.chars()
-        .flat_map(char::to_uppercase)
-        .eq(right.chars().flat_map(char::to_uppercase))
-}
-
-fn key(value: &str) -> String {
-    value.chars().flat_map(char::to_uppercase).collect()
-}
-
-/// `!string.IsNullOrWhiteSpace(value)`.
-fn non_blank(value: &Option<String>) -> Option<&str> {
-    value.as_deref().filter(|text| !text.trim().is_empty())
+/// `value` unless it is blank (`string.IsNullOrWhiteSpace`).
+fn non_blank(value: Option<&str>) -> Option<&str> {
+    value.filter(|text| !text.trim().is_empty())
 }
 
 fn locations_intersect(left: &HidDeviceInfo, right: &HidDeviceInfo) -> bool {
-    left.location_paths
-        .iter()
-        .any(|a| right.location_paths.iter().any(|b| eq_ignore_case(a, b)))
+    left.location_paths.iter().any(|a| {
+        right
+            .location_paths
+            .iter()
+            .any(|b| a.eq_ignore_ascii_case(b))
+    })
 }
 
 fn same_parent(left: &HidDeviceInfo, right: &HidDeviceInfo) -> bool {
     match (
-        non_blank(&left.parent_instance_id),
+        non_blank(left.parent_instance_id.as_deref()),
         &right.parent_instance_id,
     ) {
-        (Some(a), Some(b)) => eq_ignore_case(a, b),
+        (Some(a), Some(b)) => a.eq_ignore_ascii_case(b),
         _ => false,
     }
 }
@@ -78,7 +73,7 @@ pub fn same_physical_evidence(left: &HidDeviceInfo, right: &HidDeviceInfo) -> bo
     if comparable_strong {
         return false;
     }
-    same_parent(left, right) || eq_ignore_case(&left.instance_id, &right.instance_id)
+    same_parent(left, right) || left.instance_id.eq_ignore_ascii_case(&right.instance_id)
 }
 
 /// Whether `candidate` is the presentation `source` re-enumerated as (`Correlates`).
@@ -118,15 +113,15 @@ pub struct Presentation {
 }
 
 /// Rank of a presentation: its index in the definition's presentation list
-/// (later = more native). `-1` if absent (cannot happen for an identity).
-fn presentation_rank(presentation: &Presentation) -> i32 {
+/// (later = more native). `None` (ranked below every index) cannot happen
+/// for an identified presentation.
+fn presentation_rank(presentation: &Presentation) -> Option<usize> {
     presentation
         .identity
         .definition
         .presentations
         .iter()
         .position(|value| value.product_id == presentation.device.product_id)
-        .map_or(-1, |index| index as i32)
 }
 
 /// Picks the presentation that represents a physical wheel
@@ -136,7 +131,7 @@ pub fn select_representative<'a>(
     group: &'a [Presentation],
     attached_path: Option<&str>,
 ) -> (&'a Presentation, bool) {
-    let best_rank = group.iter().map(presentation_rank).max().unwrap_or(-1);
+    let best_rank = group.iter().map(presentation_rank).max().flatten();
     let best: Vec<&Presentation> = group
         .iter()
         .filter(|value| presentation_rank(value) == best_rank)
@@ -147,7 +142,9 @@ pub fn select_representative<'a>(
     let attached: Vec<&Presentation> = best
         .iter()
         .copied()
-        .filter(|value| attached_path.is_some_and(|path| eq_ignore_case(&value.device.path, path)))
+        .filter(|value| {
+            attached_path.is_some_and(|path| value.device.path.eq_ignore_ascii_case(path))
+        })
         .collect();
     if attached.len() == 1 {
         (attached[0], false)
@@ -197,20 +194,13 @@ pub fn persistent_aliases(group: &[Presentation]) -> Vec<String> {
         }
     }
     for presentation in group {
-        if let Some(parent) = non_blank(&presentation.device.parent_instance_id) {
+        if let Some(parent) = non_blank(presentation.device.parent_instance_id.as_deref()) {
             all.push(format!("parent:{parent}"));
         }
     }
-    let mut seen: Vec<String> = Vec::new();
-    let mut result = Vec::new();
-    for alias in all {
-        let alias_key = key(&alias);
-        if !seen.contains(&alias_key) {
-            seen.push(alias_key);
-            result.push(alias);
-        }
-    }
-    result
+    let mut seen = HashSet::new();
+    all.retain(|alias| seen.insert(alias.to_ascii_uppercase()));
+    all
 }
 
 /// A container ID as used in aliases: lowercase, hyphenated.
@@ -219,6 +209,7 @@ pub fn container_text(container: Uuid) -> String {
 }
 
 /// Accumulated connection evidence of one physical wheel (`PhysicalWheelRecord`).
+/// String evidence is kept upper-cased.
 #[derive(Clone, Debug)]
 pub struct PhysicalWheelRecord {
     /// The model every presentation of this wheel identifies as.
@@ -227,10 +218,10 @@ pub struct PhysicalWheelRecord {
     pub revision: u16,
     /// The store reported an alias conflict when the record was created.
     pub has_configuration_conflict: bool,
-    container_ids: Vec<Uuid>,
-    location_paths: Vec<String>,
-    parent_instance_ids: Vec<String>,
-    instance_ids: Vec<String>,
+    container_ids: HashSet<Uuid>,
+    location_paths: HashSet<String>,
+    parent_instance_ids: HashSet<String>,
+    instance_ids: HashSet<String>,
 }
 
 impl PhysicalWheelRecord {
@@ -240,10 +231,10 @@ impl PhysicalWheelRecord {
             model,
             revision,
             has_configuration_conflict,
-            container_ids: Vec::new(),
-            location_paths: Vec::new(),
-            parent_instance_ids: Vec::new(),
-            instance_ids: Vec::new(),
+            container_ids: HashSet::new(),
+            location_paths: HashSet::new(),
+            parent_instance_ids: HashSet::new(),
+            instance_ids: HashSet::new(),
         }
     }
 
@@ -253,15 +244,17 @@ impl PhysicalWheelRecord {
         if self.model != presentation.identity.model() || self.revision != device.version {
             return false;
         }
-        let parent_known = non_blank(&device.parent_instance_id)
-            .is_some_and(|parent| self.parent_instance_ids.contains(&key(parent)));
+        let parent_known = non_blank(device.parent_instance_id.as_deref()).is_some_and(|parent| {
+            self.parent_instance_ids
+                .contains(&parent.to_ascii_uppercase())
+        });
         if device
             .container_id
             .is_some_and(|container| self.container_ids.contains(&container))
             || device
                 .location_paths
                 .iter()
-                .any(|path| self.location_paths.contains(&key(path)))
+                .any(|path| self.location_paths.contains(&path.to_ascii_uppercase()))
             || parent_known
         {
             return true;
@@ -271,32 +264,26 @@ impl PhysicalWheelRecord {
         if comparable_strong {
             return false;
         }
-        parent_known || self.instance_ids.contains(&key(&device.instance_id))
+        parent_known
+            || self
+                .instance_ids
+                .contains(&device.instance_id.to_ascii_uppercase())
     }
 
     /// Adds `device`'s evidence (`PhysicalWheelRecord.Absorb`).
     pub fn absorb(&mut self, device: &HidDeviceInfo) {
-        if let Some(container) = device.container_id
-            && !self.container_ids.contains(&container)
-        {
-            self.container_ids.push(container);
+        self.container_ids.extend(device.container_id);
+        self.location_paths.extend(
+            device
+                .location_paths
+                .iter()
+                .map(|path| path.to_ascii_uppercase()),
+        );
+        if let Some(parent) = non_blank(device.parent_instance_id.as_deref()) {
+            self.parent_instance_ids.insert(parent.to_ascii_uppercase());
         }
-        for path in &device.location_paths {
-            let path_key = key(path);
-            if !self.location_paths.contains(&path_key) {
-                self.location_paths.push(path_key);
-            }
-        }
-        if let Some(parent) = non_blank(&device.parent_instance_id) {
-            let parent_key = key(parent);
-            if !self.parent_instance_ids.contains(&parent_key) {
-                self.parent_instance_ids.push(parent_key);
-            }
-        }
-        let instance_key = key(&device.instance_id);
-        if !self.instance_ids.contains(&instance_key) {
-            self.instance_ids.push(instance_key);
-        }
+        self.instance_ids
+            .insert(device.instance_id.to_ascii_uppercase());
     }
 }
 
@@ -328,13 +315,6 @@ mod tests {
     fn presentation(device: HidDeviceInfo) -> Presentation {
         let identity = identify(&device).unwrap();
         Presentation { device, identity }
-    }
-
-    #[test]
-    fn case_insensitive_comparison() {
-        assert!(eq_ignore_case("Path-A", "pATH-a"));
-        assert!(!eq_ignore_case("path-a", "path-b"));
-        assert!(!eq_ignore_case("path-a", "path-ab"));
     }
 
     #[test]

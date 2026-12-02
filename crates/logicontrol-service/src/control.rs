@@ -451,7 +451,7 @@ fn force_test(
     }
     let mismatch = if request.wheel_configuration_id != wheel.configuration_id {
         Some("wheelConfigurationId")
-    } else if request.model != wheel.model {
+    } else if request.model != wheel.definition.model {
         Some("model")
     } else if request.vendor_id != wheel.vendor_id {
         Some("vendorId")
@@ -486,7 +486,7 @@ fn force_test(
             "force-test",
             format!(
                 "force test started ({direction:?}) on {}",
-                wheel.display_name
+                wheel.definition.display_name
             ),
         );
     }

@@ -15,6 +15,8 @@ use logicontrol_protocol::{ClassicWheelProtocol, LifecycleReason};
 #[derive(Clone, Debug)]
 pub(super) struct Candidate {
     pub(super) id: DeviceId,
+    /// The wheel's saved configuration (from its registry record).
+    pub(super) configuration: ConfigurationId,
     /// The representative presentation.
     pub(super) device: HidDeviceInfo,
     pub(super) identity: WheelIdentity,

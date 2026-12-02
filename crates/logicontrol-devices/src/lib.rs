@@ -43,4 +43,4 @@ pub use machine::{
     SelectResult, SettingsOrigin, SwitchReport, TimerId,
 };
 pub use options::DeviceOptions;
-pub use snapshot::{DeviceSnapshot, WheelCandidate};
+pub use snapshot::{DeviceSnapshot, DeviceStatus, WheelCandidate};

@@ -66,7 +66,7 @@ use state::{
     AfterDetach, Attachment, Attempt, Candidate, InFlight, OpKind, Pending, Run, Step, Timers,
     Transition, WheelRecord,
 };
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt;
 use std::num::NonZeroU64;
 use std::sync::Arc;
@@ -99,8 +99,8 @@ pub struct DeviceMachine {
     pending: Pending,
     timers: Timers,
     run: Run,
-    /// Unknown compatibility revisions already logged (path and revision).
-    logged_read_only: Vec<(String, u16)>,
+    /// Unknown compatibility revisions already logged (upper-cased path and revision).
+    logged_read_only: HashSet<(String, u16)>,
     snapshot: DeviceSnapshot,
     /// The actions of the event being handled, in order.
     out: Vec<DeviceAction>,
@@ -154,7 +154,7 @@ impl DeviceMachine {
             pending: Pending::default(),
             timers: Timers::default(),
             run: Run::Running,
-            logged_read_only: Vec::new(),
+            logged_read_only: HashSet::new(),
             snapshot: DeviceSnapshot::initial(),
             out: Vec::new(),
         }
