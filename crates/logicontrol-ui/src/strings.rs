@@ -74,7 +74,7 @@ pub fn of_range(range_degrees: i32) -> String {
 }
 
 pub fn selection_automatic(wheel: &str) -> String {
-    format!("LogiControl drives the first ready supported wheel. Now: {wheel}.")
+    format!("With one supported wheel connected, LogiControl uses it automatically. Now: {wheel}.")
 }
 
 pub fn selection_manual(wheel: &str) -> String {

@@ -121,7 +121,7 @@ export component WheelPage inherits PageScaffold {
             SettingRow {
                 glyph: Icons.pin;
                 title: WheelState.edited-is-active ? @tr("This is the active wheel") : @tr("This wheel is not active");
-                description: WheelState.selection-automatic ? @tr("Automatic selection: LogiControl drives the first ready supported wheel.") : @tr("Manual selection: LogiControl drives only the wheel you chose.");
+                description: WheelState.selection-automatic ? @tr("Automatic selection: LogiControl uses the only connected supported wheel. With several connected, choose one.") : @tr("Manual selection: LogiControl drives only the wheel you chose.");
                 // Already driven by automatic selection: choosing it pins it.
                 Button {
                     text: WheelState.edited-is-active && WheelState.selection-automatic ? @tr("Always use this wheel") : @tr("Use this wheel");
