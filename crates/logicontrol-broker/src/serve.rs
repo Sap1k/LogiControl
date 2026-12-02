@@ -8,7 +8,7 @@ use crate::datadir;
 use crate::exit::Exit;
 use crate::signals::{self, SIGNAL, Trigger};
 use crate::version;
-use logicontrol_common::{CancelToken, Clock, MonotonicClock, Severity};
+use logicontrol_common::{Clock, MonotonicClock, Severity, StopOutcome, Worker};
 use logicontrol_hid::guard::{FORBID_HID_ENV, hardware_access_forbidden};
 use logicontrol_hid::testing::{FakeHid, OutputLog};
 use logicontrol_ipc::InstanceName;
@@ -197,31 +197,31 @@ fn mirror_pass(host: &HostHandle, mirror: &mut DiagnosticMirror) {
     }
 }
 
+/// Mirrors new diagnostics to stderr until cancelled, then makes one last
+/// pass (the host has shut down by then, so it reports the shutdown).
 fn spawn_mirror(
     host: Arc<HostHandle>,
     min: Severity,
-    stop: CancelToken,
     fake_log: Option<OutputLog>,
-) -> std::io::Result<std::thread::JoinHandle<DiagnosticMirror>> {
-    std::thread::Builder::new()
-        .name("logicontrol-diagnostic-mirror".into())
-        .spawn(move || {
-            let mut mirror = DiagnosticMirror::new(min);
-            let mut since_clear = Duration::ZERO;
-            loop {
+) -> std::io::Result<Worker> {
+    Worker::spawn("logicontrol-diagnostic-mirror", move |stop| {
+        let mut mirror = DiagnosticMirror::new(min);
+        let mut since_clear = Duration::ZERO;
+        loop {
+            mirror_pass(&host, &mut mirror);
+            if stop.wait_timeout(MIRROR_INTERVAL) {
                 mirror_pass(&host, &mut mirror);
-                if stop.wait_timeout(MIRROR_INTERVAL) {
-                    return mirror;
-                }
-                since_clear += MIRROR_INTERVAL;
-                if since_clear >= FAKE_LOG_CLEAR_INTERVAL {
-                    since_clear = Duration::ZERO;
-                    if let Some(log) = &fake_log {
-                        log.clear();
-                    }
+                return;
+            }
+            since_clear += MIRROR_INTERVAL;
+            if since_clear >= FAKE_LOG_CLEAR_INTERVAL {
+                since_clear = Duration::ZERO;
+                if let Some(log) = &fake_log {
+                    log.clear();
                 }
             }
-        })
+        }
+    })
 }
 
 /// Debug builds only (never in a release build): with
@@ -289,7 +289,7 @@ pub fn run(args: ServeArgs) -> Exit {
     if soft_stop.enabled {
         config.soft_stop = logicontrol_service::SoftStop::On { observer: None };
     }
-    config.build_id = version::build_id().unwrap_or_default().to_owned();
+    config.build_id = version::build_id().unwrap_or_default();
 
     let host = match host::start(config) {
         Ok(host) => Arc::new(host),
@@ -336,13 +336,7 @@ pub fn run(args: ServeArgs) -> Exit {
     } else {
         Severity::Warning
     };
-    let mirror_stop = CancelToken::new();
-    let mirror = spawn_mirror(
-        Arc::clone(&host),
-        min_severity,
-        mirror_stop.clone(),
-        backend.fake_log,
-    );
+    let mirror = spawn_mirror(Arc::clone(&host), min_severity, backend.fake_log);
 
     #[cfg(debug_assertions)]
     debug_panic_hook_for_tests();
@@ -365,14 +359,14 @@ pub fn run(args: ServeArgs) -> Exit {
 
     host.shutdown();
 
-    mirror_stop.cancel();
-    let mut last_mirror = match mirror {
-        Ok(thread) => thread
-            .join()
-            .unwrap_or_else(|_| DiagnosticMirror::new(min_severity)),
-        Err(_) => DiagnosticMirror::new(min_severity),
-    };
-    mirror_pass(&host, &mut last_mirror);
+    // The mirror's last pass reports the shutdown. Without a mirror (it did
+    // not start, or it panicked) one pass from a fresh mirror does.
+    let mirrored = mirror
+        .map(|worker| matches!(worker.stop(Duration::MAX), StopOutcome::Finished))
+        .unwrap_or(false);
+    if !mirrored {
+        mirror_pass(&host, &mut DiagnosticMirror::new(min_severity));
+    }
     drop(host);
     SIGNAL.mark_finished();
     if SIGNAL.panicked() {
