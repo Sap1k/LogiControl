@@ -52,6 +52,7 @@ pub unsafe extern "system" fn DllGetClassObject(
     iid: *const GUID,
     object: *mut *mut c_void,
 ) -> HRESULT {
+    // The one panic guard of this path: `get_class_object` has none of its own.
     guard::hresult(|| {
         // SAFETY: forwarded caller contract.
         unsafe { com::get_class_object(clsid, iid, object, backend::default_backend_factory) }

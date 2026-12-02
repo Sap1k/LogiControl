@@ -127,16 +127,6 @@ pub fn default_backend_factory() -> Arc<dyn BackendFactory> {
     Arc::new(PipeBackendFactory::new(PipeBackendConfig::production()))
 }
 
-/// Factory of [`DisconnectedBackend`]s.
-#[derive(Copy, Clone, Debug, Default)]
-pub struct DisconnectedBackendFactory;
-
-impl BackendFactory for DisconnectedBackendFactory {
-    fn create(&self) -> Box<dyn ProviderBackend> {
-        Box::new(DisconnectedBackend)
-    }
-}
-
 /// A backend with no broker behind it: never connected, and every operation
 /// fails with [`ResultCode::SessionLost`] (`DIERR_INPUTLOST`).
 #[derive(Copy, Clone, Debug, Default)]

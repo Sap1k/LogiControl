@@ -1,15 +1,16 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! The in-process COM server: class factory, effect-driver object, and the
-//! global object/lock counters behind `DllCanUnloadNow` (port of
-//! `ClassFactory`, `EffectDriver`, `DllGetClassObject` and `DllCanUnloadNow`
-//! in `LogiControlFfb.cpp`).
+//! global object/lock counters behind `DllCanUnloadNow`. They replace the
+//! legacy C++ provider's `ClassFactory`, `EffectDriver`, `DllGetClassObject`
+//! and `DllCanUnloadNow`; deliberate differences are marked where they occur.
 //!
 //! Both COM objects are written with the `windows` crate's `#[implement]`
 //! macro. The macro generates the vtables, `QueryInterface`, reference
 //! counting and the heap allocation; the types here are thin adapters that
 //! run each method body under [`guard::result`], delegate to [`DriverCore`],
-//! and convert the HRESULT.
+//! and convert its [`DiResult`](crate::hresult::DiResult) once, with
+//! [`from_result`].
 //!
 //! # Panic containment
 //!
@@ -34,8 +35,10 @@ use crate::backend::BackendFactory;
 use crate::di::{DIDEVICESTATE, DIDRIVERVERSIONS, DIEFFECT, DIEFFESCAPE, DIHIDFFINITINFO};
 use crate::driver::DriverCore;
 use crate::guard;
-use crate::hresult::{CLASS_E_CLASSNOTAVAILABLE, CLASS_E_NOAGGREGATION, E_POINTER, HRESULT};
-use crate::hresult::{S_FALSE, S_OK};
+use crate::hresult::{
+    CLASS_E_CLASSNOTAVAILABLE, CLASS_E_NOAGGREGATION, E_POINTER, HRESULT, S_FALSE, S_OK,
+    from_result,
+};
 use core::ffi::c_void;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -46,7 +49,7 @@ use windows::Win32::System::Com::{IClassFactory, IClassFactory_Impl};
 use windows::core::{BOOL, GUID, IUnknown, Interface, Ref, Result, implement};
 
 /// CLSID of the LogiControl effect driver, `{32FC17A4-0050-419A-BB41-59B228B5CFF4}`
-/// (`LogiControlFfb.cpp:28-30`): the protocol crate's
+/// (the legacy provider's CLSID, kept): the protocol crate's
 /// [`PROVIDER_CLSID`](logicontrol_protocol::provider_registry::PROVIDER_CLSID),
 /// the one the setup tool registers.
 pub const CLSID_LOGICONTROL_FFB: GUID =
@@ -69,7 +72,7 @@ static OBJECTS: AtomicU32 = AtomicU32::new(0);
 static LOCKS: AtomicU32 = AtomicU32::new(0);
 
 /// `DllCanUnloadNow`: `S_OK` when no COM object of this DLL is alive and no
-/// server lock is held, otherwise `S_FALSE` (`LogiControlFfb.cpp:443-445`).
+/// server lock is held, otherwise `S_FALSE`, as in the legacy provider.
 pub fn can_unload_now() -> HRESULT {
     if OBJECTS.load(Ordering::SeqCst) == 0 && LOCKS.load(Ordering::SeqCst) == 0 {
         S_OK
@@ -113,11 +116,11 @@ unsafe fn clear(out: *mut *mut c_void) {
 
 /// The COM object behind an `IDirectInputEffectDriver` pointer.
 ///
-/// Every method locks the [`DriverCore`] (one mutex for identity and
-/// backend), runs the legacy semantics and converts the HRESULT. Positive
+/// Every method locks the [`DriverCore`] (one mutex for binding and
+/// backend), runs the legacy semantics and converts the result. Positive
 /// success codes cannot be returned through `Result<()>`; none are needed,
 /// because the legacy driver returned only `S_OK` or failures, and so does
-/// `DriverCore`.
+/// `DriverCore` (`Ok` of a [`DiResult`](crate::hresult::DiResult) is `S_OK`).
 ///
 /// Panics: method bodies run under [`guard::result`]; the generated
 /// `IUnknown` shims contain no user code that can panic except the `Drop`
@@ -160,37 +163,39 @@ impl IDirectInputEffectDriver_Impl for Driver_Impl {
     ) -> Result<()> {
         guard::result(|| {
             // SAFETY: DirectInput passes null or a DIHIDFFINITINFO (dinputd.h).
-            unsafe {
+            from_result(unsafe {
                 self.core.device_id(
                     external_id,
                     begin,
                     init_info.cast_const().cast::<DIHIDFFINITINFO>(),
                 )
-            }
+            })
         })
     }
 
     fn GetVersions(&self, versions: *mut DIDRIVERVERSIONS) -> Result<()> {
         // SAFETY: the caller passes null or a sized DIDRIVERVERSIONS.
-        guard::result(|| unsafe { self.core.get_versions(versions) })
+        guard::result(|| from_result(unsafe { self.core.get_versions(versions) }))
     }
 
     fn Escape(&self, _external_id: u32, _effect: u32, _escape: *mut DIEFFESCAPE) -> Result<()> {
         // The escape block is never touched.
-        guard::result(|| self.core.escape())
+        guard::result(|| from_result(self.core.escape()))
     }
 
     fn SetGain(&self, external_id: u32, gain: u32) -> Result<()> {
-        guard::result(|| self.core.set_gain(external_id, gain))
+        guard::result(|| from_result(self.core.set_gain(external_id, gain)))
     }
 
     fn SendForceFeedbackCommand(&self, external_id: u32, command: u32) -> Result<()> {
-        guard::result(|| self.core.send_force_feedback_command(external_id, command))
+        guard::result(|| from_result(self.core.send_force_feedback_command(external_id, command)))
     }
 
     fn GetForceFeedbackState(&self, external_id: u32, state: *mut DIDEVICESTATE) -> Result<()> {
-        // SAFETY: the caller passes null or a sized DIDEVICESTATE.
-        guard::result(|| unsafe { self.core.get_force_feedback_state(external_id, state) })
+        guard::result(|| {
+            // SAFETY: the caller passes null or a sized DIDEVICESTATE.
+            from_result(unsafe { self.core.get_force_feedback_state(external_id, state) })
+        })
     }
 
     fn DownloadEffect(
@@ -204,7 +209,7 @@ impl IDirectInputEffectDriver_Impl for Driver_Impl {
         guard::result(|| {
             // SAFETY: DirectInput's contract: the effect is an `LPCDIEFFECT`
             // (only read) and the handle is an in/out DWORD.
-            unsafe {
+            from_result(unsafe {
                 self.core.download_effect(
                     external_id,
                     effect_id,
@@ -212,28 +217,32 @@ impl IDirectInputEffectDriver_Impl for Driver_Impl {
                     effect.cast_const(),
                     flags,
                 )
-            }
+            })
         })
     }
 
     fn DestroyEffect(&self, external_id: u32, handle: u32) -> Result<()> {
-        guard::result(|| self.core.destroy_effect(external_id, handle))
+        guard::result(|| from_result(self.core.destroy_effect(external_id, handle)))
     }
 
     fn StartEffect(&self, external_id: u32, handle: u32, mode: u32, iterations: u32) -> Result<()> {
         guard::result(|| {
-            self.core
-                .start_effect(external_id, handle, mode, iterations)
+            from_result(
+                self.core
+                    .start_effect(external_id, handle, mode, iterations),
+            )
         })
     }
 
     fn StopEffect(&self, external_id: u32, handle: u32) -> Result<()> {
-        guard::result(|| self.core.stop_effect(external_id, handle))
+        guard::result(|| from_result(self.core.stop_effect(external_id, handle)))
     }
 
     fn GetEffectStatus(&self, external_id: u32, handle: u32, status: *mut u32) -> Result<()> {
-        // SAFETY: the caller passes null or a writable DWORD.
-        guard::result(|| unsafe { self.core.get_effect_status(external_id, handle, status) })
+        guard::result(|| {
+            // SAFETY: the caller passes null or a writable DWORD.
+            from_result(unsafe { self.core.get_effect_status(external_id, handle, status) })
+        })
     }
 }
 
@@ -308,6 +317,8 @@ impl IClassFactory_Impl for ClassFactory_Impl {
 /// Returns `CLASS_E_CLASSNOTAVAILABLE` for any CLSID other than
 /// [`CLSID_LOGICONTROL_FFB`]; otherwise a new class factory queried for `iid`.
 ///
+/// Not panic-guarded itself: the export runs it inside [`guard::hresult`].
+///
 /// # Safety
 ///
 /// `clsid` and `iid` must be null or readable `GUID`s; `object` must be null or
@@ -318,23 +329,21 @@ pub unsafe fn get_class_object(
     object: *mut *mut c_void,
     backends: impl FnOnce() -> Arc<dyn BackendFactory>,
 ) -> HRESULT {
-    guard::hresult(|| {
-        // Deliberate difference: the legacy code left `*object` untouched on
-        // failure and dereferenced a null CLSID.
-        // SAFETY: null or writable (caller contract).
-        unsafe { clear(object) };
-        if clsid.is_null() {
-            return E_POINTER;
-        }
-        // SAFETY: non-null and readable (caller contract); unaligned read.
-        if unsafe { clsid.read_unaligned() } != CLSID_LOGICONTROL_FFB {
-            return CLASS_E_CLASSNOTAVAILABLE;
-        }
-        let factory: IClassFactory = ClassFactory::new(backends()).into();
-        // SAFETY: `iid` and `object` are forwarded under the caller contract;
-        // the generated QueryInterface rejects null pointers.
-        unsafe { factory.query(iid, object) }
-    })
+    // Deliberate difference: the legacy code left `*object` untouched on
+    // failure and dereferenced a null CLSID.
+    // SAFETY: null or writable (caller contract).
+    unsafe { clear(object) };
+    if clsid.is_null() {
+        return E_POINTER;
+    }
+    // SAFETY: non-null and readable (caller contract); unaligned read.
+    if unsafe { clsid.read_unaligned() } != CLSID_LOGICONTROL_FFB {
+        return CLASS_E_CLASSNOTAVAILABLE;
+    }
+    let factory: IClassFactory = ClassFactory::new(backends()).into();
+    // SAFETY: `iid` and `object` are forwarded under the caller contract;
+    // the generated QueryInterface rejects null pointers.
+    unsafe { factory.query(iid, object) }
 }
 
 // ---------------------------------------------------------------------------

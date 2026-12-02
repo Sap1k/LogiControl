@@ -1,11 +1,15 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! `IDirectInputEffectDriver` semantics (port of the `EffectDriver` class in
-//! `native/LogiControl.Ffb/src/LogiControlFfb.cpp`), independent of the COM
-//! object in [`crate::com`].
+//! `IDirectInputEffectDriver` semantics, independent of the COM object in
+//! [`crate::com`]. The behaviour follows the legacy C++ provider's
+//! `EffectDriver` class; deliberate differences are marked where they occur.
 //!
-//! One mutex guards the device identity and the backend together, so the
-//! identity check and the broker call it authorises are atomic with respect to
+//! Every method returns a [`DiResult`]: `Ok` is `S_OK`, the only success
+//! code an effect-driver method returns (as in the legacy driver), and `Err`
+//! carries the failure HRESULT the game sees. The COM shim converts it once.
+//!
+//! One mutex guards the device binding and the backend together, so the
+//! binding check and the broker call it authorises are atomic with respect to
 //! `DeviceID` on another thread (the object is registered `Both` and may be
 //! called from any thread concurrently).
 
@@ -18,26 +22,26 @@ use crate::di::{
 };
 use crate::guard;
 use crate::hresult::{
-    DIERR_INVALIDPARAM, DIERR_NOTINITIALIZED, DIERR_UNSUPPORTED, E_FAIL, E_INVALIDARG, HRESULT,
-    S_OK, from_unit, map_error,
+    DIERR_INVALIDPARAM, DIERR_NOTINITIALIZED, DIERR_UNSUPPORTED, DiResult, E_FAIL, E_INVALIDARG,
+    map_error,
 };
 use crate::marshal;
+use logicontrol_common::{ignore_poison, lock};
 use logicontrol_protocol::ipc::{StartFlags, limits::MAX_DEVICE_PATH_BYTES};
 use logicontrol_protocol::model::{
     EffectPlaybackState, ProviderDeviceCommand, ProviderDeviceState,
 };
 use logicontrol_protocol::validate::MAXIMUM_EFFECTS_PER_SESSION;
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::Mutex;
 
-/// `DIDRIVERVERSIONS.dwFirmwareRevision` and `dwHardwareRevision`
-/// (`LogiControlFfb.cpp:46`).
+/// `DIDRIVERVERSIONS.dwFirmwareRevision` and `dwHardwareRevision`, the
+/// values the legacy provider reported.
 pub const FIRMWARE_REVISION: u32 = 0x1322;
-/// `DIDRIVERVERSIONS.dwFFDriverVersion` (`LogiControlFfb.cpp:47`).
+/// `DIDRIVERVERSIONS.dwFFDriverVersion`, the value the legacy provider
+/// reported.
 pub const DRIVER_VERSION: u32 = 0x0002_0000;
-/// Windows joystick IDs include zero, so "no device" is a value outside the
-/// whole `DWORD` domain (`LogiControlFfb.cpp:43-45`).
-const UNINITIALIZED_DEVICE_ID: u64 = 1 << 32;
-/// No effect handle (`LogiControlFfb.cpp:42`).
+/// No effect handle: DirectInput never names an effect with 0, and the
+/// backend never issues it.
 const INVALID_EFFECT_HANDLE: u32 = 0;
 /// At most this many UTF-16 units of the device path are read from the
 /// caller. A path that long is necessarily over the 512-byte UTF-8 limit, so
@@ -45,8 +49,9 @@ const INVALID_EFFECT_HANDLE: u32 = 0;
 /// scanning unbounded caller memory.
 const MAX_DEVICE_PATH_UNITS: usize = MAX_DEVICE_PATH_BYTES + 1;
 
-/// `DIGFFS_*` flags reported by `GetForceFeedbackState`
-/// (`LogiControlFfb.cpp:255-257`).
+/// `DIGFFS_*` flags reported by `GetForceFeedbackState`: always powered, with
+/// the safety switch off and the user switch on (as the legacy driver
+/// reported), plus the broker's paused and actuator state.
 pub const fn device_state_flags(state: &ProviderDeviceState) -> u32 {
     let mut flags = DIGFFS_POWERON | DIGFFS_SAFETYSWITCHOFF | DIGFFS_USERFFSWITCHON;
     if state.paused {
@@ -60,8 +65,8 @@ pub const fn device_state_flags(state: &ProviderDeviceState) -> u32 {
     flags
 }
 
-/// `dwLoad` as a percentage of the 16 effect slots, `min(100, count * 100 / 16)`
-/// (`LogiControlFfb.cpp:258`).
+/// `dwLoad` as a percentage of the 16 effect slots, `min(100, count * 100 / 16)`,
+/// the legacy driver's formula.
 ///
 /// Deliberate difference: the legacy C++ multiplied in unsigned 32 bits, so a
 /// count above `u32::MAX / 100` wrapped (for example 42 949 673 reported 0 %).
@@ -72,7 +77,8 @@ pub const fn device_load(downloaded_effect_count: u32) -> u32 {
     if load < 100 { load as u32 } else { 100 }
 }
 
-/// `GetEffectStatus` flags for a playback state (`LogiControlFfb.cpp:346`).
+/// `GetEffectStatus` flags for a playback state: `DIEGES_PLAYING` while the
+/// effect is delayed, playing or paused, as the legacy driver reported.
 pub const fn effect_status_flags(state: EffectPlaybackState) -> u32 {
     match state {
         EffectPlaybackState::Delayed
@@ -84,8 +90,8 @@ pub const fn effect_status_flags(state: EffectPlaybackState) -> u32 {
     }
 }
 
-/// `DISFFC_*` → device command. Only single-flag values are accepted
-/// (`LogiControlFfb.cpp:224-232`).
+/// `DISFFC_*` → device command. Only single-flag values are accepted, as in
+/// the legacy driver; a combination is `None` (`E_INVALIDARG`).
 pub const fn device_command(disffc: u32) -> Option<ProviderDeviceCommand> {
     Some(match disffc {
         DISFFC_PAUSE => ProviderDeviceCommand::Pause,
@@ -98,49 +104,61 @@ pub const fn device_command(disffc: u32) -> Option<ProviderDeviceCommand> {
     })
 }
 
-struct State {
-    /// DirectInput's external joystick ID, or [`UNINITIALIZED_DEVICE_ID`].
-    external_id: u64,
-    /// The HID device interface path from `DeviceID`, as UTF-16 without the
-    /// terminator (at most [`MAX_DEVICE_PATH_UNITS`] units). Empty: none.
+/// The device DirectInput named in `DeviceID(begin = 1)`. Both parts are set
+/// and cleared together.
+struct Binding {
+    /// DirectInput's external joystick ID (zero is a valid ID). Every method
+    /// that takes an ID must be called with this one.
+    external_id: u32,
+    /// The HID device interface path, as UTF-16 without the terminator:
+    /// non-empty and at most [`MAX_DEVICE_PATH_UNITS`] units.
     device_path: Vec<u16>,
+}
+
+struct State {
+    /// `None` until `DeviceID(begin = 1)` and after `DeviceID(begin = 0)`.
+    binding: Option<Binding>,
     backend: Box<dyn ProviderBackend>,
 }
 
 impl State {
+    /// Whether `external_id` is the bound device's ID (never, while unbound).
     fn matches(&self, external_id: u32) -> bool {
-        self.external_id == u64::from(external_id)
+        self.binding
+            .as_ref()
+            .is_some_and(|binding| binding.external_id == external_id)
     }
 
-    /// `EnsureConnected` (`LogiControlFfb.cpp:353-364`): binds lazily on the
-    /// first call that needs the broker.
-    fn ensure_connected(&mut self) -> HRESULT {
+    /// Connects and binds the broker session if it is not open. DirectInput
+    /// calls `DeviceID` before any effect call, so the broker is contacted
+    /// lazily by the first call that needs it, as the legacy driver did.
+    fn ensure_connected(&mut self) -> DiResult {
         if self.backend.is_connected() {
-            return S_OK;
+            return Ok(());
         }
-        if self.device_path.is_empty() {
-            return DIERR_NOTINITIALIZED;
-        }
+        let Some(binding) = &self.binding else {
+            return Err(DIERR_NOTINITIALIZED);
+        };
         // The legacy client converted with WC_ERR_INVALID_CHARS and refused
         // more than 512 bytes, both as InvalidArgument.
-        let Ok(path) = String::from_utf16(&self.device_path) else {
-            return DIERR_INVALIDPARAM;
-        };
+        let path = String::from_utf16(&binding.device_path).map_err(|_| DIERR_INVALIDPARAM)?;
         if path.len() > MAX_DEVICE_PATH_BYTES {
-            return DIERR_INVALIDPARAM;
+            return Err(DIERR_INVALIDPARAM);
         }
-        from_unit(self.backend.connect_and_bind(&path))
+        self.backend.connect_and_bind(&path).map_err(map_error)
     }
 
-    fn start(&mut self, handle: u32, iterations: u32, solo: bool, restart: bool) -> HRESULT {
-        let connected = self.ensure_connected();
-        if connected.is_err() {
-            return connected;
-        }
-        let mut flags = StartFlags::empty();
-        flags.set(StartFlags::SOLO, solo);
-        flags.set(StartFlags::RESTART, restart);
-        from_unit(self.backend.start_effect(handle, iterations, flags.bits()))
+    fn start(&mut self, handle: u32, iterations: u32, flags: StartFlags) -> DiResult {
+        self.ensure_connected()?;
+        self.backend
+            .start_effect(handle, iterations, flags.bits())
+            .map_err(map_error)
+    }
+
+    /// Closes the broker session and forgets the binding.
+    fn unbind(&mut self) {
+        close_backend(self);
+        self.binding = None;
     }
 }
 
@@ -150,25 +168,19 @@ pub struct DriverCore {
 }
 
 impl DriverCore {
-    /// A driver with no device identity, using `backend` for broker calls.
+    /// A driver with no device binding, using `backend` for broker calls.
     pub fn new(backend: Box<dyn ProviderBackend>) -> Self {
         Self {
             state: Mutex::new(State {
-                external_id: UNINITIALIZED_DEVICE_ID,
-                device_path: Vec::new(),
+                binding: None,
                 backend,
             }),
         }
     }
 
-    /// Poison-tolerant: a caught panic must not make the object unusable.
-    fn lock(&self) -> MutexGuard<'_, State> {
-        self.state.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-
-    /// `IDirectInputEffectDriver::DeviceID` (`LogiControlFfb.cpp:171-194`).
+    /// `IDirectInputEffectDriver::DeviceID`.
     ///
-    /// `begin == 0` closes the broker session and forgets the identity.
+    /// `begin == 0` closes the broker session and forgets the binding.
     /// Otherwise only the device path and external ID are recorded; the
     /// broker is contacted lazily by the first call that needs it. A new
     /// path different from the recorded one first closes the session bound
@@ -184,59 +196,64 @@ impl DriverCore {
         external_id: u32,
         begin: u32,
         init_info: *const DIHIDFFINITINFO,
-    ) -> HRESULT {
-        let mut state = self.lock();
+    ) -> DiResult {
+        let mut state = lock(&self.state);
         if begin == 0 {
-            close_backend(&mut state);
-            state.device_path.clear();
-            state.external_id = UNINITIALIZED_DEVICE_ID;
-            return S_OK;
+            state.unbind();
+            return Ok(());
         }
         if init_info.is_null() {
-            return E_INVALIDARG;
+            return Err(E_INVALIDARG);
         }
         // SAFETY: non-null; `dwSize` is the first field (offset 0, asserted in `di`).
         let declared_size = unsafe { init_info.cast::<u32>().read_unaligned() };
         if declared_size < di::DIHIDFFINITINFO_SIZE {
-            return E_INVALIDARG;
+            return Err(E_INVALIDARG);
         }
         // SAFETY: `dwSize` covers the struct, so the pointer field is readable.
         let info = unsafe { init_info.read_unaligned() };
         let interface = info.pwszDeviceInterface.0.cast_const();
         if interface.is_null() {
-            return E_INVALIDARG;
+            return Err(E_INVALIDARG);
         }
         // SAFETY: non-null NUL-terminated string by the caller contract; the
         // read stops at the terminator or after MAX_DEVICE_PATH_UNITS units.
-        let path = unsafe { read_device_path(interface) };
-        if path.is_empty() {
-            return E_INVALIDARG;
+        let device_path = unsafe { read_device_path(interface) };
+        if device_path.is_empty() {
+            return Err(E_INVALIDARG);
         }
-        if state.device_path != path {
+        let same_path = state
+            .binding
+            .as_ref()
+            .is_some_and(|binding| binding.device_path == device_path);
+        if !same_path {
             // Deliberate difference: the legacy driver kept a session bound to
             // the previous path open and kept sending to it. Close it so the
             // next call binds the new device.
             close_backend(&mut state);
         }
-        state.device_path = path;
-        state.external_id = u64::from(external_id);
-        S_OK
+        state.binding = Some(Binding {
+            external_id,
+            device_path,
+        });
+        Ok(())
     }
 
-    /// `IDirectInputEffectDriver::GetVersions` (`LogiControlFfb.cpp:196-203`).
+    /// `IDirectInputEffectDriver::GetVersions`: writes [`FIRMWARE_REVISION`]
+    /// and [`DRIVER_VERSION`]. Needs no binding.
     ///
     /// # Safety
     ///
     /// `versions` must be null or point to a `DIDRIVERVERSIONS` whose `dwSize`
     /// is readable and which is writable when `dwSize` covers the struct.
-    pub unsafe fn get_versions(&self, versions: *mut DIDRIVERVERSIONS) -> HRESULT {
+    pub unsafe fn get_versions(&self, versions: *mut DIDRIVERVERSIONS) -> DiResult {
         if versions.is_null() {
-            return E_INVALIDARG;
+            return Err(E_INVALIDARG);
         }
         // SAFETY: non-null; `dwSize` is at offset 0.
         let declared_size = unsafe { versions.cast::<u32>().read_unaligned() };
         if declared_size < di::DIDRIVERVERSIONS_SIZE {
-            return E_INVALIDARG;
+            return Err(E_INVALIDARG);
         }
         // SAFETY: `dwSize` covers the struct, so these fields are writable.
         unsafe {
@@ -244,45 +261,39 @@ impl DriverCore {
             (&raw mut (*versions).dwHardwareRevision).write_unaligned(FIRMWARE_REVISION);
             (&raw mut (*versions).dwFFDriverVersion).write_unaligned(DRIVER_VERSION);
         }
-        S_OK
+        Ok(())
     }
 
-    /// `IDirectInputEffectDriver::Escape`: not supported (`LogiControlFfb.cpp:205-208`).
-    /// The escape block is never read.
-    pub fn escape(&self) -> HRESULT {
-        DIERR_UNSUPPORTED
+    /// `IDirectInputEffectDriver::Escape`: not supported, as in the legacy
+    /// driver. The escape block is never read.
+    pub fn escape(&self) -> DiResult {
+        Err(DIERR_UNSUPPORTED)
     }
 
-    /// `IDirectInputEffectDriver::SetGain` (`LogiControlFfb.cpp:210-218`).
-    pub fn set_gain(&self, external_id: u32, gain: u32) -> HRESULT {
-        let mut state = self.lock();
+    /// `IDirectInputEffectDriver::SetGain`, `gain` in `0..=10_000`.
+    pub fn set_gain(&self, external_id: u32, gain: u32) -> DiResult {
+        let mut state = lock(&self.state);
         if !state.matches(external_id) || gain > 10_000 {
-            return E_INVALIDARG;
+            return Err(E_INVALIDARG);
         }
-        let connected = state.ensure_connected();
-        if connected.is_err() {
-            return connected;
-        }
-        from_unit(state.backend.set_gain(gain))
+        state.ensure_connected()?;
+        state.backend.set_gain(gain).map_err(map_error)
     }
 
-    /// `IDirectInputEffectDriver::SendForceFeedbackCommand` (`LogiControlFfb.cpp:220-238`).
-    pub fn send_force_feedback_command(&self, external_id: u32, command: u32) -> HRESULT {
-        let mut state = self.lock();
+    /// `IDirectInputEffectDriver::SendForceFeedbackCommand`, one `DISFFC_*`
+    /// flag (see [`device_command`]).
+    pub fn send_force_feedback_command(&self, external_id: u32, command: u32) -> DiResult {
+        let mut state = lock(&self.state);
         if !state.matches(external_id) {
-            return E_INVALIDARG;
+            return Err(E_INVALIDARG);
         }
-        let Some(command) = device_command(command) else {
-            return E_INVALIDARG;
-        };
-        let connected = state.ensure_connected();
-        if connected.is_err() {
-            return connected;
-        }
-        from_unit(state.backend.device_command(command))
+        let command = device_command(command).ok_or(E_INVALIDARG)?;
+        state.ensure_connected()?;
+        state.backend.device_command(command).map_err(map_error)
     }
 
-    /// `IDirectInputEffectDriver::GetForceFeedbackState` (`LogiControlFfb.cpp:240-260`).
+    /// `IDirectInputEffectDriver::GetForceFeedbackState`: writes
+    /// [`device_state_flags`] and [`device_load`] of the broker's state.
     ///
     /// # Safety
     ///
@@ -292,37 +303,31 @@ impl DriverCore {
         &self,
         external_id: u32,
         device_state: *mut DIDEVICESTATE,
-    ) -> HRESULT {
-        let mut state = self.lock();
+    ) -> DiResult {
+        let mut state = lock(&self.state);
         if !state.matches(external_id) || device_state.is_null() {
-            return E_INVALIDARG;
+            return Err(E_INVALIDARG);
         }
         // SAFETY: non-null; `dwSize` is at offset 0.
         let declared_size = unsafe { device_state.cast::<u32>().read_unaligned() };
         if declared_size < di::DIDEVICESTATE_SIZE {
-            return E_INVALIDARG;
+            return Err(E_INVALIDARG);
         }
-        let connected = state.ensure_connected();
-        if connected.is_err() {
-            return connected;
-        }
-        let reported = match state.backend.device_state() {
-            Ok(reported) => reported,
-            Err(code) => return map_error(code),
-        };
+        state.ensure_connected()?;
+        let reported = state.backend.device_state().map_err(map_error)?;
         // SAFETY: `dwSize` covers the struct, so these fields are writable.
         unsafe {
             (&raw mut (*device_state).dwState).write_unaligned(device_state_flags(&reported));
             (&raw mut (*device_state).dwLoad)
                 .write_unaligned(device_load(reported.downloaded_effect_count));
         }
-        S_OK
+        Ok(())
     }
 
-    /// `IDirectInputEffectDriver::DownloadEffect` (`LogiControlFfb.cpp:262-306`).
+    /// `IDirectInputEffectDriver::DownloadEffect`.
     ///
     /// `DIEP_NODOWNLOAD` validates only and leaves `*handle` alone. Otherwise
-    /// the effect is upserted, the broker's handle is written to `*handle`
+    /// the effect is upserted, the backend's handle is written to `*handle`
     /// (also when it is the invalid handle 0, which then fails with `E_FAIL`),
     /// and `DIEP_START` starts it once with restart unless `DIEP_NORESTART`.
     ///
@@ -337,96 +342,85 @@ impl DriverCore {
         handle: *mut u32,
         effect: *const DIEFFECT,
         flags: u32,
-    ) -> HRESULT {
-        let mut state = self.lock();
+    ) -> DiResult {
+        let mut state = lock(&self.state);
         if !state.matches(external_id) || handle.is_null() || effect.is_null() {
-            return E_INVALIDARG;
+            return Err(E_INVALIDARG);
         }
         // SAFETY: forwarded caller contract for `effect`.
-        let request = match unsafe { marshal::marshal_download(effect_id, effect, flags) } {
-            Ok(request) => request,
-            Err(error) => return error,
-        };
-        let connected = state.ensure_connected();
-        if connected.is_err() {
-            return connected;
-        }
+        let request = unsafe { marshal::marshal_download(effect_id, effect, flags) }?;
+        state.ensure_connected()?;
         // SAFETY: `handle` is non-null and readable by the caller contract.
         let current = unsafe { handle.read_unaligned() };
         let effect = &request.effect;
         if request.validate_only {
-            return from_unit(state.backend.validate_effect(
-                current,
-                effect.mask,
-                &effect.definition,
-            ));
+            return state
+                .backend
+                .validate_effect(current, effect.mask, &effect.definition)
+                .map_err(map_error);
         }
-        let assigned = match state
+        let assigned = state
             .backend
             .upsert_effect(current, effect.mask, &effect.definition)
-        {
-            Ok(assigned) => assigned,
-            Err(code) => return map_error(code),
-        };
+            .map_err(map_error)?;
         // SAFETY: `handle` is non-null and writable by the caller contract.
         unsafe { handle.write_unaligned(assigned) };
         if assigned == INVALID_EFFECT_HANDLE {
-            return E_FAIL;
+            return Err(E_FAIL);
         }
         if request.start {
-            return state.start(assigned, 1, false, request.restart);
+            let mut start = StartFlags::empty();
+            start.set(StartFlags::RESTART, request.restart);
+            return state.start(assigned, 1, start);
         }
-        S_OK
+        Ok(())
     }
 
-    /// `IDirectInputEffectDriver::DestroyEffect` (`LogiControlFfb.cpp:308-312`).
-    pub fn destroy_effect(&self, external_id: u32, handle: u32) -> HRESULT {
-        let mut state = self.lock();
+    /// `IDirectInputEffectDriver::DestroyEffect`.
+    pub fn destroy_effect(&self, external_id: u32, handle: u32) -> DiResult {
+        let mut state = lock(&self.state);
         if !state.matches(external_id) || handle == INVALID_EFFECT_HANDLE {
-            return E_INVALIDARG;
+            return Err(E_INVALIDARG);
         }
-        let connected = state.ensure_connected();
-        if connected.is_err() {
-            return connected;
-        }
-        from_unit(state.backend.destroy_effect(handle))
+        state.ensure_connected()?;
+        state.backend.destroy_effect(handle).map_err(map_error)
     }
 
-    /// `IDirectInputEffectDriver::StartEffect` (`LogiControlFfb.cpp:314-323`).
-    /// The OEM ABI order is mode, then iterations. `DIES_NODOWNLOAD` is
-    /// accepted and ignored; restart is always requested.
+    /// `IDirectInputEffectDriver::StartEffect`. The OEM ABI order is mode,
+    /// then iterations. `DIES_NODOWNLOAD` is accepted and ignored; restart is
+    /// always requested.
     pub fn start_effect(
         &self,
         external_id: u32,
         handle: u32,
         mode: u32,
         iterations: u32,
-    ) -> HRESULT {
-        let mut state = self.lock();
+    ) -> DiResult {
+        let mut state = lock(&self.state);
         if !state.matches(external_id)
             || handle == INVALID_EFFECT_HANDLE
             || iterations == 0
             || mode & !(DIES_SOLO | DIES_NODOWNLOAD) != 0
         {
-            return E_INVALIDARG;
+            return Err(E_INVALIDARG);
         }
-        state.start(handle, iterations, mode & DIES_SOLO != 0, true)
+        let mut flags = StartFlags::RESTART;
+        flags.set(StartFlags::SOLO, mode & DIES_SOLO != 0);
+        state.start(handle, iterations, flags)
     }
 
-    /// `IDirectInputEffectDriver::StopEffect` (`LogiControlFfb.cpp:325-329`).
-    pub fn stop_effect(&self, external_id: u32, handle: u32) -> HRESULT {
-        let mut state = self.lock();
+    /// `IDirectInputEffectDriver::StopEffect`.
+    pub fn stop_effect(&self, external_id: u32, handle: u32) -> DiResult {
+        let mut state = lock(&self.state);
         if !state.matches(external_id) || handle == INVALID_EFFECT_HANDLE {
-            return E_INVALIDARG;
+            return Err(E_INVALIDARG);
         }
-        let connected = state.ensure_connected();
-        if connected.is_err() {
-            return connected;
-        }
-        from_unit(state.backend.stop_effect(handle))
+        state.ensure_connected()?;
+        state.backend.stop_effect(handle).map_err(map_error)
     }
 
-    /// `IDirectInputEffectDriver::GetEffectStatus` (`LogiControlFfb.cpp:331-348`).
+    /// `IDirectInputEffectDriver::GetEffectStatus`: writes
+    /// [`effect_status_flags`] of the broker's playback state.
     ///
     /// # Safety
     ///
@@ -436,35 +430,25 @@ impl DriverCore {
         external_id: u32,
         handle: u32,
         status: *mut u32,
-    ) -> HRESULT {
-        let mut state = self.lock();
+    ) -> DiResult {
+        let mut state = lock(&self.state);
         if !state.matches(external_id) || handle == INVALID_EFFECT_HANDLE || status.is_null() {
-            return E_INVALIDARG;
+            return Err(E_INVALIDARG);
         }
-        let connected = state.ensure_connected();
-        if connected.is_err() {
-            return connected;
-        }
-        let playback = match state.backend.effect_status(handle) {
-            Ok(playback) => playback,
-            Err(code) => return map_error(code),
-        };
+        state.ensure_connected()?;
+        let playback = state.backend.effect_status(handle).map_err(map_error)?;
         // SAFETY: non-null and writable by the caller contract.
         unsafe { status.write_unaligned(effect_status_flags(playback)) };
-        S_OK
+        Ok(())
     }
-}
 
-impl DriverCore {
     /// Final teardown, called by the COM object's `Drop` inside a panic
-    /// guard: closes the broker session (legacy destructor) and drops the
-    /// backend now, leaving a [`DisconnectedBackend`] in its place, so that no
-    /// backend code runs in this value's own drop glue.
+    /// guard: closes the broker session (as the legacy destructor did) and
+    /// drops the backend now, leaving a [`DisconnectedBackend`] in its place,
+    /// so that no backend code runs in this value's own drop glue.
     pub fn shutdown(&mut self) {
-        let state = self.state.get_mut().unwrap_or_else(PoisonError::into_inner);
-        close_backend(state);
-        state.device_path.clear();
-        state.external_id = UNINITIALIZED_DEVICE_ID;
+        let state = ignore_poison(self.state.get_mut());
+        state.unbind();
         drop(std::mem::replace(
             &mut state.backend,
             Box::new(DisconnectedBackend),
@@ -476,8 +460,7 @@ impl Drop for DriverCore {
     /// Closes the broker session if [`shutdown`](Self::shutdown) has not
     /// already done so (`close` is idempotent).
     fn drop(&mut self) {
-        let state = self.state.get_mut().unwrap_or_else(PoisonError::into_inner);
-        close_backend(state);
+        close_backend(ignore_poison(self.state.get_mut()));
     }
 }
 

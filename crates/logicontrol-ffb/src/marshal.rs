@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! `DIEFFECT` → [`EffectDefinition`] translation (port of
-//! `native/LogiControl.Ffb/src/EffectMarshaller.cpp`).
+//! `DIEFFECT` → [`EffectDefinition`] translation. It follows the legacy C++
+//! provider's `MarshalEffect`; deliberate differences are marked where they
+//! occur.
 //!
 //! This is the trust boundary for effect data. Every pointer is null-checked,
 //! every `dwSize`/`cb` field is checked exactly as the legacy code did before
@@ -10,8 +11,9 @@
 //! native pointer layout leaves this module.
 //!
 //! Partial updates: fields whose `DIEP_*` flag is clear are filled with the
-//! legacy defaults (`EffectDefinition{}` in `SemanticProtocol.h:107-126` plus
-//! the per-kind presets of `SetKind`) and are not marked in the update mask.
+//! legacy defaults (the legacy protocol's default-constructed
+//! `EffectDefinition` plus the per-kind presets of its `SetKind`; see
+//! [`default_definition`]) and are not marked in the update mask.
 //! A field whose flag is clear is never read, nor is any pointer it carries.
 
 use crate::di::{
@@ -28,7 +30,7 @@ use logicontrol_protocol::model::{
 use logicontrol_protocol::provider_registry::kind_for_effect_id;
 use logicontrol_protocol::validate::MAXIMUM_CUSTOM_SAMPLES;
 
-/// The `DownloadEffect` flags the provider accepts (`LogiControlFfb.cpp:270`).
+/// The `DownloadEffect` flags the provider accepts, as the legacy driver did.
 /// Any other bit is `DIERR_INVALIDPARAM`.
 pub const ACCEPTED_DOWNLOAD_FLAGS: u32 =
     DIEP_ALLPARAMS | DIEP_START | DIEP_NORESTART | DIEP_NODOWNLOAD;
@@ -62,8 +64,10 @@ const fn unsigned_magnitude(value: u32) -> bool {
 }
 
 /// The definition `MarshalEffect` starts from for `effect_id`: the
-/// `EffectDefinition{}` defaults with the kind and its `SetKind` presets
-/// (`EffectMarshaller.cpp:26-46`).
+/// legacy default-constructed `EffectDefinition` with the kind and its
+/// `SetKind` presets: infinite duration, full gain, positive direction, no
+/// envelope, zero magnitudes and coefficients, a 1 µs period for periodic
+/// forces, and for a custom force one zero sample with a 1 µs sample period.
 ///
 /// The effect ID is translated with the protocol crate's registration table
 /// ([`kind_for_effect_id`]), the same table the setup tool registers; an ID
@@ -121,8 +125,8 @@ pub fn default_definition(effect_id: u32) -> Result<EffectDefinition, HRESULT> {
 
 /// Decodes `DownloadEffect`'s flags and marshals the effect.
 ///
-/// Unknown flag bits are rejected before the effect is read
-/// (`LogiControlFfb.cpp:270-276`).
+/// Unknown flag bits are rejected before the effect is read, as the legacy
+/// driver did, so a bad flag never touches the caller's effect memory.
 ///
 /// # Safety
 ///
@@ -265,7 +269,8 @@ pub unsafe fn marshal_effect(
     Ok(MarshalledEffect { definition, mask })
 }
 
-/// Reads and checks a non-null `DIENVELOPE` (`EffectMarshaller.cpp:166-175`).
+/// Reads and checks a non-null `DIENVELOPE`: `dwSize` first, then both levels
+/// within `0..=10_000`, as the legacy marshaller did.
 ///
 /// # Safety
 ///
@@ -290,8 +295,9 @@ unsafe fn read_envelope(envelope: *const DIENVELOPE) -> Result<EffectEnvelope, H
     })
 }
 
-/// Reads `lpvTypeSpecificParams` as the struct belonging to the effect's kind
-/// (`EffectMarshaller.cpp:48-116`). `current` supplies the kind. For a custom
+/// Reads `lpvTypeSpecificParams` as the struct belonging to the effect's kind,
+/// whose size `cbTypeSpecificParams` must match exactly, as the legacy
+/// marshaller required. `current` supplies the kind. For a custom
 /// force the second value is its `dwSamplePeriod`, taken from the same single
 /// read of the caller's block.
 ///
@@ -421,7 +427,8 @@ unsafe fn read_type_specific(
                 // `cSamples` readable elements; unaligned reads by design.
                 samples.push(unsafe { force_data.add(index).read_unaligned() });
             }
-            // Copy first, then check every sample (EffectMarshaller.cpp:107-110).
+            // Copy first, then check every sample, as the legacy marshaller did:
+            // the caller's buffer is read exactly once.
             if !samples.iter().all(|sample| signed_magnitude(*sample)) {
                 return Err(DIERR_INVALIDPARAM);
             }
