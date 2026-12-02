@@ -10,14 +10,16 @@
 //! * info bars grow in and collapse before they report the dismissal;
 //! * icon-only buttons show a tooltip after a rest.
 
+mod common;
+
 use std::cell::RefCell;
 use std::rc::Rc;
-use std::time::Duration;
 
+use common::headless::{centre, find, hover, init, key, mouse_click, realize, step, try_find};
 use i_slint_backend_testing::{AccessibleRole, ElementHandle, ElementQuery};
 use logicontrol_ui::MainWindow;
 use logicontrol_ui::ui::{AppState, ConfirmRequest, InfoMessage, MessageKind, Page};
-use slint::platform::{Key, PointerEventButton, WindowEvent};
+use slint::platform::Key;
 use slint::{ComponentHandle, LogicalPosition, LogicalSize, ModelRc, SharedString, VecModel};
 
 const WIDTH: f32 = 1120.0;
@@ -25,78 +27,15 @@ const WIDTH: f32 = 1120.0;
 // elements scrolled out of view.
 const HEIGHT: f32 = 1600.0;
 
+/// A bare window on `page`: no state machine.
 fn window(page: Page) -> MainWindow {
-    i_slint_backend_testing::init_no_event_loop();
+    init();
     let ui = MainWindow::new().expect("create window");
     ui.global::<AppState>().set_current_page(page);
     ui.window().set_size(LogicalSize::new(WIDTH, HEIGHT));
     ui.show().expect("show");
     step(500);
     ui
-}
-
-fn step(milliseconds: u64) {
-    i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(milliseconds));
-    slint::platform::update_timers_and_animations();
-}
-
-/// Instantiates lazily created `if`/`for` elements by evaluating geometry.
-fn realize(ui: &MainWindow) {
-    let mut count = 0;
-    for _ in 0..8 {
-        let all = ElementQuery::from_root(ui).match_descendants().find_all();
-        for e in &all {
-            let _ = e.absolute_position();
-            let _ = e.size();
-        }
-        if all.len() == count {
-            break;
-        }
-        count = all.len();
-    }
-}
-
-fn try_find(ui: &MainWindow, label: &str, role: AccessibleRole) -> Option<ElementHandle> {
-    realize(ui);
-    ElementHandle::find_by_accessible_label(ui, label).find(|e| e.accessible_role() == Some(role))
-}
-
-fn find(ui: &MainWindow, label: &str, role: AccessibleRole) -> ElementHandle {
-    try_find(ui, label, role).unwrap_or_else(|| panic!("no {role:?} labelled {label:?}"))
-}
-
-fn centre(e: &ElementHandle) -> LogicalPosition {
-    let p = e.absolute_position();
-    let s = e.size();
-    LogicalPosition::new(p.x + s.width / 2.0, p.y + s.height / 2.0)
-}
-
-fn hover(ui: &MainWindow, at: LogicalPosition) {
-    ui.window()
-        .dispatch_event(WindowEvent::PointerMoved { position: at });
-    step(16);
-}
-
-fn click_at(ui: &MainWindow, at: LogicalPosition) {
-    hover(ui, at);
-    ui.window().dispatch_event(WindowEvent::PointerPressed {
-        position: at,
-        button: PointerEventButton::Left,
-    });
-    ui.window().dispatch_event(WindowEvent::PointerReleased {
-        position: at,
-        button: PointerEventButton::Left,
-    });
-    step(16);
-}
-
-fn key(ui: &MainWindow, key: Key) {
-    let text: SharedString = key.into();
-    ui.window()
-        .dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
-    ui.window()
-        .dispatch_event(WindowEvent::KeyReleased { text });
-    step(16);
 }
 
 /// Elements that draw a focus outline: the Fluent style's `FocusBorder` and
@@ -124,7 +63,7 @@ fn clicking_a_segment_selects_it_without_a_focus_outline() {
             .on_severity_filter_changed(move |f| picked.borrow_mut().push(f));
     }
     let errors = find(&ui, "Errors", AccessibleRole::Tab);
-    click_at(&ui, centre(&errors));
+    mouse_click(&ui, centre(&errors));
     assert_eq!(picked.borrow().len(), 1, "the click selected the segment");
     assert!(
         focus_outlines(&ui).is_empty(),
@@ -321,7 +260,7 @@ fn an_info_bar_grows_in_and_collapses_before_it_is_dismissed() {
         "the bar does not grow: {middle} of {full}"
     );
 
-    click_at(&ui, centre(&find(&ui, "Dismiss", AccessibleRole::Button)));
+    mouse_click(&ui, centre(&find(&ui, "Dismiss", AccessibleRole::Button)));
     assert_eq!(*dismissed.borrow(), 0, "reported before it collapsed");
     step(200);
     assert_eq!(*dismissed.borrow(), 1);

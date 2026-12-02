@@ -1,9 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! Helpers shared by the reducer and scenario tests (pure: no Slint
-//! backend, no threads, no wall clock).
+//! Helpers shared by the tests: the reducer and scenario helpers here (pure:
+//! no Slint backend, no threads, no wall clock) and the headless Slint
+//! helpers in [`headless`].
 
 #![allow(dead_code)]
+
+pub mod headless;
 
 use logicontrol_protocol::control::ForceTestRequest;
 use logicontrol_protocol::model::ForceTestDirection;

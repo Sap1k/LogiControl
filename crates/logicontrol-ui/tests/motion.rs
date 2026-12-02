@@ -7,59 +7,29 @@
 //! A still screenshot cannot show any of this; these tests are the only
 //! automated evidence that the motion plays.
 
-use std::time::Duration;
+mod common;
 
+use common::headless::{Running, click, find, launch, step};
 use i_slint_backend_testing::{AccessibleRole, ElementHandle};
 use logicontrol_ui::MainWindow;
 use logicontrol_ui::prefs::ThemeMode;
-use logicontrol_ui::scenario::{self, Execution, Scenario};
+use logicontrol_ui::scenario::Scenario;
 use logicontrol_ui::ui::{AppState, Page, Theme};
-use slint::platform::{PointerEventButton, WindowEvent};
-use slint::{ComponentHandle, LogicalPosition, LogicalSize};
+use slint::ComponentHandle;
 
 const NAV_WIDTH: f32 = 240.0;
 const NAV_WIDTH_COMPACT: f32 = 64.0;
 
-fn window(width: f32) -> (MainWindow, impl Sized) {
-    i_slint_backend_testing::init_no_event_loop();
-    let ui = MainWindow::new().expect("create window");
-    let running = scenario::launch(
-        &ui,
+fn window(width: f32) -> (MainWindow, Running) {
+    let window = launch(
         Scenario::Ready,
-        Page::Overview.into(),
+        Page::Overview,
         ThemeMode::Light,
-        Execution::Inline,
-    )
-    .expect("launch");
-    ui.window().set_size(LogicalSize::new(width, 900.0));
-    ui.show().expect("show");
+        width,
+        900.0,
+    );
     step(50);
-    (ui, running)
-}
-
-fn step(milliseconds: u64) {
-    i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(milliseconds));
-    slint::platform::update_timers_and_animations();
-}
-
-fn find(ui: &MainWindow, label: &str, role: AccessibleRole) -> ElementHandle {
-    ElementHandle::find_by_accessible_label(ui, label)
-        .find(|e| e.accessible_role() == Some(role))
-        .unwrap_or_else(|| panic!("no {role:?} labelled {label:?}"))
-}
-
-fn click(ui: &MainWindow, e: &ElementHandle) {
-    let p = e.absolute_position();
-    let s = e.size();
-    let at = LogicalPosition::new(p.x + s.width / 2.0, p.y + s.height / 2.0);
-    ui.window().dispatch_event(WindowEvent::PointerPressed {
-        position: at,
-        button: PointerEventButton::Left,
-    });
-    ui.window().dispatch_event(WindowEvent::PointerReleased {
-        position: at,
-        button: PointerEventButton::Left,
-    });
+    window
 }
 
 fn rail_width(ui: &MainWindow) -> f32 {

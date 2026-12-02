@@ -10,73 +10,29 @@
 //! filter loads is pinned by the reducer test
 //! `changing_the_severity_filter_keeps_the_rows_until_the_new_page_arrives`.
 
-use std::time::Duration;
+mod common;
 
-use i_slint_backend_testing::{AccessibleRole, ElementHandle, ElementQuery};
+use common::headless::{click, launch, step, try_find};
+use i_slint_backend_testing::AccessibleRole;
 use logicontrol_ui::MainWindow;
 use logicontrol_ui::prefs::ThemeMode;
-use logicontrol_ui::scenario::{self, Execution, Scenario};
+use logicontrol_ui::scenario::Scenario;
 use logicontrol_ui::ui::Page;
-use slint::platform::{PointerEventButton, WindowEvent};
-use slint::{ComponentHandle, LogicalPosition, LogicalSize};
+use slint::platform::WindowEvent;
+use slint::{ComponentHandle, LogicalPosition};
 
 const WIDTH: f32 = 1120.0;
 const HEIGHT: f32 = 700.0;
 
-fn step(milliseconds: u64) {
-    i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(milliseconds));
-    slint::platform::update_timers_and_animations();
-}
-
-fn realize(ui: &MainWindow) {
-    let mut count = 0;
-    for _ in 0..8 {
-        let all = ElementQuery::from_root(ui).match_descendants().find_all();
-        for e in &all {
-            let _ = e.absolute_position();
-            let _ = e.size();
-        }
-        if all.len() == count {
-            break;
-        }
-        count = all.len();
-    }
-}
-
-fn try_find(ui: &MainWindow, label: &str, role: AccessibleRole) -> Option<ElementHandle> {
-    realize(ui);
-    ElementHandle::find_by_accessible_label(ui, label).find(|e| e.accessible_role() == Some(role))
-}
-
-fn click(ui: &MainWindow, e: &ElementHandle) {
-    let p = e.absolute_position();
-    let s = e.size();
-    let at = LogicalPosition::new(p.x + s.width / 2.0, p.y + s.height / 2.0);
-    ui.window().dispatch_event(WindowEvent::PointerPressed {
-        position: at,
-        button: PointerEventButton::Left,
-    });
-    ui.window().dispatch_event(WindowEvent::PointerReleased {
-        position: at,
-        button: PointerEventButton::Left,
-    });
-    step(50);
-}
-
 #[test]
 fn switching_the_event_filter_keeps_the_page_scrolled_to_the_events() {
-    i_slint_backend_testing::init_no_event_loop();
-    let ui = MainWindow::new().expect("create window");
-    let _running = scenario::launch(
-        &ui,
+    let (ui, _running) = launch(
         Scenario::Ready,
-        Page::Diagnostics.into(),
+        Page::Diagnostics,
         ThemeMode::Light,
-        Execution::Inline,
-    )
-    .expect("launch");
-    ui.window().set_size(LogicalSize::new(WIDTH, HEIGHT));
-    ui.show().expect("show");
+        WIDTH,
+        HEIGHT,
+    );
     step(500);
 
     // Start from the shortest list (errors only): the events card is the last
@@ -112,6 +68,7 @@ fn switching_the_event_filter_keeps_the_page_scrolled_to_the_events() {
     for option in ["Warnings and errors", "All"] {
         let segment = try_find(&ui, option, AccessibleRole::Tab).expect("filter option");
         click(&ui, &segment);
+        step(50);
         step(500);
         let y = filter(&ui)
             .expect("events card still there")
