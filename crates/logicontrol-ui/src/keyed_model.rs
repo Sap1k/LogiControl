@@ -32,25 +32,25 @@ macro_rules! keyed_by_field {
 }
 
 keyed_by_field!(
-    crate::WheelRow,
-    crate::ProfileRow,
-    crate::RecentAppRow,
-    crate::ImportEntryRow,
-    crate::AxisRow,
-    crate::EventRow,
-    crate::InfoMessage,
-    crate::ProviderLine,
-    crate::ChangeGroupRow,
-    crate::ChangeItemRow
+    crate::ui::WheelRow,
+    crate::ui::ProfileRow,
+    crate::ui::RecentAppRow,
+    crate::ui::ImportEntryRow,
+    crate::ui::AxisRow,
+    crate::ui::EventRow,
+    crate::ui::InfoMessage,
+    crate::ui::ProviderLine,
+    crate::ui::ChangeGroupRow,
+    crate::ui::ChangeItemRow
 );
 
-impl Keyed for crate::ButtonTile {
+impl Keyed for crate::ui::ButtonTile {
     fn key(&self) -> SharedString {
         SharedString::from(self.number.to_string())
     }
 }
 
-impl Keyed for crate::DetailRow {
+impl Keyed for crate::ui::DetailRow {
     fn key(&self) -> SharedString {
         self.label.clone()
     }

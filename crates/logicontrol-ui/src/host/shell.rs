@@ -9,6 +9,7 @@ use std::ffi::c_void;
 use std::path::Path;
 use std::sync::mpsc;
 
+use logicontrol_ipc::InstanceName;
 use windows::Win32::Foundation::{CloseHandle, ERROR_ALREADY_EXISTS, GetLastError, HANDLE};
 use windows::Win32::Graphics::Gdi::{
     BI_RGB, BITMAP, BITMAPINFO, BITMAPINFOHEADER, DIB_RGB_COLORS, DeleteObject, GetDC, GetDIBits,
@@ -25,7 +26,7 @@ use crate::icons::{ICON_SIZE, IconPixels};
 
 /// The kernel object names of one UI instance: per user (SID) and per IPC
 /// instance, in the session namespace.
-pub fn instance_names(user_sid: &str, instance: Option<&str>) -> (String, String) {
+pub fn instance_names(user_sid: &str, instance: Option<&InstanceName>) -> (String, String) {
     let suffix = instance.map(|i| format!(".{i}")).unwrap_or_default();
     (
         format!(r"Local\LogiControl.UI.{user_sid}{suffix}"),
@@ -447,13 +448,13 @@ mod tests {
         let (m, e) = instance_names("S-1-5-21-1", None);
         assert_eq!(m, r"Local\LogiControl.UI.S-1-5-21-1");
         assert_eq!(e, r"Local\LogiControl.UI.S-1-5-21-1.Activate");
-        let (m2, _) = instance_names("S-1-5-21-1", Some("t1"));
+        let (m2, _) = instance_names("S-1-5-21-1", Some(&InstanceName::new("t1").unwrap()));
         assert_ne!(m, m2);
     }
 
     #[test]
     fn second_acquire_signals_the_first() {
-        let unique = format!("test-{}", uuid::Uuid::new_v4());
+        let unique = logicontrol_ipc::testing::unique_instance();
         let (m, e) = instance_names("S-TEST", Some(&unique));
         let Acquire::First(first) = SingleInstance::acquire(&m, &e).unwrap() else {
             panic!("first acquire must win");

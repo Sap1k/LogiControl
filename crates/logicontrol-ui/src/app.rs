@@ -18,12 +18,11 @@ use crate::icons::{BoundedCache, ICON_CACHE_CAPACITY, IconPixels, icon_key};
 use crate::keyed_model::KeyedVecModel;
 use crate::present::{self, Limits, View};
 use crate::provider::SetupAction;
-use crate::reduce::{Effect, Feature, TimerId, UiEvent, reduce};
-use crate::state::{
-    AppState as UiModel, HoldDirection, TuningField as StField, TuningTarget as StTarget,
-};
-use crate::worker::{ApiFactory, RequestWorker, SafetyWorker, Sink, execute, execute_safety};
-use crate::*;
+use crate::reduce::{Effect, TimerId, UiEvent, reduce};
+use crate::state;
+use crate::ui::*;
+use crate::worker::{ApiFactory, RequestWorker, SafetyWorker, Sink, run_inline};
+use crate::{color_scheme, install_helpers};
 
 /// How request effects are executed.
 pub enum Backend {
@@ -49,131 +48,6 @@ pub trait HostHandler {
     fn handle(&mut self, effect: Effect, out: &mut Vec<UiEvent>);
 }
 
-/// Reports every host effect as "not available in this build".
-#[derive(Default)]
-pub struct StubHost;
-
-/// The feature an effect needs, for "not available" messages.
-pub fn feature_of(effect: &Effect) -> Option<Feature> {
-    Some(match effect {
-        Effect::PickFile { .. } => Feature::FilePicker,
-        Effect::SaveFile { .. } => Feature::FileSave,
-        Effect::CopyToClipboard(_) => Feature::Clipboard,
-        Effect::OpenUrl(_) => Feature::OpenLink,
-        Effect::LaunchBroker { .. } => Feature::BrokerLaunch,
-        Effect::StopBroker => Feature::BrokerStop,
-        Effect::SetLaunchAtSignIn(_) => Feature::LaunchAtSignIn,
-        Effect::PersistPreferences(_) => Feature::Persistence,
-        Effect::ShowWindow | Effect::HideWindow => Feature::WindowControl,
-        Effect::RunSetup(_) => Feature::ProviderSetup,
-        _ => return None,
-    })
-}
-
-impl HostHandler for StubHost {
-    fn handle(&mut self, effect: Effect, out: &mut Vec<UiEvent>) {
-        match effect {
-            // Preferences are not persisted yet; nothing to report each time.
-            Effect::PersistPreferences(_) | Effect::ShowWindow => {}
-            Effect::Exit { .. } => {
-                let _ = slint::quit_event_loop();
-            }
-            Effect::ReadProviderStatus => out.push(UiEvent::ProviderStatusRead(
-                crate::provider::ProviderInfo::unknown(
-                    strings::PROVIDER_STATUS_NOT_AVAILABLE,
-                    strings::not_available(Feature::ProviderSetup),
-                ),
-            )),
-            // Without a tray icon, hiding the window would strand the
-            // process: closing the window ends the program in this build.
-            Effect::HideWindow => {
-                let _ = slint::quit_event_loop();
-            }
-            Effect::SetLaunchAtSignIn(_) => out.push(UiEvent::LaunchAtSignInResult {
-                enabled: false,
-                error: Some(strings::not_available(Feature::LaunchAtSignIn)),
-            }),
-            other => {
-                if let Some(feature) = feature_of(&other) {
-                    out.push(UiEvent::EffectUnavailable(feature));
-                }
-            }
-        }
-    }
-}
-
-/// Demo host for `--mock`: starting and stopping the broker act on the fake,
-/// and file pickers answer with demo files (no file is read or written).
-pub struct MockHost {
-    pub broker: crate::fake::FakeBroker,
-    pub stub: StubHost,
-    /// What the executable picker "chooses".
-    pub executable: crate::reduce::PickOutcome,
-    /// What the import picker "chooses".
-    pub import: crate::reduce::PickOutcome,
-    /// What the provider status reader "finds".
-    pub provider: crate::provider::ProviderInfo,
-    /// How a setup run "ends" (no tool is started).
-    pub setup: crate::provider::SetupOutcome,
-}
-
-impl HostHandler for MockHost {
-    fn handle(&mut self, effect: Effect, out: &mut Vec<UiEvent>) {
-        match effect {
-            Effect::PickFile { token, kind } => out.push(UiEvent::FilePicked {
-                token,
-                outcome: match kind {
-                    crate::reduce::PickKind::Executable => self.executable.clone(),
-                    crate::reduce::PickKind::ImportFile => self.import.clone(),
-                },
-            }),
-            Effect::ReadProviderStatus => {
-                out.push(UiEvent::ProviderStatusRead(self.provider.clone()));
-            }
-            Effect::RunSetup(action) => {
-                use crate::provider::{ProviderState, SetupAction, SetupExit, SetupOutcome};
-                if let SetupOutcome::Finished(report) = &self.setup
-                    && report.exit == SetupExit::Success
-                {
-                    self.provider.state = match action {
-                        SetupAction::Uninstall => ProviderState::NotInstalled,
-                        _ => ProviderState::Installed,
-                    };
-                    let ready = action != SetupAction::Uninstall;
-                    for a in &mut self.provider.architectures {
-                        a.ready = ready;
-                    }
-                    for w in &mut self.provider.wheels {
-                        w.ready = ready;
-                    }
-                    self.provider.details.clear();
-                    self.provider.foreign.clear();
-                }
-                out.push(UiEvent::SetupFinished(self.setup.clone()));
-            }
-            Effect::Exit { stop_broker } => {
-                if stop_broker {
-                    self.broker.set_running(false);
-                }
-                let _ = slint::quit_event_loop();
-            }
-            Effect::LaunchBroker { .. } => {
-                self.broker.set_running(true);
-                out.push(UiEvent::Host(crate::reduce::HostEvent::BrokerStarted {
-                    started_by_us: true,
-                }));
-            }
-            Effect::StopBroker => {
-                self.broker.set_running(false);
-                out.push(UiEvent::Host(crate::reduce::HostEvent::BrokerExited {
-                    exit_code: Some(0),
-                }));
-            }
-            other => self.stub.handle(other, out),
-        }
-    }
-}
-
 enum Exec {
     Threaded {
         main: RequestWorker,
@@ -184,6 +58,31 @@ enum Exec {
         safety: Box<dyn ControlApi>,
     },
     Silent,
+}
+
+impl Exec {
+    /// Hands a request effect to its worker, or runs it inline. Returns the
+    /// completion when it is already known: the inline result, or
+    /// `Disconnected` when the request worker is gone.
+    fn submit(&mut self, effect: Effect) -> Option<UiEvent> {
+        match self {
+            Exec::Threaded { main, safety } => match effect {
+                Effect::Request { id, request } => {
+                    (!main.submit(id, request)).then_some(UiEvent::Completed {
+                        id,
+                        result: Err(ClientError::Disconnected),
+                    })
+                }
+                Effect::Safety { id, request } => {
+                    safety.submit(id, request);
+                    None
+                }
+                _ => None,
+            },
+            Exec::Inline { main, safety } => run_inline(main.as_mut(), safety.as_mut(), &effect),
+            Exec::Silent => None,
+        }
+    }
 }
 
 /// The list models behind the globals. Each keeps the same `Rc` forever.
@@ -254,7 +153,7 @@ impl Icons {
 
 struct Inner {
     ui: slint::Weak<MainWindow>,
-    state: RefCell<UiModel>,
+    state: RefCell<state::AppState>,
     queue: RefCell<VecDeque<UiEvent>>,
     dispatching: Cell<bool>,
     exec: RefCell<Exec>,
@@ -296,7 +195,7 @@ impl App {
         };
         let inner = Rc::new(Inner {
             ui: ui.as_weak(),
-            state: RefCell::new(UiModel::default()),
+            state: RefCell::new(state::AppState::default()),
             queue: RefCell::new(VecDeque::new()),
             dispatching: Cell::new(false),
             exec: RefCell::new(exec),
@@ -328,7 +227,7 @@ impl App {
         self.inner.dispatch(event);
     }
 
-    pub fn state(&self) -> Ref<'_, UiModel> {
+    pub fn state(&self) -> Ref<'_, state::AppState> {
         self.inner.state.borrow()
     }
 
@@ -438,59 +337,23 @@ impl Inner {
 
     fn run(self: &Rc<Self>, effect: Effect) {
         match effect {
-            Effect::Request { id, request } => {
-                let event = match &mut *self.exec.borrow_mut() {
-                    Exec::Threaded { main, .. } => {
-                        if main.submit(id, request) {
-                            None
-                        } else {
-                            Some(UiEvent::Completed {
-                                id,
-                                result: Err(ClientError::Disconnected),
-                            })
-                        }
-                    }
-                    Exec::Inline { main, .. } => Some(UiEvent::Completed {
-                        id,
-                        result: execute(main.as_mut(), &request),
-                    }),
-                    Exec::Silent => None,
-                };
-                if let Some(event) = event {
+            Effect::Request { .. } | Effect::Safety { .. } => {
+                let completed = self.exec.borrow_mut().submit(effect);
+                if let Some(event) = completed {
                     self.push(event);
                 }
             }
-            Effect::Safety { id, request } => {
-                let event = match &mut *self.exec.borrow_mut() {
-                    Exec::Threaded { safety, .. } => {
-                        safety.submit(id, request);
-                        None
-                    }
-                    Exec::Inline { safety, .. } => Some(UiEvent::Completed {
-                        id,
-                        result: execute_safety(safety.as_mut(), &request),
-                    }),
-                    Exec::Silent => None,
-                };
-                if let Some(event) = event {
-                    self.push(event);
-                }
-            }
-            Effect::StartTimer {
-                timer,
-                interval,
-                repeat,
-            } => {
+            Effect::StartTimer(timer) => {
                 let weak = Rc::downgrade(self);
                 let clock = self.clock.clone();
-                let mode = if repeat {
+                let mode = if timer.repeats() {
                     TimerMode::Repeated
                 } else {
                     TimerMode::SingleShot
                 };
                 self.timers.borrow_mut().entry(timer).or_default().start(
                     mode,
-                    interval,
+                    timer.interval(),
                     move || {
                         if let Some(inner) = weak.upgrade() {
                             inner.dispatch(UiEvent::Timer {
@@ -634,8 +497,7 @@ fn apply(
 ) {
     let changed = |f: &dyn Fn(&View) -> bool| last.is_none_or(f);
     if changed(&|l| l.theme != v.theme) {
-        ui.global::<Theme>()
-            .set_color_scheme(color_scheme(present::theme(v.theme)));
+        ui.global::<Theme>().set_color_scheme(color_scheme(v.theme));
     }
     if changed(&|l| l.app != v.app) {
         let a = &v.app;
@@ -876,26 +738,6 @@ fn apply(
 // Callbacks
 // ============================================================================
 
-fn target(t: TuningTarget) -> StTarget {
-    match t {
-        TuningTarget::WheelDefault => StTarget::WheelDefault,
-        TuningTarget::Profile => StTarget::Profile,
-    }
-}
-
-fn field(f: TuningField) -> StField {
-    match f {
-        TuningField::RangeDegrees => StField::RangeDegrees,
-        TuningField::MasterPercent => StField::MasterPercent,
-        TuningField::IdleCenteringPercent => StField::IdleCenteringPercent,
-        TuningField::SoftStopPercent => StField::SoftStopPercent,
-        TuningField::PeriodicPercent => StField::PeriodicPercent,
-        TuningField::SpringPercent => StField::SpringPercent,
-        TuningField::DamperPercent => StField::DamperPercent,
-        TuningField::FrictionPercent => StField::FrictionPercent,
-    }
-}
-
 fn wire(ui: &MainWindow, inner: &Rc<Inner>) {
     // `send!(|args| event)` builds a callback that dispatches the event.
     macro_rules! send {
@@ -919,7 +761,7 @@ fn wire(ui: &MainWindow, inner: &Rc<Inner>) {
     use UiEvent as E;
 
     let a = ui.global::<AppState>();
-    a.on_navigate(send!(|page| E::Navigate(present::page_from(page))));
+    a.on_navigate(send!(|page| E::Navigate(page.into())));
     a.on_emergency_stop(send!(|| E::EmergencyStop));
     a.on_reset_emergency_stop_requested(send!(|| E::ResetEmergencyStopRequested));
     a.on_dismiss_message(send!(|key| E::DismissMessage(key.into())));
@@ -948,13 +790,13 @@ fn wire(ui: &MainWindow, inner: &Rc<Inner>) {
 
     let t = ui.global::<TuningActions>();
     t.on_value_changed(send!(|tg, f, value| E::TuningValueChanged(
-        target(tg),
-        field(f),
+        tg.into(),
+        f.into(),
         value
     )));
-    t.on_soft_stop_toggled(send!(|tg, on| E::SoftStopToggled(target(tg), on)));
-    t.on_save(send!(|tg| E::Save(target(tg))));
-    t.on_revert(send!(|tg| E::Revert(target(tg))));
+    t.on_soft_stop_toggled(send!(|tg, on| E::SoftStopToggled(tg.into(), on)));
+    t.on_save(send!(|tg| E::Save(tg.into())));
+    t.on_revert(send!(|tg| E::Revert(tg.into())));
 
     let p = ui.global::<ProfilesState>();
     p.on_wheel_selected(send!(|index| E::ProfilesWheelSelected(index)));
@@ -970,9 +812,7 @@ fn wire(ui: &MainWindow, inner: &Rc<Inner>) {
     p.on_browse_executable(send!(|| E::BrowseExecutable));
     p.on_duplicate_profile(send!(|| E::DuplicateProfile));
     p.on_delete_profile(send!(|| E::DeleteProfile));
-    p.on_import_policy_changed(send!(|policy| E::ImportPolicyChanged(
-        present::policy_from(policy)
-    )));
+    p.on_import_policy_changed(send!(|policy| E::ImportPolicyChanged(policy.into())));
     p.on_import_confirm(send!(|| E::ImportConfirm));
     p.on_import_cancel(send!(|| E::ImportCancel));
     p.on_start_broker(send!(|| E::StartBroker));
@@ -982,19 +822,14 @@ fn wire(ui: &MainWindow, inner: &Rc<Inner>) {
     i.on_reset_observations(send!(|| E::ResetObservations));
     i.on_raw_expanded_changed(send!(|v| E::RawExpanded(v)));
     i.on_force_test_pressed(send!(|direction, pressed| E::ForceTestPressed(
-        match direction {
-            ForceDirection::Left => HoldDirection::Left,
-            ForceDirection::Right => HoldDirection::Right,
-        },
+        direction.into(),
         pressed
     )));
 
     let d = ui.global::<DiagnosticsState>();
     d.on_export_support_bundle(send!(|include| E::ExportSupportBundle(include)));
     d.on_bundle_include_private_changed(send!(|v| E::BundleIncludePrivateChanged(v)));
-    d.on_severity_filter_changed(send!(|f| E::SeverityFilterChanged(
-        present::severity_filter_from(f)
-    )));
+    d.on_severity_filter_changed(send!(|f| E::SeverityFilterChanged(f.into())));
     d.on_refresh(send!(|| E::DiagnosticsRefresh));
     d.on_counters_expanded_changed(send!(|v| E::CountersExpanded(v)));
 
@@ -1003,7 +838,7 @@ fn wire(ui: &MainWindow, inner: &Rc<Inner>) {
     s.on_start_broker(send!(|| E::StartBroker));
     s.on_stop_broker(send!(|| E::StopBroker));
     s.on_stop_broker_on_exit_changed(send!(|v| E::StopBrokerOnExitChanged(v)));
-    s.on_theme_mode_changed(send!(|mode| E::ThemeModeChanged(present::theme_from(mode))));
+    s.on_theme_mode_changed(send!(|mode| E::ThemeModeChanged(mode.into())));
     s.on_enable_soft_stop_changed(send!(|on| E::SoftStopPreferenceChanged(on)));
 
     let pv = ui.global::<ProviderState>();

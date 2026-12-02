@@ -11,9 +11,10 @@ use logicontrol_common::DeviceId;
 use logicontrol_protocol::model::{WheelIdentityStatus, WheelModel};
 use time::{OffsetDateTime, UtcOffset};
 
-use crate::app::{App, Backend, MockHost, StubHost};
+use crate::app::{App, Backend};
 use crate::document;
 use crate::fake::{FakeBroker, FakeWheel, demo};
+use crate::mock::MockHost;
 use crate::prefs::{Preferences, ThemeMode};
 use crate::provider::{
     ArchitectureLine, ChangeAction, ChangeGroup, KeyLocation, ProviderInfo, ProviderState,
@@ -105,6 +106,7 @@ impl Scenario {
         Scenario::SetupFailed,
     ];
 
+    /// The scenario's `--scenario` name.
     pub const fn name(self) -> &'static str {
         match self {
             Scenario::Ready => "ready",
@@ -128,10 +130,6 @@ impl Scenario {
             Scenario::SetupResult => "setup-result",
             Scenario::SetupFailed => "setup-failed",
         }
-    }
-
-    pub fn parse(name: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|s| s.name() == name)
     }
 
     /// What the simulated provider status reader reports.
@@ -244,7 +242,6 @@ pub fn demo_startup(theme: ThemeMode) -> Startup {
         window_visible: true,
         launch_at_sign_in: false,
         auto_launch: false,
-        note: None,
     }
 }
 
@@ -285,7 +282,6 @@ pub fn launch(
     };
     let host = MockHost {
         broker: fake.clone(),
-        stub: StubHost,
         provider: scenario.provider(),
         setup: scenario.setup_outcome(),
         executable,
@@ -552,17 +548,4 @@ pub fn demo_failed_report() -> SetupReport {
     report.backup = Some(format!(r"{DEMO_STATE}\backup-20261128T144500Z.json"));
     report.manifest = Some(format!(r"{DEMO_STATE}\manifest.json"));
     report
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn scenario_names_round_trip() {
-        for scenario in Scenario::ALL {
-            assert_eq!(Scenario::parse(scenario.name()), Some(scenario));
-        }
-        assert_eq!(Scenario::parse("nope"), None);
-    }
 }

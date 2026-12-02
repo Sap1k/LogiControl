@@ -20,7 +20,8 @@ use logicontrol_ui::reduce::{
 };
 use logicontrol_ui::scenario::Scenario;
 use logicontrol_ui::state::*;
-use logicontrol_ui::{BrokerStatus, ContentState, strings};
+use logicontrol_ui::strings;
+use logicontrol_ui::ui::{BrokerStatus, ContentState};
 
 fn broker_error(kind: ErrorKind, field: Option<&str>) -> ClientError {
     ClientError::Broker {
@@ -74,10 +75,10 @@ fn polling_pauses_while_hidden_and_resumes_immediately() {
     let mut h = demo_harness();
     let fx = h.send(UiEvent::WindowVisibilityChanged(false));
     assert!(has_timer_stop(&fx, TimerId::Refresh));
-    let calls = h.fake.count(Call::Overview);
+    let calls = h.fake().count(Call::Overview);
     h.advance(5000);
     assert_eq!(
-        h.fake.count(Call::Overview),
+        h.fake().count(Call::Overview),
         calls,
         "no polling while hidden"
     );
@@ -133,7 +134,7 @@ fn broker_not_running_at_start_is_the_stopped_state() {
 #[test]
 fn connection_loss_is_reported_once() {
     let mut h = demo_harness();
-    h.fake.set_running(false);
+    h.fake().set_running(false);
     h.advance(1000);
     assert_eq!(
         h.state.connection,
@@ -155,7 +156,7 @@ fn connection_loss_is_reported_once() {
 #[test]
 fn timeouts_are_reported_once() {
     let mut h = demo_harness();
-    h.fake.fail_next(Call::Overview, ClientError::Timeout, 10);
+    h.fake().fail_next(Call::Overview, ClientError::Timeout, 10);
     h.advance(1000);
     assert_eq!(h.state.connection, Connection::Lost(ClientError::Timeout));
     h.send(UiEvent::DismissMessage("connection".into()));
@@ -168,10 +169,10 @@ fn timeouts_are_reported_once() {
 fn broker_reappearing_is_reattached_automatically() {
     let mut h = demo_harness();
     go(&mut h, Page::Wheel);
-    h.fake.set_running(false);
+    h.fake().set_running(false);
     h.advance(1000);
     assert!(matches!(h.state.connection, Connection::Lost(_)));
-    h.fake.set_running(true);
+    h.fake().set_running(true);
     let fx = h.advance(1000);
     assert_eq!(h.state.connection, Connection::Connected);
     assert!(
@@ -214,7 +215,7 @@ fn launch_failure_is_its_own_state_with_retry() {
     h.send(UiEvent::RetryLaunch);
     assert!(h.host.contains(&Effect::LaunchBroker { soft_stop: false }));
     assert_eq!(h.state.connection, Connection::Connecting);
-    h.fake.set_running(true);
+    h.fake().set_running(true);
     h.send(UiEvent::Host(HostEvent::BrokerStarted {
         started_by_us: true,
     }));
@@ -225,7 +226,7 @@ fn launch_failure_is_its_own_state_with_retry() {
 #[test]
 fn version_mismatch_and_foreign_pipe_are_distinct_states() {
     let mut h = demo_harness();
-    h.fake.fail_next(
+    h.fake().fail_next(
         Call::Overview,
         ClientError::VersionMismatch {
             broker_major: 3,
@@ -242,7 +243,7 @@ fn version_mismatch_and_foreign_pipe_are_distinct_states() {
         present(&h.state).app.broker_status,
         BrokerStatus::Incompatible
     );
-    h.fake
+    h.fake()
         .fail_next(Call::Overview, ClientError::ServerNotOwnedByUser, 1);
     h.advance(1000);
     assert_eq!(h.state.connection, Connection::NotOwnedByUser);
@@ -263,7 +264,7 @@ fn broker_error_with_an_editor_field_is_shown_inline() {
     let mut h = demo_harness();
     go(&mut h, Page::Profiles);
     h.send(UiEvent::NameEdited("Renamed".into()));
-    h.fake.fail_next(
+    h.fake().fail_next(
         Call::UpsertProfile,
         broker_error(ErrorKind::TextTooLong, Some("name")),
         1,
@@ -283,7 +284,7 @@ fn broker_error_without_a_field_is_a_specific_sentence() {
     let mut h = demo_harness();
     go(&mut h, Page::Profiles);
     h.send(UiEvent::NameEdited("Renamed".into()));
-    h.fake.fail_next(
+    h.fake().fail_next(
         Call::UpsertProfile,
         ClientError::Broker {
             code: ResultCode::StorageError,
@@ -411,9 +412,9 @@ fn removing_a_saved_wheel_needs_it_disconnected_and_a_confirmation() {
     assert!(present(&h.state).wheel.can_remove);
     h.send(UiEvent::RemoveSavedWheel(G27.to_string()));
     let token = h.confirm_token().expect("confirmation");
-    assert_eq!(h.fake.count(Call::RemoveWheelConfiguration), 0);
+    assert_eq!(h.fake().count(Call::RemoveWheelConfiguration), 0);
     h.send(UiEvent::ConfirmAccepted(token));
-    assert_eq!(h.fake.count(Call::RemoveWheelConfiguration), 1);
+    assert_eq!(h.fake().count(Call::RemoveWheelConfiguration), 1);
     assert!(h.state.wheel(G27).is_none());
     assert_ne!(h.state.workspace.wheel, Some(G27));
     assert!(has_message(&h, "wheel"));
@@ -424,13 +425,13 @@ fn save_and_apply_only_for_the_active_ready_wheel_without_a_game() {
     let mut h = demo_harness();
     go(&mut h, Page::Wheel);
     assert!(present(&h.state).wheel.editor.apply_on_save);
-    h.fake.add_provider_session("Game", r"C:\g.exe");
+    h.fake().add_provider_session("Game", r"C:\g.exe");
     h.advance(1000);
     assert!(
         !present(&h.state).wheel.editor.apply_on_save,
         "a game owns the wheel"
     );
-    h.fake.clear_provider_sessions();
+    h.fake().clear_provider_sessions();
     h.advance(1000);
     h.send(UiEvent::EditWheel(G27.to_string()));
     assert!(
@@ -451,7 +452,7 @@ fn wheel_default_dirty_save_revert_and_saved_status() {
     let view = present(&h.state);
     assert!(view.wheel.editor.dirty && view.wheel.editor.can_save);
     h.send(UiEvent::Save(TuningTarget::WheelDefault));
-    assert_eq!(h.fake.wheel_default(DFGT).unwrap().master_percent, 50);
+    assert_eq!(h.fake().wheel_default(DFGT).unwrap().master_percent, 50);
     let view = present(&h.state);
     assert!(!view.wheel.editor.dirty);
     assert_eq!(view.wheel.editor.saved_text.as_str(), strings::SAVED);
@@ -536,7 +537,7 @@ fn new_profile_starts_from_the_wheel_default_and_is_unsaved() {
 fn adding_a_recent_game_that_has_a_profile_selects_that_profile() {
     let mut h = profiles_page();
     h.send(UiEvent::SelectProfile(
-        h.fake.stored_profiles(DFGT)[1].id.to_string(),
+        h.fake().stored_profiles(DFGT)[1].id.to_string(),
     ));
     h.send(UiEvent::AddRecentApp(demo::AC_EXE.into()));
     let editor = h.state.profile_editor.as_ref().unwrap();
@@ -622,7 +623,7 @@ fn all_validation_issues_are_shown_inline() {
 fn duplicate_executable_is_refused_before_saving() {
     let mut h = profiles_page();
     h.send(UiEvent::SelectProfile(
-        h.fake.stored_profiles(DFGT)[1].id.to_string(),
+        h.fake().stored_profiles(DFGT)[1].id.to_string(),
     ));
     h.send(UiEvent::BrowseExecutable);
     let token = h.last_pick(PickKind::Executable).unwrap();
@@ -652,7 +653,10 @@ fn saving_a_profile_shows_a_visible_confirmation() {
     let mut h = profiles_page();
     h.send(UiEvent::NameEdited("Assetto Corsa (wet)".into()));
     h.send(UiEvent::Save(TuningTarget::Profile));
-    assert_eq!(h.fake.stored_profiles(DFGT)[0].name, "Assetto Corsa (wet)");
+    assert_eq!(
+        h.fake().stored_profiles(DFGT)[0].name,
+        "Assetto Corsa (wet)"
+    );
     let view = present(&h.state);
     assert_eq!(
         view.profiles.editor_status.saved_text.as_str(),
@@ -702,11 +706,11 @@ fn deleting_a_profile_needs_a_confirmation() {
     h.send(UiEvent::DeleteProfile);
     let token = h.confirm_token().unwrap();
     h.send(UiEvent::ConfirmCancelled(token));
-    assert_eq!(h.fake.stored_profiles(DFGT).len(), 6);
+    assert_eq!(h.fake().stored_profiles(DFGT).len(), 6);
     h.send(UiEvent::DeleteProfile);
     let token = h.confirm_token().unwrap();
     h.send(UiEvent::ConfirmAccepted(token));
-    assert_eq!(h.fake.stored_profiles(DFGT).len(), 5);
+    assert_eq!(h.fake().stored_profiles(DFGT).len(), 5);
     assert_eq!(
         h.state.profile_editor.as_ref().unwrap().draft.name,
         "rFactor 2",
@@ -761,7 +765,7 @@ fn assert_guarded(h: &mut Harness, event: UiEvent, editor: EditorKind) {
 #[test]
 fn unsaved_profile_guard_covers_every_exit_path() {
     let mut h = dirty_profile();
-    let other = h.fake.stored_profiles(DFGT)[2].id.to_string();
+    let other = h.fake().stored_profiles(DFGT)[2].id.to_string();
     for event in [
         UiEvent::Navigate(Page::Overview),
         UiEvent::ProfilesWheelSelected(1),
@@ -830,7 +834,7 @@ fn guard_save_saves_then_continues() {
     h.send(UiEvent::Navigate(Page::Overview));
     let token = h.confirm_token().unwrap();
     h.send(UiEvent::ConfirmAccepted(token));
-    assert_eq!(h.fake.stored_profiles(DFGT)[0].name, "Changed");
+    assert_eq!(h.fake().stored_profiles(DFGT)[0].name, "Changed");
     assert_eq!(h.state.page, Page::Overview);
 }
 
@@ -840,7 +844,7 @@ fn guard_discard_drops_the_edits_then_continues() {
     h.send(UiEvent::Navigate(Page::Overview));
     let token = h.confirm_token().unwrap();
     h.send(UiEvent::ConfirmAlternate(token));
-    assert_eq!(h.fake.stored_profiles(DFGT)[0].name, "Assetto Corsa");
+    assert_eq!(h.fake().stored_profiles(DFGT)[0].name, "Assetto Corsa");
     assert_eq!(h.state.page, Page::Overview);
     assert!(!h.state.any_dirty());
 }
@@ -848,7 +852,7 @@ fn guard_discard_drops_the_edits_then_continues() {
 #[test]
 fn guard_save_that_fails_stays_put() {
     let mut h = dirty_profile();
-    h.fake.fail_next(
+    h.fake().fail_next(
         Call::UpsertProfile,
         broker_error(ErrorKind::StoreWriteFailed, None),
         1,
@@ -878,12 +882,12 @@ fn monitor_starts_with_the_page_and_stops_when_leaving() {
     let mut h = demo_harness();
     let fx = go(&mut h, Page::InputTest);
     assert!(requests(&fx).contains(&Request::StartInputMonitor));
-    assert!(h.fake.monitor_owner().is_some());
+    assert!(h.fake().monitor_owner().is_some());
     assert!(has_timer_start(&fx, TimerId::InputPoll));
     let fx = go(&mut h, Page::Overview);
     assert!(requests(&fx).contains(&Request::StopInputMonitor));
     assert!(has_timer_stop(&fx, TimerId::InputPoll));
-    assert_eq!(h.fake.monitor_owner(), None);
+    assert_eq!(h.fake().monitor_owner(), None);
 }
 
 #[test]
@@ -904,13 +908,13 @@ fn monitor_follows_window_visibility() {
 #[test]
 fn monitor_stops_on_disconnect() {
     let mut h = input_page();
-    h.fake.set_running(false);
+    h.fake().set_running(false);
     let fx = h.advance(1000);
     assert_eq!(h.state.input.monitor, MonitorPhase::Stopped);
     assert!(has_timer_stop(&fx, TimerId::InputPoll));
-    let polls = h.fake.count(Call::InputSnapshot);
+    let polls = h.fake().count(Call::InputSnapshot);
     h.advance(500);
-    assert_eq!(h.fake.count(Call::InputSnapshot), polls);
+    assert_eq!(h.fake().count(Call::InputSnapshot), polls);
 }
 
 #[test]
@@ -934,7 +938,7 @@ fn input_polling_is_single_flight_and_skips_unchanged_snapshots() {
     assert_eq!(polls, 1, "no overlapping polls");
     h.hold_requests = false;
     h.release_held();
-    h.fake.set_synthetic_motion(false);
+    h.fake().set_synthetic_motion(false);
     let sequence = h.state.input.last_sequence;
     let before = h.state.input.snapshot.clone();
     let fx = h.advance(16);
@@ -951,7 +955,7 @@ fn input_polling_is_single_flight_and_skips_unchanged_snapshots() {
 fn steering_angle_uses_the_active_range() {
     let mut h = demo_harness();
     // rFactor 2 has a 540° profile; its session makes 540° the active range.
-    h.fake
+    h.fake()
         .add_provider_session("rFactor 2", r"D:\Games\rFactor 2\Bin64\rFactor2.exe");
     h.advance(1000);
     go(&mut h, Page::InputTest);
@@ -1006,7 +1010,7 @@ fn reset_observations_clears_them() {
 #[test]
 fn a_failed_monitor_start_is_not_retried_until_the_page_is_entered_again() {
     let mut h = demo_harness();
-    h.fake.fail_next(
+    h.fake().fail_next(
         Call::StartInputMonitor,
         ClientError::Broker {
             code: ResultCode::Conflict,
@@ -1019,7 +1023,7 @@ fn a_failed_monitor_start_is_not_retried_until_the_page_is_entered_again() {
     go(&mut h, Page::InputTest);
     assert!(matches!(h.state.input.monitor, MonitorPhase::Failed(_)));
     h.advance(3000);
-    assert_eq!(h.fake.count(Call::StartInputMonitor), 1);
+    assert_eq!(h.fake().count(Call::StartInputMonitor), 1);
     assert!(
         present(&h.state)
             .input
@@ -1039,16 +1043,19 @@ fn a_failed_monitor_start_is_not_retried_until_the_page_is_entered_again() {
 fn diagnostics_are_fetched_only_while_the_page_is_visible() {
     let mut h = demo_harness();
     h.advance(5000);
-    assert_eq!(h.fake.count(Call::Diagnostics), 0);
+    assert_eq!(h.fake().count(Call::Diagnostics), 0);
     go(&mut h, Page::Diagnostics);
-    assert_eq!(h.fake.count(Call::Diagnostics), 1);
-    assert_eq!(h.fake.count(Call::DiagnosticEvents), 1);
+    assert_eq!(h.fake().count(Call::Diagnostics), 1);
+    assert_eq!(h.fake().count(Call::DiagnosticEvents), 1);
     h.advance(4000);
-    assert!(h.fake.count(Call::Diagnostics) > 1, "polled while visible");
+    assert!(
+        h.fake().count(Call::Diagnostics) > 1,
+        "polled while visible"
+    );
     go(&mut h, Page::Overview);
-    let calls = h.fake.count(Call::Diagnostics);
+    let calls = h.fake().count(Call::Diagnostics);
     h.advance(5000);
-    assert_eq!(h.fake.count(Call::Diagnostics), calls);
+    assert_eq!(h.fake().count(Call::Diagnostics), calls);
 }
 
 #[test]
@@ -1070,7 +1077,7 @@ fn severity_filter_is_passed_to_the_broker() {
         view.diagnostics
             .events
             .iter()
-            .all(|e| e.severity == logicontrol_ui::MessageKind::Error)
+            .all(|e| e.severity == logicontrol_ui::ui::MessageKind::Error)
     );
 }
 
@@ -1099,7 +1106,7 @@ fn changing_the_severity_filter_keeps_the_rows_until_the_new_page_arrives() {
         after
             .events
             .iter()
-            .all(|e| e.severity == logicontrol_ui::MessageKind::Error)
+            .all(|e| e.severity == logicontrol_ui::ui::MessageKind::Error)
     );
 }
 
@@ -1108,7 +1115,7 @@ fn a_failed_filter_fetch_does_not_leave_rows_of_the_previous_filter() {
     let mut h = demo_harness();
     go(&mut h, Page::Diagnostics);
     assert!(!present(&h.state).diagnostics.events.is_empty());
-    h.fake
+    h.fake()
         .fail_next(Call::DiagnosticEvents, ClientError::Timeout, 1);
     h.send(UiEvent::SeverityFilterChanged(SeverityFilter::ErrorsOnly));
     let view = present(&h.state).diagnostics;
@@ -1185,7 +1192,7 @@ fn duplicate_and_stale_answers_are_ignored() {
     h.send(UiEvent::ConfirmAccepted(token.clone()));
     h.send(UiEvent::ConfirmAccepted(token));
     assert_eq!(
-        h.fake.count(Call::DeleteProfile),
+        h.fake().count(Call::DeleteProfile),
         1,
         "duplicate accept ignored"
     );
@@ -1200,7 +1207,7 @@ fn only_one_confirmation_at_a_time() {
     let second = h.confirm_token().unwrap();
     assert_ne!(first, second, "the new request replaces the old one");
     h.send(UiEvent::ConfirmAccepted(first));
-    assert_eq!(h.fake.count(Call::DeleteProfile), 0);
+    assert_eq!(h.fake().count(Call::DeleteProfile), 0);
 }
 
 #[test]
@@ -1210,7 +1217,7 @@ fn confirmation_is_cancelled_when_its_wheel_disappears() {
     h.send(UiEvent::EditWheel(G27.to_string()));
     h.send(UiEvent::RemoveSavedWheel(G27.to_string()));
     assert!(h.state.confirm.is_some());
-    h.fake.remove_wheel(G27);
+    h.fake().remove_wheel(G27);
     h.advance(1000);
     assert!(h.state.confirm.is_none());
 }
@@ -1218,11 +1225,11 @@ fn confirmation_is_cancelled_when_its_wheel_disappears() {
 #[test]
 fn confirmation_is_cancelled_when_the_connection_is_lost() {
     let mut h = demo_harness();
-    h.fake.latch_emergency_stop();
+    h.fake().latch_emergency_stop();
     h.advance(1000);
     h.send(UiEvent::ResetEmergencyStopRequested);
     assert!(h.state.confirm.is_some());
-    h.fake.set_running(false);
+    h.fake().set_running(false);
     h.advance(1000);
     assert!(h.state.confirm.is_none());
 }
@@ -1230,10 +1237,10 @@ fn confirmation_is_cancelled_when_the_connection_is_lost() {
 #[test]
 fn reset_confirmation_is_cancelled_when_no_longer_latched() {
     let mut h = demo_harness();
-    h.fake.latch_emergency_stop();
+    h.fake().latch_emergency_stop();
     h.advance(1000);
     h.send(UiEvent::ResetEmergencyStopRequested);
-    let mut other = h.fake.connect();
+    let mut other = h.fake().connect();
     logicontrol_client::ControlApi::reset_emergency_stop(&mut other).unwrap();
     h.advance(1000);
     assert!(h.state.confirm.is_none());

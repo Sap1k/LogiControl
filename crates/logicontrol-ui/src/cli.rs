@@ -1,109 +1,98 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! Command line of `LogiControl.exe` and console output for a GUI-subsystem
-//! executable.
+//! Command line of `LogiControl.exe` (clap derive) and console output for a
+//! GUI-subsystem executable.
 //!
 //! `--version` and `--help` are answered before anything else happens: no
 //! window, no single-instance check, no preferences, no broker, no registry.
+//! clap reports them, like a usage error, as a [`clap::Error`]; the caller
+//! prints it with [`print`] and exits with its exit code (0 for help and
+//! version, 2 for a usage error).
+
+use std::ffi::OsString;
+
+use clap::builder::PossibleValue;
+use clap::{CommandFactory, FromArgMatches, Parser, ValueEnum};
 
 use crate::prefs::ThemeMode;
 use crate::scenario::Scenario;
 use crate::state::Page;
 use crate::strings;
 
-/// What the process was asked to do.
-#[derive(Debug, PartialEq)]
-pub enum Command {
-    Version,
-    Help,
-    Run(Options),
-}
-
-/// Options of a normal run.
-#[derive(Debug, PartialEq)]
+/// Options of a run.
+#[derive(Parser, Debug, PartialEq)]
+#[command(
+    name = strings::APP_NAME,
+    bin_name = strings::APP_NAME,
+    about = "LogiControl control panel: wheel, game profiles and force feedback."
+)]
 pub struct Options {
     /// Start hidden in the notification area.
+    #[arg(long)]
     pub tray: bool,
-    /// Launch the broker with `--fake-hid`.
+    /// Start the broker against its synthetic wheel (testing).
+    #[arg(long)]
     pub fake_hid: bool,
-    /// Run against the simulated broker (nothing real is touched).
+    /// Run against a simulated broker; nothing real is touched.
+    #[arg(long)]
     pub mock: bool,
+    /// Mock scenario (with --mock).
+    #[arg(long, value_name = "NAME", value_enum, default_value_t = Scenario::Ready)]
     pub scenario: Scenario,
+    /// Page to open.
+    #[arg(long, value_name = "NAME", value_enum, default_value_t = Page::Overview)]
     pub page: Page,
-    /// Overrides the stored theme when given.
+    /// Colour scheme; overrides the stored choice.
+    #[arg(long, value_name = "MODE", value_enum)]
     pub theme: Option<ThemeMode>,
 }
 
-impl Default for Options {
-    fn default() -> Self {
-        Self {
-            tray: false,
-            fake_hid: false,
-            mock: false,
-            scenario: Scenario::Ready,
-            page: Page::Overview,
-            theme: None,
-        }
+impl ValueEnum for Scenario {
+    fn value_variants<'a>() -> &'a [Self] {
+        &Scenario::ALL
+    }
+
+    fn to_possible_value(&self) -> Option<PossibleValue> {
+        Some(PossibleValue::new(self.name()))
     }
 }
 
-fn parse_page(name: &str) -> Option<Page> {
-    Some(match name {
-        "overview" => Page::Overview,
-        "wheel" => Page::Wheel,
-        "profiles" => Page::Profiles,
-        "input-test" => Page::InputTest,
-        "diagnostics" => Page::Diagnostics,
-        "settings" => Page::Settings,
-        _ => return None,
-    })
+impl ValueEnum for Page {
+    fn value_variants<'a>() -> &'a [Self] {
+        &[
+            Page::Overview,
+            Page::Wheel,
+            Page::Profiles,
+            Page::InputTest,
+            Page::Diagnostics,
+            Page::Settings,
+        ]
+    }
+
+    fn to_possible_value(&self) -> Option<PossibleValue> {
+        Some(PossibleValue::new(match self {
+            Page::Overview => "overview",
+            Page::Wheel => "wheel",
+            Page::Profiles => "profiles",
+            Page::InputTest => "input-test",
+            Page::Diagnostics => "diagnostics",
+            Page::Settings => "settings",
+        }))
+    }
 }
 
-fn parse_theme(name: &str) -> Option<ThemeMode> {
-    Some(match name {
-        "system" => ThemeMode::System,
-        "light" => ThemeMode::Light,
-        "dark" => ThemeMode::Dark,
-        _ => return None,
-    })
-}
+impl ValueEnum for ThemeMode {
+    fn value_variants<'a>() -> &'a [Self] {
+        &[ThemeMode::System, ThemeMode::Light, ThemeMode::Dark]
+    }
 
-/// Parses the arguments after the program name. `--version` and `--help`
-/// win over everything else, wherever they appear.
-pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Command, String> {
-    let args: Vec<String> = args.into_iter().collect();
-    if args.iter().any(|a| a == "--version" || a == "-V") {
-        return Ok(Command::Version);
+    fn to_possible_value(&self) -> Option<PossibleValue> {
+        Some(PossibleValue::new(match self {
+            ThemeMode::System => "system",
+            ThemeMode::Light => "light",
+            ThemeMode::Dark => "dark",
+        }))
     }
-    if args.iter().any(|a| a == "--help" || a == "-h" || a == "/?") {
-        return Ok(Command::Help);
-    }
-    let mut options = Options::default();
-    let mut iter = args.into_iter();
-    while let Some(arg) = iter.next() {
-        let mut value = |name: &str| iter.next().ok_or_else(|| format!("{name} needs a value"));
-        match arg.as_str() {
-            "--tray" => options.tray = true,
-            "--fake-hid" => options.fake_hid = true,
-            "--mock" => options.mock = true,
-            "--scenario" => {
-                let v = value("--scenario")?;
-                options.scenario =
-                    Scenario::parse(&v).ok_or_else(|| format!("unknown scenario '{v}'"))?;
-            }
-            "--page" => {
-                let v = value("--page")?;
-                options.page = parse_page(&v).ok_or_else(|| format!("unknown page '{v}'"))?;
-            }
-            "--theme" => {
-                let v = value("--theme")?;
-                options.theme =
-                    Some(parse_theme(&v).ok_or_else(|| format!("unknown theme '{v}'"))?);
-            }
-            other => return Err(format!("unknown argument '{other}'")),
-        }
-    }
-    Ok(Command::Run(options))
 }
 
 /// The build ID baked in at compile time (`LOGICONTROL_BUILD_ID`, 40 hex
@@ -112,15 +101,19 @@ pub fn build_id() -> Option<String> {
     logicontrol_protocol::ipc::hello::BUILD_ID.map(|id| id.to_string())
 }
 
-/// `--version` text.
-pub fn version_text() -> String {
-    strings::version_line(env!("CARGO_PKG_VERSION"), build_id().as_deref())
-}
-
-/// `--help` text, with the mock scenario names.
-pub fn help_text() -> String {
-    let scenarios: Vec<&str> = Scenario::ALL.iter().map(|s| s.name()).collect();
-    format!("{}\n\nScenarios: {}", strings::USAGE, scenarios.join(", "))
+/// Parses the whole command line (`args` starts with the program name).
+/// `--help`, `--version` and usage errors come back as the error.
+pub fn parse_from<I, T>(args: I) -> Result<Options, clap::Error>
+where
+    I: IntoIterator<Item = T>,
+    T: Into<OsString> + Clone,
+{
+    let mut command = Options::command().version(strings::version_with_build(
+        env!("CARGO_PKG_VERSION"),
+        build_id().as_deref(),
+    ));
+    let matches = command.try_get_matches_from_mut(args)?;
+    Options::from_arg_matches(&matches).map_err(|error| error.format(&mut command))
 }
 
 /// Writes `text` and a newline to the standard output, or (a GUI-subsystem
@@ -161,40 +154,48 @@ pub fn print(text: &str, error: bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use clap::error::ErrorKind;
 
-    fn args(list: &[&str]) -> Vec<String> {
-        list.iter().map(|s| (*s).to_owned()).collect()
+    fn parse(args: &[&str]) -> Result<Options, clap::Error> {
+        parse_from(std::iter::once("LogiControl").chain(args.iter().copied()))
     }
 
     #[test]
-    fn version_and_help_win_over_everything() {
-        assert_eq!(parse(args(&["--version"])), Ok(Command::Version));
-        assert_eq!(parse(args(&["--tray", "--version"])), Ok(Command::Version));
-        assert_eq!(parse(args(&["--bogus", "--version"])), Ok(Command::Version));
-        assert_eq!(parse(args(&["--help"])), Ok(Command::Help));
-        assert_eq!(parse(args(&["--page", "nope", "-h"])), Ok(Command::Help));
+    fn version_and_help_are_answered_by_clap() {
+        let version = parse(&["--version"]).unwrap_err();
+        assert_eq!(version.kind(), ErrorKind::DisplayVersion);
+        assert_eq!(version.exit_code(), 0);
+        let text = version.to_string();
+        let line = text.trim_end();
+        assert!(line.starts_with(&format!("LogiControl {} (", env!("CARGO_PKG_VERSION"))));
+        assert!(line.ends_with(')'));
+        assert_eq!(line.lines().count(), 1);
+        assert_eq!(
+            parse(&["-V"]).unwrap_err().kind(),
+            ErrorKind::DisplayVersion
+        );
+
+        let help = parse(&["--tray", "--help"]).unwrap_err();
+        assert_eq!(help.kind(), ErrorKind::DisplayHelp);
+        assert_eq!(help.exit_code(), 0);
+        let text = help.to_string();
+        assert!(text.contains("--version") && text.contains("--mock"));
+        assert!(text.contains("dfp") && text.contains("input-test"));
+        assert_eq!(parse(&["-h"]).unwrap_err().kind(), ErrorKind::DisplayHelp);
     }
 
     #[test]
-    fn version_line_has_the_workspace_version_and_build_id() {
-        let text = version_text();
-        assert!(text.starts_with(&format!("LogiControl {} (", env!("CARGO_PKG_VERSION"))));
-        assert!(text.ends_with(')'));
-        assert_eq!(text.lines().count(), 1);
+    fn version_names_the_build_or_dev() {
+        assert_eq!(strings::version_with_build("1.2.3", None), "1.2.3 (dev)");
         assert_eq!(
-            strings::version_line("1.2.3", None),
-            "LogiControl 1.2.3 (dev)"
+            strings::version_with_build("1.2.3", Some("abc")),
+            "1.2.3 (abc)"
         );
-        assert_eq!(
-            strings::version_line("1.2.3", Some("abc")),
-            "LogiControl 1.2.3 (abc)"
-        );
-        assert!(help_text().contains("--version"));
     }
 
     #[test]
     fn parses_run_options() {
-        let Ok(Command::Run(options)) = parse(args(&[
+        let options = parse(&[
             "--mock",
             "--scenario",
             "dfp",
@@ -204,21 +205,55 @@ mod tests {
             "dark",
             "--tray",
             "--fake-hid",
-        ])) else {
-            panic!("expected a run")
-        };
-        assert!(options.mock && options.tray && options.fake_hid);
-        assert_eq!(options.scenario, Scenario::DrivingForcePro);
-        assert_eq!(options.page, Page::Wheel);
-        assert_eq!(options.theme, Some(ThemeMode::Dark));
-        assert_eq!(parse(Vec::new()), Ok(Command::Run(Options::default())));
+        ])
+        .unwrap();
+        assert_eq!(
+            options,
+            Options {
+                tray: true,
+                fake_hid: true,
+                mock: true,
+                scenario: Scenario::DrivingForcePro,
+                page: Page::Wheel,
+                theme: Some(ThemeMode::Dark),
+            }
+        );
+        assert_eq!(
+            parse(&[]).unwrap(),
+            Options {
+                tray: false,
+                fake_hid: false,
+                mock: false,
+                scenario: Scenario::Ready,
+                page: Page::Overview,
+                theme: None,
+            }
+        );
+        for scenario in Scenario::ALL {
+            assert_eq!(
+                parse(&["--scenario", scenario.name()]).unwrap().scenario,
+                scenario
+            );
+        }
+        for page in Page::value_variants() {
+            let name = page.to_possible_value().unwrap();
+            assert_eq!(parse(&["--page", name.get_name()]).unwrap().page, *page);
+        }
     }
 
     #[test]
-    fn rejects_unknown_input() {
-        assert!(parse(args(&["--bogus"])).is_err());
-        assert!(parse(args(&["--page"])).is_err());
-        assert!(parse(args(&["--page", "nope"])).is_err());
-        assert!(parse(args(&["--scenario", "nope"])).is_err());
+    fn unknown_input_is_a_usage_error() {
+        for args in [
+            &["--bogus"][..],
+            &["--page"],
+            &["--page", "nope"],
+            &["--scenario", "nope"],
+            &["--theme", "blue"],
+            &["--bogus", "--version"],
+        ] {
+            let error = parse(args).unwrap_err();
+            assert_eq!(error.exit_code(), 2, "{args:?}");
+            assert!(error.use_stderr(), "{args:?}");
+        }
     }
 }

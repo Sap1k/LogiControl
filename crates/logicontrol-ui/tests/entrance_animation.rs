@@ -7,7 +7,9 @@
 //! it never sees the old value. The entrance components in `ui/` therefore
 //! assign the animated property itself in `init`.
 
-use std::time::Duration;
+mod common;
+
+use common::headless::{init, step};
 
 // No `#[edition]`: build.rs compiles ui/ without one, and this pins the
 // behaviour of that same language edition.
@@ -30,13 +32,9 @@ mod components {
 }
 use components::{AssignInInit, FlagInInit};
 
-fn step(milliseconds: u64) {
-    i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(milliseconds));
-}
-
 #[test]
 fn a_flag_set_in_init_does_not_animate_but_assigning_the_property_does() {
-    i_slint_backend_testing::init_no_event_loop();
+    init();
 
     let flag = FlagInInit::new().unwrap();
     step(1);

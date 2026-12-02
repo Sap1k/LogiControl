@@ -3,8 +3,7 @@
 //! Input Test observations: per-axis observed range, centre stability and the
 //! "possibly stuck" / "possibly noisy" heuristics, plus HID usage naming.
 //!
-//! The heuristics follow the legacy view model (`AxisObservation`), with the
-//! thresholds unchanged: at least 8 samples; stuck when the observed span is at
+//! Heuristic thresholds: at least 8 samples; stuck when the observed span is at
 //! most 1 % of the logical span; noisy when at least half the samples reverse
 //! direction and the span is at least 2 % of the logical span.
 
@@ -194,8 +193,8 @@ pub fn observe(observations: &mut Observations, axes: &[InputControlValue]) {
     }
 }
 
-/// The hint line for the current snapshot (legacy priority: snapshot error,
-/// then stuck controls, then noisy controls, then the default hint).
+/// The hint line for the current snapshot, by priority: the snapshot's
+/// error, then stuck controls, then noisy controls, then the default hint.
 pub fn hint(
     observations: &Observations,
     axes: &[InputControlValue],

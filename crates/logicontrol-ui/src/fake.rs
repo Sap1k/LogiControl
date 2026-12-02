@@ -6,13 +6,13 @@
 //! [`FakeBroker`] holds the shared state; [`FakeBroker::connect`] returns a
 //! [`FakeClient`] (one per "connection", so input-monitor and force-test
 //! ownership behave as on the real pipe). The rules follow `docs/ipc-v2.md`
-//! and the legacy profile store: profile validation with specific
+//! and the profile store (`logicontrol-store`): profile validation with specific
 //! `ErrorKind`s, `ValidateProfile`, all-or-nothing imports with a dry run,
 //! overview revisions, the input monitor, the Emergency Stop latch and the
 //! force-test refusals and lease. Scripting hooks inject errors, latency,
 //! provider sessions and wheel removal. Nothing here touches hardware.
 
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
@@ -379,6 +379,227 @@ impl FakeBroker {
     }
 }
 
+// ---- The store's profile rules ----------------------------------------------
+//
+// The fake answers as the real profile store (`logicontrol-store`) does,
+// without depending on it: the same checks, issue order, field paths, error
+// kinds, result codes and messages.
+
+/// Most profiles one wheel keeps.
+const MAX_PROFILES_PER_WHEEL: usize = 256;
+/// Longest profile name, in characters (Unicode scalar values).
+const MAX_NAME_CHARS: usize = 128;
+/// Longest product name or publisher, in characters.
+const MAX_PRODUCT_CHARS: usize = 256;
+/// Longest normalised executable path, in characters.
+const MAX_EXECUTABLE_PATH_CHARS: usize = 1024;
+
+fn wheel_not_found_issue() -> ValidationIssue {
+    issue(
+        "wheelConfigurationId",
+        ErrorKind::WheelNotFound,
+        "The wheel configuration does not exist.",
+    )
+}
+
+/// The broker's error for a rejected request, with the store's result code
+/// for the issue's kind.
+fn rejection(problem: ValidationIssue) -> ClientError {
+    let code = match problem.kind {
+        ErrorKind::WheelNotFound | ErrorKind::ProfileNotFound => ResultCode::NotFound,
+        ErrorKind::DuplicateExecutable | ErrorKind::ProfileLimit | ErrorKind::WheelLimit => {
+            ResultCode::Conflict
+        }
+        ErrorKind::Internal => ResultCode::InternalError,
+        _ => ResultCode::InvalidArgument,
+    };
+    broker_error(code, problem.kind, &problem.field, &problem.message)
+}
+
+/// The profile an upsert updates; `Some(nil)` means a new profile.
+fn requested_id(request: &UpsertProfileRequest) -> Option<Uuid> {
+    request.id.filter(|id| !id.is_nil())
+}
+
+fn text_too_long(field: &str, maximum: usize) -> ValidationIssue {
+    issue(
+        field,
+        ErrorKind::TextTooLong,
+        &format!("Text cannot exceed {maximum} characters."),
+    )
+}
+
+/// The checked text fields of a profile: trimmed, the path normalised.
+struct ProfileFields {
+    name: String,
+    executable_path: String,
+    product_name: String,
+    publisher: String,
+}
+
+impl ProfileFields {
+    /// Writes the fields and `settings` into `profile`, updated at `now`.
+    fn apply(
+        self,
+        profile: &mut GameProfileInfo,
+        settings: WheelTuningSettings,
+        now: OffsetDateTime,
+    ) {
+        profile.name = self.name;
+        profile.executable_path = self.executable_path;
+        profile.product_name = self.product_name;
+        profile.publisher = self.publisher;
+        profile.settings = settings;
+        profile.updated_at = now;
+    }
+}
+
+/// Checks every field and appends one issue per problem, in the store's
+/// order: name, path, product name, publisher, then the settings for a wheel
+/// of `model` (skipped when the wheel is unknown). `None` when an issue was
+/// appended.
+fn check_profile_fields(
+    model: Option<WheelModel>,
+    name: &str,
+    executable_path: &str,
+    product_name: &str,
+    publisher: &str,
+    settings: &WheelTuningSettings,
+    issues: &mut Vec<ValidationIssue>,
+) -> Option<ProfileFields> {
+    let before = issues.len();
+    let name = name.trim();
+    if name.is_empty() {
+        issues.push(issue(
+            "name",
+            ErrorKind::NameRequired,
+            "A profile name is required.",
+        ));
+    } else if name.chars().count() > MAX_NAME_CHARS {
+        issues.push(text_too_long("name", MAX_NAME_CHARS));
+    }
+    let executable_path = match normalize_executable_path(executable_path) {
+        Ok(path) => Some(path),
+        Err((kind, message)) => {
+            issues.push(issue("executablePath", kind, message));
+            None
+        }
+    };
+    let product_name = product_name.trim();
+    if product_name.chars().count() > MAX_PRODUCT_CHARS {
+        issues.push(text_too_long("productName", MAX_PRODUCT_CHARS));
+    }
+    let publisher = publisher.trim();
+    if publisher.chars().count() > MAX_PRODUCT_CHARS {
+        issues.push(text_too_long("publisher", MAX_PRODUCT_CHARS));
+    }
+    if let Some(model) = model {
+        check_settings(model, settings, issues);
+    }
+    if issues.len() != before {
+        return None;
+    }
+    Some(ProfileFields {
+        name: name.to_owned(),
+        executable_path: executable_path?,
+        product_name: product_name.to_owned(),
+        publisher: publisher.to_owned(),
+    })
+}
+
+/// One issue per invalid part of `settings`: an unsupported range first,
+/// then each percentage outside `0..=100` under its own field path.
+fn check_settings(
+    model: WheelModel,
+    settings: &WheelTuningSettings,
+    issues: &mut Vec<ValidationIssue>,
+) {
+    if let Err(error @ TuningValidationError::RangeUnsupported { .. }) =
+        validate_tuning(settings, catalog::definition(model))
+    {
+        issues.push(issue(
+            "settings.rangeDegrees",
+            error.error_kind(),
+            &error.to_string(),
+        ));
+    }
+    let out_of_range = TuningValidationError::PercentOutOfRange;
+    for (field, value) in [
+        ("settings.masterPercent", settings.master_percent),
+        ("settings.periodicPercent", settings.periodic_percent),
+        ("settings.springPercent", settings.spring_percent),
+        ("settings.damperPercent", settings.damper_percent),
+        ("settings.frictionPercent", settings.friction_percent),
+        (
+            "settings.idleAutocenterPercent",
+            settings.idle_autocenter_percent,
+        ),
+        ("settings.softStopPercent", settings.soft_stop_percent),
+    ] {
+        if !(0..=100).contains(&value) {
+            issues.push(issue(
+                field,
+                out_of_range.error_kind(),
+                &out_of_range.to_string(),
+            ));
+        }
+    }
+}
+
+/// The store's executable path rules: the trimmed input must be an absolute
+/// Windows path with an `.exe` extension; it is normalised with
+/// [`std::path::absolute`] and may be at most 1024 characters long.
+fn normalize_executable_path(input: &str) -> Result<String, (ErrorKind, &'static str)> {
+    let not_executable = |message| (ErrorKind::PathNotExecutable, message);
+    let trimmed = input.trim();
+    if trimmed.is_empty() {
+        return Err((ErrorKind::PathRequired, "An executable path is required."));
+    }
+    if trimmed.contains('\0') {
+        return Err(not_executable(
+            "The executable path contains a null character.",
+        ));
+    }
+    let path = std::path::Path::new(trimmed);
+    if !path.is_absolute() {
+        return Err(not_executable(
+            "The executable path must be fully qualified.",
+        ));
+    }
+    let unresolvable = || not_executable("The executable path could not be resolved.");
+    let absolute = std::path::absolute(path).map_err(|_| unresolvable())?;
+    let ends_with_separator = absolute
+        .as_os_str()
+        .to_string_lossy()
+        .ends_with(['\\', '/']);
+    let is_exe = !ends_with_separator
+        && absolute
+            .extension()
+            .is_some_and(|extension| extension.eq_ignore_ascii_case("exe"));
+    if !is_exe {
+        return Err(not_executable(
+            "A profile executable must have an .exe extension.",
+        ));
+    }
+    let text = absolute
+        .into_os_string()
+        .into_string()
+        .map_err(|_| unresolvable())?;
+    if text.chars().count() > MAX_EXECUTABLE_PATH_CHARS {
+        return Err((
+            ErrorKind::PathTooLong,
+            "The executable path cannot exceed 1024 characters.",
+        ));
+    }
+    Ok(text)
+}
+
+/// Whether two normalised paths name the same executable (equal lowercase
+/// forms).
+fn same_executable(a: &str, b: &str) -> bool {
+    a == b || a.to_lowercase() == b.to_lowercase()
+}
+
 impl State {
     fn now(&self) -> OffsetDateTime {
         BASE_TIME + Duration::from_millis(self.clock_ms)
@@ -392,11 +613,20 @@ impl State {
 
     fn selected_index(&self) -> Option<usize> {
         match self.manual {
-            None => self.wheels.iter().position(|w| {
-                w.info.device_id.is_some()
-                    && w.info.is_ready
-                    && w.info.identity_status == WheelIdentityStatus::Confirmed
-            }),
+            // Automatic: the only connected wheel; with several connected
+            // the user has to choose one.
+            None => {
+                let mut connected = self
+                    .wheels
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, w)| w.info.device_id.is_some())
+                    .map(|(index, _)| index);
+                match (connected.next(), connected.next()) {
+                    (Some(only), None) => Some(only),
+                    _ => None,
+                }
+            }
             Some(manual) => self
                 .wheels
                 .iter()
@@ -408,14 +638,7 @@ impl State {
         self.wheels
             .iter_mut()
             .find(|w| w.info.configuration_id == id)
-            .ok_or_else(|| {
-                broker_error(
-                    ResultCode::NotFound,
-                    ErrorKind::WheelNotFound,
-                    "wheelConfigurationId",
-                    "unknown wheel configuration",
-                )
-            })
+            .ok_or_else(|| rejection(wheel_not_found_issue()))
     }
 
     fn overview(&mut self) -> Overview {
@@ -431,7 +654,7 @@ impl State {
             (Some(w), Some(s)) => w
                 .profiles
                 .iter()
-                .find(|p| p.executable_path.eq_ignore_ascii_case(&s.executable)),
+                .find(|p| same_executable(&p.executable_path, &s.executable)),
             _ => None,
         };
         let mut overview = Overview {
@@ -483,58 +706,45 @@ impl State {
         overview
     }
 
-    /// Exactly the checks UpsertProfile runs.
-    fn validate(&self, r: &UpsertProfileRequest) -> ClientResult<Vec<ValidationIssue>> {
+    /// Exactly the checks UpsertProfile runs, every problem in the store's
+    /// order: the wheel, name, executable path, product name, publisher,
+    /// settings, then the profile ID, a duplicate executable and the profile
+    /// limit. The checked fields come with an empty report.
+    fn validate(&self, r: &UpsertProfileRequest) -> (Vec<ValidationIssue>, Option<ProfileFields>) {
+        let mut issues = Vec::new();
         let wheel = self
             .wheels
             .iter()
-            .find(|w| w.info.configuration_id == r.wheel_configuration_id)
-            .ok_or_else(|| {
-                broker_error(
-                    ResultCode::NotFound,
-                    ErrorKind::WheelNotFound,
-                    "wheelConfigurationId",
-                    "unknown wheel configuration",
-                )
-            })?;
-        let mut issues = Vec::new();
-        let name = r.name.trim();
-        if name.is_empty() {
+            .find(|w| w.info.configuration_id == r.wheel_configuration_id);
+        if wheel.is_none() {
+            issues.push(wheel_not_found_issue());
+        }
+        let checked = check_profile_fields(
+            wheel.map(|w| w.info.model),
+            &r.name,
+            &r.executable_path,
+            &r.product_name,
+            &r.publisher,
+            &r.settings,
+            &mut issues,
+        );
+        let Some(wheel) = wheel else {
+            return (issues, None);
+        };
+        let id = requested_id(r);
+        if let Some(id) = id
+            && !wheel.profiles.iter().any(|p| p.id == id)
+        {
             issues.push(issue(
-                "name",
-                ErrorKind::NameRequired,
-                "A profile name is required.",
-            ));
-        } else if name.encode_utf16().count() > 128 {
-            issues.push(issue(
-                "name",
-                ErrorKind::TextTooLong,
-                "Text cannot exceed 128 characters.",
+                "id",
+                ErrorKind::ProfileNotFound,
+                "The profile does not exist.",
             ));
         }
-        let exe = r.executable_path.trim();
-        if exe.is_empty() {
-            issues.push(issue(
-                "executablePath",
-                ErrorKind::PathRequired,
-                "An executable is required.",
-            ));
-        } else if !exe.to_ascii_lowercase().ends_with(".exe") {
-            issues.push(issue(
-                "executablePath",
-                ErrorKind::PathNotExecutable,
-                "A profile executable must have an .exe extension.",
-            ));
-        } else if exe.encode_utf16().count() > 1024 {
-            issues.push(issue(
-                "executablePath",
-                ErrorKind::PathTooLong,
-                "Text cannot exceed 1024 characters.",
-            ));
-        } else if wheel
-            .profiles
-            .iter()
-            .any(|p| Some(p.id) != r.id && p.executable_path.eq_ignore_ascii_case(exe))
+        if let Some(checked) = &checked
+            && wheel.profiles.iter().any(|p| {
+                Some(p.id) != id && same_executable(&checked.executable_path, &p.executable_path)
+            })
         {
             issues.push(issue(
                 "executablePath",
@@ -542,60 +752,40 @@ impl State {
                 "A profile already exists for this executable.",
             ));
         }
-        for (field, text) in [
-            ("productName", &r.product_name),
-            ("publisher", &r.publisher),
-        ] {
-            if text.trim().encode_utf16().count() > 256 {
-                issues.push(issue(
-                    field,
-                    ErrorKind::TextTooLong,
-                    "Text cannot exceed 256 characters.",
-                ));
-            }
-        }
-        if let Err(e) = validate_tuning(&r.settings, catalog::definition(wheel.info.model)) {
-            let field = if e.error_kind() == ErrorKind::RangeUnsupported {
-                "settings.rangeDegrees"
-            } else {
-                "settings"
-            };
-            issues.push(issue(field, e.error_kind(), &e.to_string()));
-        }
-        match r.id {
-            Some(id) if !wheel.profiles.iter().any(|p| p.id == id) => issues.push(issue(
-                "id",
-                ErrorKind::ProfileNotFound,
-                "The profile does not exist.",
-            )),
-            None if wheel.profiles.len() >= 256 => issues.push(issue(
-                "id",
+        if id.is_none() && wheel.profiles.len() >= MAX_PROFILES_PER_WHEEL {
+            issues.push(issue(
+                "",
                 ErrorKind::ProfileLimit,
                 "The wheel profile limit has been reached.",
-            )),
-            _ => {}
+            ));
         }
-        Ok(issues)
+        if issues.is_empty() {
+            (issues, checked)
+        } else {
+            (issues, None)
+        }
     }
 
     fn upsert(&mut self, r: &UpsertProfileRequest) -> ClientResult<GameProfileInfo> {
-        let issues = self.validate(r)?;
-        if let Some(first) = issues.first() {
-            let code = match first.kind {
-                ErrorKind::DuplicateExecutable => ResultCode::Conflict,
-                ErrorKind::ProfileNotFound => ResultCode::NotFound,
-                _ => ResultCode::InvalidArgument,
-            };
-            return Err(broker_error(code, first.kind, &first.field, &first.message));
-        }
+        let (issues, checked) = self.validate(r);
+        let checked = match (issues.into_iter().next(), checked) {
+            (Some(first), _) => return Err(rejection(first)),
+            (None, Some(checked)) => checked,
+            (None, None) => {
+                return Err(rejection(issue(
+                    "",
+                    ErrorKind::Internal,
+                    "validation produced no result",
+                )));
+            }
+        };
         let now = self.now();
         let new_id = self.uuid();
         let wheel = self.wheel_mut(r.wheel_configuration_id)?;
-        let profile = match r
-            .id
-            .and_then(|id| wheel.profiles.iter_mut().find(|p| p.id == id))
-        {
-            Some(p) => p,
+        let existing =
+            requested_id(r).and_then(|id| wheel.profiles.iter().position(|p| p.id == id));
+        let profile = match existing {
+            Some(index) => &mut wheel.profiles[index],
             None => {
                 wheel.profiles.push(GameProfileInfo {
                     id: new_id,
@@ -613,141 +803,155 @@ impl State {
                 &mut wheel.profiles[last]
             }
         };
-        profile.name = r.name.trim().to_owned();
-        profile.executable_path = r.executable_path.trim().to_owned();
-        profile.product_name = r.product_name.trim().to_owned();
-        profile.publisher = r.publisher.trim().to_owned();
-        profile.settings = r.settings;
-        profile.updated_at = now;
+        checked.apply(profile, r.settings, now);
         Ok(profile.clone())
     }
 
+    /// The store's import: document-level checks fail the call (unknown
+    /// wheel, schema, model, size); every entry is checked like an upsert, in
+    /// document order; all or nothing.
     fn import(&mut self, r: &ImportRequest) -> ClientResult<ImportSummary> {
-        let doc = &r.document;
-        if doc.schema_version != ProfileExportDocument::SCHEMA_VERSION {
-            return Err(broker_error(
-                ResultCode::InvalidArgument,
-                ErrorKind::ImportSchemaUnsupported,
-                "document.schemaVersion",
-                "unsupported export schema",
-            ));
-        }
-        if doc.profiles.len() > 256 {
-            return Err(broker_error(
-                ResultCode::InvalidArgument,
-                ErrorKind::ImportTooLarge,
-                "document.profiles",
-                "too many profiles",
-            ));
-        }
+        let now = self.now();
         let wheel = self
             .wheels
             .iter()
             .find(|w| w.info.configuration_id == r.wheel_configuration_id)
             .cloned()
-            .ok_or_else(|| {
-                broker_error(
-                    ResultCode::NotFound,
-                    ErrorKind::WheelNotFound,
-                    "wheelConfigurationId",
-                    "unknown wheel",
-                )
-            })?;
-        if doc.model != wheel.info.model {
-            return Err(broker_error(
-                ResultCode::InvalidArgument,
-                ErrorKind::ImportModelMismatch,
-                "document.model",
-                "the document was exported for another wheel model",
-            ));
+            .ok_or_else(|| rejection(wheel_not_found_issue()))?;
+        let doc = &r.document;
+        if doc.schema_version != ProfileExportDocument::SCHEMA_VERSION {
+            return Err(rejection(issue(
+                "document.schemaVersion",
+                ErrorKind::ImportSchemaUnsupported,
+                &format!(
+                    "Profile export schema {} is not supported.",
+                    doc.schema_version
+                ),
+            )));
         }
-        let mut entries = Vec::new();
-        let mut seen = HashSet::new();
-        let mut count = wheel.profiles.len();
+        if doc.model != wheel.info.model {
+            return Err(rejection(issue(
+                "document.model",
+                ErrorKind::ImportModelMismatch,
+                "The profiles were exported for a different wheel model.",
+            )));
+        }
+        if doc.profiles.len() > MAX_PROFILES_PER_WHEEL {
+            return Err(rejection(issue(
+                "document.profiles",
+                ErrorKind::ImportTooLarge,
+                &format!("An import can contain at most {MAX_PROFILES_PER_WHEEL} profiles."),
+            )));
+        }
+        let mut entries = Vec::with_capacity(doc.profiles.len());
+        // (entry index, checked fields, existing profile index)
+        let mut accepted: Vec<(usize, ProfileFields, Option<usize>)> = Vec::new();
+        let mut seen: Vec<String> = Vec::new();
+        let mut added = 0;
         for (index, p) in doc.profiles.iter().enumerate() {
-            let path = p.executable_path.trim().to_owned();
+            let reject = |problem: ValidationIssue, path: String| ImportEntry {
+                index: index as u32,
+                name: p.name.clone(),
+                executable_path: path,
+                action: ImportAction::Reject,
+                issue: Some(problem),
+            };
+            let mut issues = Vec::new();
+            let Some(checked) = check_profile_fields(
+                Some(wheel.info.model),
+                &p.name,
+                &p.executable_path,
+                &p.product_name,
+                &p.publisher,
+                &p.settings,
+                &mut issues,
+            ) else {
+                let first = issues.into_iter().next().unwrap_or_else(|| {
+                    issue("", ErrorKind::Unspecified, "The profile is invalid.")
+                });
+                entries.push(reject(first, p.executable_path.clone()));
+                continue;
+            };
+            let path = checked.executable_path.clone();
+            if seen.iter().any(|s| same_executable(s, &path)) {
+                entries.push(reject(
+                    issue(
+                        "executablePath",
+                        ErrorKind::DuplicateExecutable,
+                        "The import contains another profile for this executable.",
+                    ),
+                    path,
+                ));
+                continue;
+            }
+            seen.push(path.clone());
             let existing = wheel
                 .profiles
                 .iter()
-                .find(|e| e.executable_path.eq_ignore_ascii_case(&path));
-            let request = UpsertProfileRequest {
-                wheel_configuration_id: r.wheel_configuration_id,
-                id: if r.conflict == ImportConflictPolicy::Replace {
-                    existing.map(|e| e.id)
-                } else {
-                    None
-                },
-                name: p.name.clone(),
-                executable_path: path.clone(),
-                product_name: p.product_name.clone(),
-                publisher: p.publisher.clone(),
-                settings: p.settings,
-            };
-            let mut problem = if path.is_empty() {
-                Some(issue(
-                    "executablePath",
-                    ErrorKind::PathRequired,
-                    "the entry has no executable path",
-                ))
-            } else if !seen.insert(path.to_ascii_lowercase()) {
-                Some(issue(
-                    "executablePath",
-                    ErrorKind::DuplicateExecutable,
-                    "listed twice in the document",
-                ))
-            } else {
-                self.validate(&request)?
-                    .into_iter()
-                    .find(|i| existing.is_none() || i.kind != ErrorKind::DuplicateExecutable)
-            };
-            let action = match (&problem, existing, r.conflict) {
-                (Some(_), _, _) => ImportAction::Reject,
-                (None, Some(_), ImportConflictPolicy::Skip) => ImportAction::Skip,
-                (None, Some(_), ImportConflictPolicy::Replace) => ImportAction::Replace,
-                (None, None, _) if count >= 256 => {
-                    problem = Some(issue("id", ErrorKind::ProfileLimit, "profile limit"));
-                    ImportAction::Reject
+                .position(|e| same_executable(&path, &e.executable_path));
+            let action = match (existing, r.conflict) {
+                (Some(_), ImportConflictPolicy::Skip) => ImportAction::Skip,
+                (Some(_), ImportConflictPolicy::Replace) => ImportAction::Replace,
+                (None, _) if wheel.profiles.len() + added >= MAX_PROFILES_PER_WHEEL => {
+                    entries.push(reject(
+                        issue(
+                            "",
+                            ErrorKind::ProfileLimit,
+                            "The wheel profile limit has been reached.",
+                        ),
+                        path,
+                    ));
+                    continue;
                 }
-                (None, None, _) => {
-                    count += 1;
+                (None, _) => {
+                    added += 1;
                     ImportAction::Add
                 }
             };
             entries.push(ImportEntry {
                 index: index as u32,
-                name: p.name.clone(),
+                name: checked.name.clone(),
                 executable_path: path,
                 action,
-                issue: problem,
+                issue: None,
             });
+            if action != ImportAction::Skip {
+                accepted.push((index, checked, existing));
+            }
         }
         let n = |a: ImportAction| entries.iter().filter(|e| e.action == a).count() as u32;
         let rejected = n(ImportAction::Reject);
         let committed = !r.dry_run && rejected == 0;
         if committed {
-            for (entry, p) in entries.iter().zip(&doc.profiles) {
-                if matches!(entry.action, ImportAction::Add | ImportAction::Replace) {
-                    let id = (entry.action == ImportAction::Replace)
-                        .then(|| {
-                            wheel
-                                .profiles
-                                .iter()
-                                .find(|e| {
-                                    e.executable_path
-                                        .eq_ignore_ascii_case(&entry.executable_path)
-                                })
-                                .map(|e| e.id)
-                        })
-                        .flatten();
-                    self.upsert(&UpsertProfileRequest {
-                        wheel_configuration_id: r.wheel_configuration_id,
-                        id,
-                        name: p.name.clone(),
-                        executable_path: entry.executable_path.clone(),
-                        product_name: p.product_name.clone(),
-                        publisher: p.publisher.clone(),
-                        settings: p.settings,
-                    })?;
+            let mut ids = Vec::new();
+            for _ in accepted
+                .iter()
+                .filter(|(_, _, existing)| existing.is_none())
+            {
+                ids.push(self.uuid());
+            }
+            let mut ids = ids.into_iter();
+            let target = self.wheel_mut(r.wheel_configuration_id)?;
+            for (index, checked, existing) in accepted {
+                let settings = doc.profiles[index].settings;
+                match existing {
+                    Some(existing) => checked.apply(&mut target.profiles[existing], settings, now),
+                    None => {
+                        let mut profile = GameProfileInfo {
+                            id: ids.next().unwrap_or_default(),
+                            wheel_configuration_id: r.wheel_configuration_id,
+                            name: String::new(),
+                            executable_path: String::new(),
+                            product_name: String::new(),
+                            publisher: String::new(),
+                            settings,
+                            created_at: now,
+                            updated_at: now,
+                            last_used_at: None,
+                        };
+                        checked.apply(&mut profile, settings, now);
+                        target.profiles.push(profile);
+                    }
                 }
             }
         }
@@ -900,6 +1104,11 @@ impl FakeClient {
         self.conn
     }
 
+    /// The broker this client is connected to.
+    pub fn broker(&self) -> &FakeBroker {
+        &self.broker
+    }
+
     fn call<T>(
         &mut self,
         call: Call,
@@ -994,7 +1203,7 @@ impl ControlApi for FakeClient {
     ) -> ClientResult<ValidationReport> {
         self.call(Call::ValidateProfile, |s, _| {
             Ok(ValidationReport {
-                issues: s.validate(request)?,
+                issues: s.validate(request).0,
             })
         })
     }
@@ -1009,12 +1218,11 @@ impl ControlApi for FakeClient {
             let before = w.profiles.len();
             w.profiles.retain(|p| p.id != request.profile_id);
             if w.profiles.len() == before {
-                return Err(broker_error(
-                    ResultCode::NotFound,
-                    ErrorKind::ProfileNotFound,
+                return Err(rejection(issue(
                     "profileId",
-                    "no such profile",
-                ));
+                    ErrorKind::ProfileNotFound,
+                    "The profile does not exist.",
+                )));
             }
             Ok(())
         })
@@ -1302,7 +1510,7 @@ impl ControlApi for NoBroker {
     }
 }
 
-/// Realistic demo records (previously E1's mock data).
+/// Realistic demo records: wheels, profiles, recent applications, events.
 pub mod demo {
     use super::*;
 
@@ -1713,7 +1921,7 @@ mod tests {
         assert_eq!(second.provider_session_count, 1);
         assert!(
             second.wheels[0].is_selected,
-            "automatic selection picks the ready DFGT"
+            "automatic selection picks the only connected wheel, the DFGT"
         );
     }
 
@@ -1810,6 +2018,161 @@ mod tests {
             kind(c.import_profiles(&r).unwrap_err()),
             ErrorKind::ImportModelMismatch
         );
+    }
+
+    fn fields(report: &ValidationReport) -> Vec<(&str, ErrorKind)> {
+        report
+            .issues
+            .iter()
+            .map(|i| (i.field.as_str(), i.kind))
+            .collect()
+    }
+
+    #[test]
+    fn profile_checks_follow_the_store() {
+        let fake = FakeBroker::demo();
+        let mut c = fake.connect();
+        // Names count characters, not UTF-16 units.
+        let wide = "🚗".repeat(128);
+        assert!(
+            c.validate_profile(&request(&wide, r"C:\wide.exe"))
+                .unwrap()
+                .issues
+                .is_empty()
+        );
+        // An unknown wheel is an issue, reported with the field issues.
+        let mut unknown = request("", r"C:\x.exe");
+        unknown.wheel_configuration_id = ConfigurationId(Uuid::from_u128(99));
+        let report = c.validate_profile(&unknown).unwrap();
+        assert_eq!(
+            fields(&report),
+            [
+                ("wheelConfigurationId", ErrorKind::WheelNotFound),
+                ("name", ErrorKind::NameRequired),
+            ]
+        );
+        // Paths must be fully qualified; they are stored normalised, and a
+        // duplicate is any path with the same lowercase form, reported after
+        // the profile ID.
+        let report = c.validate_profile(&request("A", "game.exe")).unwrap();
+        assert_eq!(
+            report.issues[0].message,
+            "The executable path must be fully qualified."
+        );
+        let saved = c
+            .upsert_profile(&request("  Kůň  ", r" C:/Hry/x/../Kůň.exe "))
+            .unwrap();
+        assert_eq!(
+            (saved.name.as_str(), saved.executable_path.as_str()),
+            ("Kůň", r"C:\Hry\Kůň.exe")
+        );
+        let mut dup = request("B", r"C:\HRY\KŮŇ.EXE");
+        dup.id = Some(Uuid::from_u128(77));
+        assert_eq!(
+            fields(&c.validate_profile(&dup).unwrap()),
+            [
+                ("id", ErrorKind::ProfileNotFound),
+                ("executablePath", ErrorKind::DuplicateExecutable),
+            ]
+        );
+        // Each bad percentage under its own path, after the range.
+        let mut settings = request("C", r"C:\c.exe");
+        settings.settings.range_degrees = 12;
+        settings.settings.spring_percent = 101;
+        settings.settings.soft_stop_percent = -1;
+        assert_eq!(
+            fields(&c.validate_profile(&settings).unwrap()),
+            [
+                ("settings.rangeDegrees", ErrorKind::RangeUnsupported),
+                ("settings.springPercent", ErrorKind::PercentOutOfRange),
+                ("settings.softStopPercent", ErrorKind::PercentOutOfRange),
+            ]
+        );
+        // A nil ID is a new profile.
+        let mut nil = request("D", r"C:\d.exe");
+        nil.id = Some(Uuid::nil());
+        assert_ne!(c.upsert_profile(&nil).unwrap().id, Uuid::nil());
+    }
+
+    #[test]
+    fn the_profile_limit_is_a_conflict_without_a_field() {
+        let template = demo::profiles(demo::DFGT_CONFIG, 900)[0].clone();
+        let fake = FakeBroker::with_wheels(vec![FakeWheel {
+            info: demo::dfgt(true),
+            default: demo::default_tuning(WheelModel::DrivingForceGT),
+            profiles: (0..MAX_PROFILES_PER_WHEEL as u128)
+                .map(|i| GameProfileInfo {
+                    id: Uuid::from_u128(i + 1),
+                    executable_path: format!(r"C:\Games\g{i}.exe"),
+                    ..template.clone()
+                })
+                .collect(),
+        }]);
+        let mut c = fake.connect();
+        let error = c
+            .upsert_profile(&request("New", r"C:\new.exe"))
+            .unwrap_err();
+        assert_eq!(
+            error,
+            ClientError::Broker {
+                code: ResultCode::Conflict,
+                kind: ErrorKind::ProfileLimit,
+                field: None,
+                message: "The wheel profile limit has been reached.".into(),
+            }
+        );
+    }
+
+    #[test]
+    fn import_checks_the_wheel_first_and_reports_normalised_entries() {
+        let fake = FakeBroker::demo();
+        let mut c = fake.connect();
+        let mut document = demo::import_document(WheelModel::DrivingForceGT);
+        document.schema_version += 1;
+        let mut r = ImportRequest {
+            wheel_configuration_id: ConfigurationId(Uuid::from_u128(99)),
+            document,
+            conflict: ImportConflictPolicy::Skip,
+            dry_run: true,
+        };
+        assert_eq!(
+            kind(c.import_profiles(&r).unwrap_err()),
+            ErrorKind::WheelNotFound
+        );
+        r.wheel_configuration_id = demo::DFGT_CONFIG;
+        assert_eq!(
+            kind(c.import_profiles(&r).unwrap_err()),
+            ErrorKind::ImportSchemaUnsupported
+        );
+        r.document.schema_version -= 1;
+        r.document.profiles.truncate(1);
+        r.document.profiles[0].name = "  Padded  ".into();
+        r.document.profiles[0].executable_path = r" C:/Games/New/./padded.exe ".into();
+        let summary = c.import_profiles(&r).unwrap();
+        let entry = &summary.entries[0];
+        assert_eq!(
+            (entry.name.as_str(), entry.executable_path.as_str()),
+            ("Padded", r"C:\Games\New\padded.exe")
+        );
+    }
+
+    #[test]
+    fn automatic_selection_needs_a_single_connected_wheel() {
+        let wheel = |info| FakeWheel {
+            info,
+            default: WheelTuningSettings::DEFAULT,
+            profiles: Vec::new(),
+        };
+        let fake = FakeBroker::with_wheels(vec![wheel(demo::dfgt(true)), wheel(demo::dfp(true))]);
+        let overview = fake.connect().overview(None).unwrap().unwrap();
+        assert_eq!(overview.active_configuration_id, None);
+        assert_eq!(
+            overview.lifecycle_reason,
+            LifecycleReason::SelectionRequired
+        );
+        fake.disconnect_wheel(demo::DFP_CONFIG);
+        let overview = fake.connect().overview(None).unwrap().unwrap();
+        assert_eq!(overview.active_configuration_id, Some(demo::DFGT_CONFIG));
     }
 
     #[test]

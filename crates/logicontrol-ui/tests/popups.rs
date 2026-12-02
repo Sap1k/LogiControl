@@ -5,97 +5,33 @@
 //! Popups are found through their parent element (the testing backend visits
 //! open popups), so "gone" means the popup really closed.
 
+mod common;
+
 use std::cell::RefCell;
 use std::rc::Rc;
-use std::time::Duration;
 
+use common::headless::{Running, centre, find, key, launch, mouse_click, realize, step, try_find};
 use i_slint_backend_testing::{AccessibleRole, ElementHandle, ElementQuery};
+use logicontrol_ui::MainWindow;
 use logicontrol_ui::prefs::ThemeMode;
-use logicontrol_ui::scenario::{self, Execution, Scenario};
-use logicontrol_ui::{MainWindow, Page, ProfilesState};
-use slint::platform::{Key, PointerEventButton, WindowEvent};
-use slint::{ComponentHandle, LogicalPosition, LogicalSize, Model, SharedString};
+use logicontrol_ui::scenario::Scenario;
+use logicontrol_ui::ui::{Page, ProfilesState};
+use slint::platform::Key;
+use slint::{ComponentHandle, LogicalPosition, Model};
 
 const WIDTH: f32 = 1120.0;
 const HEIGHT: f32 = 2400.0;
 
-fn window() -> (MainWindow, impl Sized) {
-    i_slint_backend_testing::init_no_event_loop();
-    let ui = MainWindow::new().expect("create window");
-    let running = scenario::launch(
-        &ui,
+fn window() -> (MainWindow, Running) {
+    let window = launch(
         Scenario::Ready,
-        logicontrol_ui::present::page_from(Page::Profiles),
+        Page::Profiles,
         ThemeMode::Dark,
-        Execution::Inline,
-    )
-    .expect("launch");
-    ui.window().set_size(LogicalSize::new(WIDTH, HEIGHT));
-    ui.show().expect("show");
-    step(500);
-    (ui, running)
-}
-
-fn step(milliseconds: u64) {
-    i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(milliseconds));
-    slint::platform::update_timers_and_animations();
-}
-
-/// Instantiates lazily created `if`/`for` elements by evaluating geometry.
-fn realize(ui: &MainWindow) {
-    let mut count = 0;
-    for _ in 0..8 {
-        let all = ElementQuery::from_root(ui).match_descendants().find_all();
-        for e in &all {
-            let _ = e.absolute_position();
-            let _ = e.size();
-        }
-        if all.len() == count {
-            break;
-        }
-        count = all.len();
-    }
-}
-
-fn try_find(ui: &MainWindow, label: &str, role: AccessibleRole) -> Option<ElementHandle> {
-    realize(ui);
-    ElementHandle::find_by_accessible_label(ui, label).find(|e| e.accessible_role() == Some(role))
-}
-
-fn find(ui: &MainWindow, label: &str, role: AccessibleRole) -> ElementHandle {
-    try_find(ui, label, role).unwrap_or_else(|| panic!("no {role:?} labelled {label:?}"))
-}
-
-fn click_at(ui: &MainWindow, at: LogicalPosition) {
-    ui.window()
-        .dispatch_event(WindowEvent::PointerMoved { position: at });
-    ui.window().dispatch_event(WindowEvent::PointerPressed {
-        position: at,
-        button: PointerEventButton::Left,
-    });
-    ui.window().dispatch_event(WindowEvent::PointerReleased {
-        position: at,
-        button: PointerEventButton::Left,
-    });
-    step(16);
-}
-
-fn click(ui: &MainWindow, e: &ElementHandle) {
-    let p = e.absolute_position();
-    let s = e.size();
-    click_at(
-        ui,
-        LogicalPosition::new(p.x + s.width / 2.0, p.y + s.height / 2.0),
+        WIDTH,
+        HEIGHT,
     );
-}
-
-fn key(ui: &MainWindow, key: Key) {
-    let text: SharedString = key.into();
-    ui.window()
-        .dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
-    ui.window()
-        .dispatch_event(WindowEvent::KeyReleased { text });
-    step(16);
+    step(500);
+    window
 }
 
 /// Opens the first saved profile in the editor (the overflow menu is
@@ -137,7 +73,7 @@ fn list_origin(control: &ElementHandle) -> LogicalPosition {
 fn click_in_popup(ui: &MainWindow, origin: LogicalPosition, item: &ElementHandle) {
     let p = item.absolute_position();
     let s = item.size();
-    click_at(
+    mouse_click(
         ui,
         LogicalPosition::new(
             origin.x + p.x + s.width / 2.0,
@@ -153,7 +89,7 @@ fn overflow_menu_opens_under_its_button_inside_the_window_and_closes_on_escape()
     let button = find(&ui, "More actions", AccessibleRole::Button);
     assert!(try_find(&ui, DUPLICATE, AccessibleRole::Button).is_none());
 
-    click(&ui, &button);
+    mouse_click(&ui, centre(&button));
     assert_eq!(button.accessible_expanded(), Some(true));
     let duplicate = find(&ui, DUPLICATE, AccessibleRole::Button);
     let delete = find(&ui, DELETE, AccessibleRole::Button);
@@ -177,7 +113,7 @@ fn overflow_menu_opens_under_its_button_inside_the_window_and_closes_on_escape()
     assert_eq!(*deleted.borrow(), 1, "the menu is not under its button");
     assert!(try_find(&ui, DELETE, AccessibleRole::Button).is_none());
 
-    click(&ui, &button);
+    mouse_click(&ui, centre(&button));
     assert!(try_find(&ui, DUPLICATE, AccessibleRole::Button).is_some());
     key(&ui, Key::Escape);
     assert!(try_find(&ui, DUPLICATE, AccessibleRole::Button).is_none());
@@ -199,7 +135,10 @@ fn overflow_menu_works_from_the_keyboard_and_closes_on_selection() {
             .on_duplicate_profile(move || *duplicated.borrow_mut() += 1);
     }
 
-    click(&ui, &find(&ui, "More actions", AccessibleRole::Button));
+    mouse_click(
+        &ui,
+        centre(&find(&ui, "More actions", AccessibleRole::Button)),
+    );
     key(&ui, Key::DownArrow);
     key(&ui, Key::DownArrow);
     key(&ui, Key::Return);
@@ -209,7 +148,7 @@ fn overflow_menu_works_from_the_keyboard_and_closes_on_selection() {
 
     // Pointer selection closes it too.
     let button = find(&ui, "More actions", AccessibleRole::Button);
-    click(&ui, &button);
+    mouse_click(&ui, centre(&button));
     click_in_popup(
         &ui,
         menu_origin(&button),
@@ -223,10 +162,13 @@ fn overflow_menu_works_from_the_keyboard_and_closes_on_selection() {
 fn overflow_menu_closes_on_a_click_outside() {
     let (ui, _running) = window();
     open_first_profile(&ui);
-    click(&ui, &find(&ui, "More actions", AccessibleRole::Button));
+    mouse_click(
+        &ui,
+        centre(&find(&ui, "More actions", AccessibleRole::Button)),
+    );
     assert!(try_find(&ui, DUPLICATE, AccessibleRole::Button).is_some());
     // An empty spot of the page, far from the menu.
-    click_at(&ui, LogicalPosition::new(WIDTH - 40.0, HEIGHT - 40.0));
+    mouse_click(&ui, LogicalPosition::new(WIDTH - 40.0, HEIGHT - 40.0));
     assert!(try_find(&ui, DUPLICATE, AccessibleRole::Button).is_none());
 }
 
@@ -268,7 +210,7 @@ fn choosing_a_wheel_with_the_mouse_leaves_no_focus_outline() {
     assert_eq!(focus_outlines(&ui), 0);
 
     let selector = wheel_selector(&ui);
-    click(&ui, &selector);
+    mouse_click(&ui, centre(&selector));
     let option = find(&ui, other.as_str(), AccessibleRole::ListItem);
     click_in_popup(&ui, list_origin(&selector), &option);
     step(300);
@@ -317,13 +259,13 @@ fn wheel_selector_works_from_the_keyboard_and_closes_on_escape() {
     let names = ui.global::<ProfilesState>().get_wheel_names();
     let selector = wheel_selector(&ui);
 
-    click(&ui, &selector);
+    mouse_click(&ui, centre(&selector));
     assert_eq!(selector.accessible_expanded(), Some(true));
     key(&ui, Key::Escape);
     assert_eq!(selector.accessible_expanded(), Some(false));
     assert!(chosen.borrow().is_empty());
 
-    click(&ui, &selector);
+    mouse_click(&ui, centre(&selector));
     let next = if current + 1 < names.row_count() as i32 {
         key(&ui, Key::DownArrow);
         current + 1

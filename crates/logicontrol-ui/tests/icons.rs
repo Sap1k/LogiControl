@@ -4,45 +4,20 @@
 //! steering wheel; its E804 glyph is a car), drawn at the size the call site
 //! asks for.
 
-use std::time::Duration;
+mod common;
 
+use common::headless::{Running, launch, realize, step};
 use i_slint_backend_testing::{AccessibleRole, ElementHandle, ElementQuery};
+use logicontrol_ui::MainWindow;
 use logicontrol_ui::prefs::ThemeMode;
-use logicontrol_ui::scenario::{self, Execution, Scenario};
-use logicontrol_ui::{MainWindow, Page};
-use slint::{ComponentHandle, LogicalSize};
+use logicontrol_ui::scenario::Scenario;
+use logicontrol_ui::ui::Page;
+use slint::LogicalSize;
 
-fn window(scenario: Scenario, page: Page) -> (MainWindow, impl Sized) {
-    i_slint_backend_testing::init_no_event_loop();
-    let ui = MainWindow::new().expect("create window");
-    let running = scenario::launch(
-        &ui,
-        scenario,
-        logicontrol_ui::present::page_from(page),
-        ThemeMode::Dark,
-        Execution::Inline,
-    )
-    .expect("launch");
-    ui.window().set_size(LogicalSize::new(1120.0, 1600.0));
-    ui.show().expect("show");
-    i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(500));
-    slint::platform::update_timers_and_animations();
-    (ui, running)
-}
-
-fn realize(ui: &MainWindow) {
-    let mut count = 0;
-    for _ in 0..8 {
-        let all = ElementQuery::from_root(ui).match_descendants().find_all();
-        for e in &all {
-            let _ = e.absolute_position();
-            let _ = e.size();
-        }
-        if all.len() == count {
-            break;
-        }
-        count = all.len();
-    }
+fn window(scenario: Scenario, page: Page) -> (MainWindow, Running) {
+    let window = launch(scenario, page, ThemeMode::Dark, 1120.0, 1600.0);
+    step(500);
+    window
 }
 
 fn wheel_icons(ui: &MainWindow) -> Vec<ElementHandle> {

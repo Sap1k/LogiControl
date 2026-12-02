@@ -1,61 +1,32 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! Headless UI tests for the E3 wiring: window deactivation through the real
-//! window-event path, the provider card in each state, the Settings
-//! additions and the soft-stop note. Slint testing backend, in-memory
-//! broker, no window, no hardware, no registry.
+//! Headless UI tests for the host wiring: window deactivation through the
+//! real window-event path, the provider card in each state, the provider and
+//! soft-stop settings and the soft-stop note. Slint testing backend,
+//! in-memory broker, no window, no hardware, no registry.
 
-use i_slint_backend_testing::{AccessibleRole, ElementHandle, ElementQuery};
-use logicontrol_ui::app::App;
-use logicontrol_ui::fake::FakeBroker;
+mod common;
+
+use common::headless::{Running, launch, realize, step, try_find};
+use i_slint_backend_testing::{AccessibleRole, ElementQuery};
 use logicontrol_ui::host::window::{WindowTracker, handle_event};
 use logicontrol_ui::prefs::ThemeMode;
 use logicontrol_ui::reduce::UiEvent;
-use logicontrol_ui::scenario::{self, Execution, Scenario};
+use logicontrol_ui::scenario::Scenario;
 use logicontrol_ui::state::HoldDirection;
-use logicontrol_ui::{MainWindow, Page, ProviderState, ProviderStatus, strings};
+use logicontrol_ui::ui::{Page, ProviderState, ProviderStatus};
+use logicontrol_ui::{MainWindow, strings};
+use slint::ComponentHandle;
 use slint::winit_030::winit::event::WindowEvent;
-use slint::{ComponentHandle, LogicalSize};
 
-fn window(scenario: Scenario, page: Page) -> (MainWindow, (App, FakeBroker)) {
-    thread_local!(static INIT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) });
-    if !INIT.with(|i| i.replace(true)) {
-        i_slint_backend_testing::init_no_event_loop();
-    }
-    let ui = MainWindow::new().expect("create window");
-    let running = scenario::launch(
-        &ui,
-        scenario,
-        logicontrol_ui::present::page_from(page),
-        ThemeMode::Light,
-        Execution::Inline,
-    )
-    .expect("launch");
-    ui.window().set_size(LogicalSize::new(1120.0, 2400.0));
-    ui.show().expect("show");
-    i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(50));
-    slint::platform::update_timers_and_animations();
-    (ui, running)
-}
-
-fn realize(ui: &MainWindow) {
-    let mut count = 0;
-    for _ in 0..8 {
-        let all = ElementQuery::from_root(ui).match_descendants().find_all();
-        for e in &all {
-            let _ = e.absolute_position();
-            let _ = e.size();
-        }
-        if all.len() == count {
-            break;
-        }
-        count = all.len();
-    }
+fn window(scenario: Scenario, page: Page) -> (MainWindow, Running) {
+    let window = launch(scenario, page, ThemeMode::Light, 1120.0, 2400.0);
+    step(50);
+    window
 }
 
 fn has(ui: &MainWindow, label: &str, role: AccessibleRole) -> bool {
-    realize(ui);
-    ElementHandle::find_by_accessible_label(ui, label).any(|e| e.accessible_role() == Some(role))
+    try_find(ui, label, role).is_some()
 }
 
 fn text_containing(ui: &MainWindow, needle: &str) -> bool {

@@ -13,6 +13,10 @@ publish.workspace = true
 name = "logicontrol_ui"
 path = "src/lib.rs"
 
+[features]
+# The deterministic reducer driver (`harness`) for tests.
+testing = []
+
 [[bin]]
 name = "logicontrol-ui"
 path = "src/main.rs"
@@ -24,6 +28,17 @@ logicontrol-client = { workspace = true }
 logicontrol-ipc = { workspace = true }
 # Read-only provider status, in process.
 logicontrol-setup = { workspace = true }
+# Command-line parsing (derive).
+clap = { workspace = true, features = [
+    "std",
+    "derive",
+    "help",
+    "usage",
+    "error-context",
+    "suggestions",
+    "string",
+    "wrap_help",
+] }
 # `system-tray`: Slint's own SystemTrayIcon (Shell_NotifyIconW on Windows).
 # `unstable-winit-030`: window activation, move and resize events
 # (`WinitWindowAccessor::on_winit_window_event`); Slint 1.19 has no stable
@@ -65,6 +80,8 @@ slint-build = { workspace = true }
 embed-resource = { workspace = true }
 
 [dev-dependencies]
+# This crate's own test support (`harness`) for the integration tests.
+logicontrol-ui = { path = ".", features = ["testing"] }
 i-slint-backend-testing = { workspace = true }
 logicontrol-ipc = { workspace = true, features = ["testing"] }
 # The real broker service in process, with fake HID (integration tests only).

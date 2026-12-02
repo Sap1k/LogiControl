@@ -24,12 +24,16 @@ use std::sync::mpsc;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
+use logicontrol_ipc::InstanceName;
 use slint::ComponentHandle;
 
 use crate::MainWindow;
 use crate::app::HostHandler;
 use crate::prefs::Preferences;
-use crate::reduce::{Effect, HostEvent, UiEvent};
+use crate::provider::{ProviderInfo, SetupOutcome};
+use crate::reduce::{Effect, HostEvent, PickOutcome, UiEvent};
+use crate::state::LaunchFailure;
+use crate::strings;
 use crate::worker::Sink;
 
 use broker::{BrokerChild, BrokerSystem, LaunchOutcome, StopOutcome};
@@ -44,7 +48,7 @@ pub struct HostConfig {
     /// The user's temp folder (setup result files).
     pub temp_dir: PathBuf,
     /// IPC instance (`LOGICONTROL_IPC_INSTANCE`), `None` = production.
-    pub instance: Option<String>,
+    pub instance: Option<InstanceName>,
     /// Pass `--fake-hid` to a launched broker.
     pub fake_hid: bool,
     /// `LOGICONTROL_BROKER_PATH`, read once.
@@ -144,32 +148,47 @@ impl RealHost {
     pub fn read_sign_in(&self) {
         let signin = Arc::clone(&self.signin);
         let sink = self.sink.clone();
-        background("signin", move || {
-            let result = signin
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .is_enabled();
-            sink(UiEvent::LaunchAtSignInResult {
-                enabled: result.as_ref().is_ok_and(|on| *on),
+        let reporter = sink.clone();
+        let failed = background(
+            "signin",
+            move || {
+                let result = signin
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .is_enabled();
+                reporter(UiEvent::LaunchAtSignInResult {
+                    enabled: result.as_ref().is_ok_and(|on| *on),
+                    error: None,
+                });
+            },
+            // Reported like a failed read.
+            |_| UiEvent::LaunchAtSignInResult {
+                enabled: false,
                 error: None,
-            });
-        });
+            },
+        );
+        if let Some(event) = failed {
+            sink(event);
+        }
     }
 
     fn owner(&self) -> files::Owner {
         files::Owner(self.ui.upgrade().and_then(|ui| window::hwnd(&ui)))
     }
 
-    fn launch(&self, soft_stop: bool) {
+    fn launch(&self, soft_stop: bool) -> Option<UiEvent> {
         let system = Arc::clone(&self.system);
         let child_slot = Arc::clone(&self.child);
         let sink = self.sink.clone();
-        let config = Arc::clone(&self.config);
-        background("broker-launch", move || {
-            let candidates =
-                broker::broker_candidates(config.broker_override.clone(), &config.exe_dir);
-            let args = broker::broker_args(config.fake_hid, soft_stop, config.instance.as_deref());
-            match broker::launch(&*system, &candidates, &args, broker::LAUNCH_TIMEOUT) {
+        let config = &self.config;
+        let candidates = broker::broker_candidates(config.broker_override.clone(), &config.exe_dir);
+        let args = broker::broker_args(config.fake_hid, soft_stop, config.instance.as_ref());
+        let first = candidates
+            .first()
+            .map(|path| path.display().to_string())
+            .unwrap_or_default();
+        let work =
+            move || match broker::launch(&*system, &candidates, &args, broker::LAUNCH_TIMEOUT) {
                 LaunchOutcome::Attached => {
                     sink(UiEvent::Host(HostEvent::BrokerStarted {
                         started_by_us: false,
@@ -186,11 +205,17 @@ impl RealHost {
                 LaunchOutcome::Failed(failure) => {
                     sink(UiEvent::Host(HostEvent::BrokerLaunchFailed(failure)));
                 }
-            }
-        });
+            };
+        background("broker-launch", work, |error| {
+            UiEvent::Host(HostEvent::BrokerLaunchFailed(LaunchFailure {
+                executable_path: first,
+                exit_code: None,
+                error: strings::broker_spawn_failed(&error),
+            }))
+        })
     }
 
-    fn stop(&self) {
+    fn stop(&self) -> Option<UiEvent> {
         let system = Arc::clone(&self.system);
         let child = self
             .child
@@ -198,19 +223,20 @@ impl RealHost {
             .unwrap_or_else(PoisonError::into_inner)
             .clone();
         let sink = self.sink.clone();
-        background("broker-stop", move || {
-            match broker::stop(&*system, child.as_ref(), broker::STOP_TIMEOUT) {
-                // Our own broker's exit is reported by its watcher.
-                StopOutcome::Exited(code) if child.is_none() => {
-                    sink(UiEvent::Host(HostEvent::BrokerExited { exit_code: code }));
-                }
-                StopOutcome::Exited(_) => {}
-                StopOutcome::Forced => sink(UiEvent::Host(HostEvent::BrokerStopForced)),
-                StopOutcome::Failed(detail) => {
-                    sink(UiEvent::Host(HostEvent::BrokerStopFailed(detail)));
-                }
+        let work = move || match broker::stop(&*system, child.as_ref(), broker::STOP_TIMEOUT) {
+            // Our own broker's exit is reported by its watcher.
+            StopOutcome::Exited(code) if child.is_none() => {
+                sink(UiEvent::Host(HostEvent::BrokerExited { exit_code: code }));
             }
-        });
+            StopOutcome::Exited(_) => {}
+            StopOutcome::Forced => sink(UiEvent::Host(HostEvent::BrokerStopForced)),
+            StopOutcome::Failed(detail) => {
+                sink(UiEvent::Host(HostEvent::BrokerStopFailed(detail)));
+            }
+        };
+        background("broker-stop", work, |error| {
+            UiEvent::Host(HostEvent::BrokerStopFailed(error))
+        })
     }
 
     fn exit(&self, stop_broker: bool) {
@@ -225,7 +251,7 @@ impl RealHost {
             .clone();
         let store = self.config.prefs.clone();
         let prefs = self.last_prefs.clone();
-        background("exit", move || {
+        let finish = move || {
             let _ = store.save(&prefs);
             if stop_broker {
                 // Bounded: Shutdown, wait, and kill only a broker we started.
@@ -234,7 +260,12 @@ impl RealHost {
             let _ = slint::invoke_from_event_loop(|| {
                 let _ = slint::quit_event_loop();
             });
-        });
+        };
+        // Without a thread the same bounded work runs here (the window is
+        // hidden already), so Exit always ends the process.
+        if spawn("exit", finish.clone()).is_err() {
+            finish();
+        }
     }
 
     fn show_window(&self, out: &mut Vec<UiEvent>) {
@@ -256,9 +287,10 @@ impl RealHost {
     }
 }
 
-/// Watches a broker we started and reports its exit.
+/// Watches a broker we started and reports its exit. Without a watcher
+/// thread the exit is still noticed: the next overview poll finds no broker.
 fn watch(child: Arc<dyn BrokerChild>, slot: ChildSlot, sink: Sink) {
-    background("broker-watch", move || {
+    let _ = spawn("broker-watch", move || {
         let code = loop {
             match child.wait_timeout(Duration::from_secs(3600)) {
                 Ok(Some(code)) => break Some(code),
@@ -275,22 +307,42 @@ fn watch(child: Arc<dyn BrokerChild>, slot: ChildSlot, sink: Sink) {
     });
 }
 
-fn background(name: &str, work: impl FnOnce() + Send + 'static) {
-    let _ = std::thread::Builder::new()
+/// Starts `work` on a new thread named `logicontrol-ui-<name>`.
+fn spawn(name: &str, work: impl FnOnce() + Send + 'static) -> std::io::Result<()> {
+    std::thread::Builder::new()
         .name(format!("logicontrol-ui-{name}"))
-        .spawn(work);
+        .spawn(work)
+        .map(drop)
+}
+
+/// Starts `work`, which reports its outcome as an event, on a new thread. If
+/// the thread cannot start, returns the event `failed` builds from the
+/// error: what the work reports when it fails, so the reducer never waits
+/// for a completion that cannot come.
+fn background(
+    name: &str,
+    work: impl FnOnce() + Send + 'static,
+    failed: impl FnOnce(String) -> UiEvent,
+) -> Option<UiEvent> {
+    spawn(name, work)
+        .err()
+        .map(|error| failed(error.to_string()))
 }
 
 impl HostHandler for RealHost {
     fn handle(&mut self, effect: Effect, out: &mut Vec<UiEvent>) {
-        match effect {
+        let failed = match effect {
             Effect::PickFile { token, kind } => {
                 let owner = self.owner();
                 let sink = self.sink.clone();
-                background("pick", move || {
+                let work = move || {
                     let outcome = files::pick(owner, kind);
                     sink(UiEvent::FilePicked { token, outcome });
-                });
+                };
+                background("pick", work, |error| UiEvent::FilePicked {
+                    token,
+                    outcome: PickOutcome::Failed(error),
+                })
             }
             Effect::SaveFile {
                 token,
@@ -300,7 +352,7 @@ impl HostHandler for RealHost {
             } => {
                 let owner = self.owner();
                 let sink = self.sink.clone();
-                background("save", move || {
+                let work = move || {
                     let outcome = match files::save(owner, kind, &suggested_name, &bytes) {
                         Ok(Some(path)) => Ok(path),
                         // Cancelled: an empty error is ignored by the reducer.
@@ -308,20 +360,26 @@ impl HostHandler for RealHost {
                         Err(error) => Err(error),
                     };
                     sink(UiEvent::FileSaved { token, outcome });
-                });
+                };
+                background("save", work, |error| UiEvent::FileSaved {
+                    token,
+                    outcome: Err(error),
+                })
             }
             Effect::CopyToClipboard(text) => {
                 let _ = shell::copy_text(&text);
+                None
             }
             Effect::OpenUrl(url) => {
                 let _ = shell::open_url(&url);
+                None
             }
             Effect::LaunchBroker { soft_stop } => self.launch(soft_stop),
             Effect::StopBroker => self.stop(),
             Effect::SetLaunchAtSignIn(enabled) => {
                 let signin = Arc::clone(&self.signin);
                 let sink = self.sink.clone();
-                background("signin", move || {
+                let work = move || {
                     let result = signin
                         .lock()
                         .unwrap_or_else(PoisonError::into_inner)
@@ -333,40 +391,62 @@ impl HostHandler for RealHost {
                         },
                         Err(error) => UiEvent::LaunchAtSignInResult {
                             enabled: !enabled,
-                            error: Some(crate::strings::sign_in_failed(&error.to_string())),
+                            error: Some(strings::sign_in_failed(&error.to_string())),
                         },
                     });
-                });
+                };
+                background("signin", work, |error| UiEvent::LaunchAtSignInResult {
+                    enabled: !enabled,
+                    error: Some(strings::sign_in_failed(&error)),
+                })
             }
             Effect::PersistPreferences(prefs) => {
                 self.last_prefs = prefs.clone();
                 let _ = self.prefs_tx.send(prefs);
+                None
             }
-            Effect::ShowWindow => self.show_window(out),
-            Effect::HideWindow => self.hide_window(),
-            Effect::Exit { stop_broker } => self.exit(stop_broker),
+            Effect::ShowWindow => {
+                self.show_window(out);
+                None
+            }
+            Effect::HideWindow => {
+                self.hide_window();
+                None
+            }
+            Effect::Exit { stop_broker } => {
+                self.exit(stop_broker);
+                None
+            }
             Effect::ReadProviderStatus => {
                 let reader = Arc::clone(&self.status);
                 let sink = self.sink.clone();
-                background("provider-status", move || {
-                    sink(UiEvent::ProviderStatusRead(reader.read()));
-                });
+                let work = move || sink(UiEvent::ProviderStatusRead(reader.read()));
+                background("provider-status", work, |error| {
+                    UiEvent::ProviderStatusRead(ProviderInfo::unknown(
+                        strings::PROVIDER_STATUS_UNREAD,
+                        error,
+                    ))
+                })
             }
             Effect::RunSetup(action) => {
                 let runner = Arc::clone(&self.runner);
                 let config = Arc::clone(&self.config);
                 let sink = self.sink.clone();
-                background("setup", move || {
+                let work = move || {
                     let outcome =
                         setup::run_setup(&*runner, &config.exe_dir, &config.temp_dir, action);
                     sink(UiEvent::SetupFinished(outcome));
-                });
+                };
+                background("setup", work, |error| {
+                    UiEvent::SetupFinished(SetupOutcome::LaunchFailed(error))
+                })
             }
             // Requests and timers are executed by the app, never here.
             Effect::Request { .. }
             | Effect::Safety { .. }
-            | Effect::StartTimer { .. }
-            | Effect::StopTimer(_) => {}
-        }
+            | Effect::StartTimer(_)
+            | Effect::StopTimer(_) => None,
+        };
+        out.extend(failed);
     }
 }

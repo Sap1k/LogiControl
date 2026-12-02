@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! The control panel's state: plain data, no Slint types, no I/O.
+//! The control panel's state: plain data, no Slint types, no I/O. The enums
+//! that have a generated Slint twin convert to and from it with `From`.
 //!
 //! Only [`crate::reduce::reduce`] changes it. [`crate::present`] turns it into
 //! the values of the Slint globals.
@@ -21,6 +22,7 @@ use uuid::Uuid;
 use crate::input::Observations;
 use crate::prefs::Preferences;
 use crate::provider::{ChangeGroup, ProviderInfo, SetupAction, SetupOutcome};
+use crate::{mirror_enum, ui};
 
 /// Identifies one request sent to a worker. Unique for the lifetime of the
 /// state; a completion whose ID is no longer pending is stale and dropped.
@@ -46,6 +48,12 @@ pub enum Page {
     Settings,
 }
 
+mirror_enum!(
+    Page,
+    ui::Page,
+    [Overview, Wheel, Profiles, InputTest, Diagnostics, Settings]
+);
+
 #[derive(Copy, Clone, Eq, PartialEq, Hash, Debug)]
 pub enum MessageKind {
     Info,
@@ -54,11 +62,19 @@ pub enum MessageKind {
     Error,
 }
 
+mirror_enum!(
+    MessageKind,
+    ui::MessageKind,
+    [Info, Success, Warning, Error]
+);
+
 #[derive(Copy, Clone, Eq, PartialEq, Hash, Debug)]
 pub enum TuningTarget {
     WheelDefault,
     Profile,
 }
+
+mirror_enum!(TuningTarget, ui::TuningTarget, [WheelDefault, Profile]);
 
 #[derive(Copy, Clone, Eq, PartialEq, Hash, Debug)]
 pub enum TuningField {
@@ -72,12 +88,29 @@ pub enum TuningField {
     FrictionPercent,
 }
 
+mirror_enum!(
+    TuningField,
+    ui::TuningField,
+    [
+        RangeDegrees,
+        MasterPercent,
+        IdleCenteringPercent,
+        SoftStopPercent,
+        PeriodicPercent,
+        SpringPercent,
+        DamperPercent,
+        FrictionPercent,
+    ]
+);
+
 /// Direction of a hold button (the stop direction is never "pressed").
 #[derive(Copy, Clone, Eq, PartialEq, Hash, Debug)]
 pub enum HoldDirection {
     Left,
     Right,
 }
+
+mirror_enum!(HoldDirection, ui::ForceDirection, [Left, Right]);
 
 impl HoldDirection {
     pub const fn wire(self) -> ForceTestDirection {
@@ -95,6 +128,15 @@ pub enum SeverityFilter {
     WarningsAndErrors,
     ErrorsOnly,
 }
+
+mirror_enum!(
+    SeverityFilter,
+    ui::SeverityFilter,
+    [All, WarningsAndErrors, ErrorsOnly]
+);
+
+// The import conflict policy is the protocol's own type.
+mirror_enum!(ImportConflictPolicy, ui::ImportPolicy, [Skip, Replace]);
 
 /// How the control panel relates to the broker.
 #[derive(Clone, Eq, PartialEq, Debug, Default)]
@@ -146,8 +188,6 @@ pub struct HostState {
     pub stopping: bool,
     /// Launch the broker again once the requested stop completes (restart).
     pub restart_after_stop: bool,
-    /// Shown in the stopped state when this build cannot reach a real broker.
-    pub note: Option<String>,
 }
 
 #[derive(Copy, Clone, Eq, PartialEq, Debug)]

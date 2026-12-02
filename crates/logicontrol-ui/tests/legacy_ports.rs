@@ -1,11 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! Ports of `tests/LogiControl.UI.Tests/UiPresentationTests.cs`.
-//!
-//! - `SidebarSelectionMatchesTheVisiblePage` -> `present::tests::page_presentation_round_trips`
-//!   (unit test next to the mapping) and `sidebar_selection_matches_the_visible_page` below.
-//! - `ApplicationSearchMatchesFriendlyMetadataAndExecutableName` -> below.
-//! - `SupportBundleRedactsPathsAndStableIdentifiersByDefault` -> below.
+//! Presentation rules: the sidebar selection follows the visible page (also
+//! `present::tests::page_presentation_round_trips`), application search
+//! matches friendly metadata and the executable name, and the support bundle
+//! redacts paths and stable identifiers by default.
 
 use std::io::{Cursor, Read};
 
@@ -14,7 +12,7 @@ use logicontrol_protocol::LifecycleReason;
 use logicontrol_protocol::control::*;
 use logicontrol_protocol::model::{DeviceLifecycleState, WheelIdentityStatus, WheelModel};
 use logicontrol_ui::bundle::build_support_bundle;
-use logicontrol_ui::present::{matches_search, page, present};
+use logicontrol_ui::present::{matches_search, present};
 use logicontrol_ui::state::{AppState, Page};
 use time::macros::datetime;
 use uuid::Uuid;
@@ -36,7 +34,10 @@ fn sidebar_selection_matches_the_visible_page() {
         };
         let shown = present(&state).app.page;
         for candidate in pages {
-            assert_eq!(page(candidate) == shown, candidate == current);
+            assert_eq!(
+                logicontrol_ui::ui::Page::from(candidate) == shown,
+                candidate == current
+            );
         }
     }
 }

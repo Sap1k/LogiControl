@@ -21,7 +21,7 @@ use std::thread;
 
 use logicontrol_client::{ClientError, ControlApi};
 
-use crate::reduce::{Request, Response, SafetyRequest, UiEvent};
+use crate::reduce::{Effect, Request, Response, SafetyRequest, UiEvent};
 use crate::state::RequestId;
 
 /// Creates the `ControlApi` a worker uses. Called on the worker thread.
@@ -86,6 +86,27 @@ pub fn execute_safety(
     })
 }
 
+/// Runs a request effect at once, on the calling thread: a
+/// [`Effect::Request`] on `main`, a [`Effect::Safety`] request on `safety`.
+/// Returns its completion; `None` for any other effect.
+pub fn run_inline(
+    main: &mut dyn ControlApi,
+    safety: &mut dyn ControlApi,
+    effect: &Effect,
+) -> Option<UiEvent> {
+    match effect {
+        Effect::Request { id, request } => Some(UiEvent::Completed {
+            id: *id,
+            result: execute(main, request),
+        }),
+        Effect::Safety { id, request } => Some(UiEvent::Completed {
+            id: *id,
+            result: execute_safety(safety, request),
+        }),
+        _ => None,
+    }
+}
+
 /// Executes main-worker requests in order on its own thread.
 pub struct RequestWorker {
     sender: mpsc::Sender<(RequestId, Request)>,
@@ -107,8 +128,9 @@ impl RequestWorker {
         Ok(Self { sender })
     }
 
-    /// Queues a request. If the thread is gone the request is answered with
-    /// `Disconnected` through `fallback`.
+    /// Queues a request. Returns `false` when the worker thread is gone and
+    /// the request was not queued; the caller answers it itself (the app
+    /// completes it with `Disconnected`).
     pub fn submit(&self, id: RequestId, request: Request) -> bool {
         self.sender.send((id, request)).is_ok()
     }

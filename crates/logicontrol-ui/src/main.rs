@@ -18,7 +18,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use logicontrol_ui::app::{App, Backend};
-use logicontrol_ui::cli::{self, Command, Options};
+use logicontrol_ui::cli::{self, Options};
 use logicontrol_ui::host::placement;
 use logicontrol_ui::host::prefs_store::{self, PrefsStore};
 use logicontrol_ui::host::shell::{self, Acquire, SingleInstance};
@@ -26,7 +26,8 @@ use logicontrol_ui::host::{HostConfig, RealHost, window};
 use logicontrol_ui::prefs::ThemeMode;
 use logicontrol_ui::reduce::{HostEvent, Startup, UiEvent};
 use logicontrol_ui::scenario::{self, Execution};
-use logicontrol_ui::{AppState, AppTray, MainWindow, Theme, connection};
+use logicontrol_ui::ui::{AppState, Theme};
+use logicontrol_ui::{AppTray, MainWindow, connection};
 use slint::ComponentHandle;
 use time::{OffsetDateTime, UtcOffset};
 
@@ -50,11 +51,11 @@ fn image(pixels: Option<logicontrol_ui::icons::IconPixels>) -> slint::Image {
 }
 
 fn run(options: &Options) -> Result<(), Box<dyn std::error::Error>> {
-    let instance = logicontrol_ipc::InstanceName::from_env()?.map(|i| i.as_str().to_owned());
+    let instance = logicontrol_ipc::InstanceName::from_env()?;
 
     // Single instance: a second launch activates the first and exits.
     let sid = logicontrol_ipc::UserSid::current()?.to_string_sid()?;
-    let (mutex_name, event_name) = shell::instance_names(&sid, instance.as_deref());
+    let (mutex_name, event_name) = shell::instance_names(&sid, instance.as_ref());
     let single = match SingleInstance::acquire(&mutex_name, &event_name)? {
         Acquire::First(single) => single,
         Acquire::Signalled => return Ok(()),
@@ -108,7 +109,7 @@ fn run(options: &Options) -> Result<(), Box<dyn std::error::Error>> {
     )?;
     host.set_tray_available(tray.is_ok());
     host.read_sign_in();
-    let (main, safety) = connection::pipe_factories(instance);
+    let (main, safety) = connection::pipe_factories(instance.as_ref())?;
     let app = App::new(
         &ui,
         Backend::Threaded { main, safety },
@@ -169,7 +170,6 @@ fn run(options: &Options) -> Result<(), Box<dyn std::error::Error>> {
         window_visible: !start_hidden,
         launch_at_sign_in: false,
         auto_launch: true,
-        note: None,
     });
     app.dispatch(UiEvent::Navigate(options.page));
     if let Err(error) = &tray {
@@ -189,24 +189,18 @@ fn run(options: &Options) -> Result<(), Box<dyn std::error::Error>> {
 }
 
 fn main() {
-    let command = match cli::parse(std::env::args().skip(1)) {
-        Ok(command) => command,
+    let options = match cli::parse_from(std::env::args_os()) {
+        Ok(options) => options,
+        // `--help`, `--version` (exit code 0) or a usage error (2).
         Err(error) => {
-            cli::print(&format!("{error}\n\n{}", cli::help_text()), true);
-            std::process::exit(2);
+            cli::print(error.to_string().trim_end(), error.use_stderr());
+            std::process::exit(error.exit_code());
         }
     };
-    let result = match command {
-        Command::Version => {
-            cli::print(&cli::version_text(), false);
-            return;
-        }
-        Command::Help => {
-            cli::print(&cli::help_text(), false);
-            return;
-        }
-        Command::Run(options) if options.mock => run_mock(&options),
-        Command::Run(options) => run(&options),
+    let result = if options.mock {
+        run_mock(&options)
+    } else {
+        run(&options)
     };
     if let Err(error) = result {
         cli::print(&format!("LogiControl: {error}"), true);
