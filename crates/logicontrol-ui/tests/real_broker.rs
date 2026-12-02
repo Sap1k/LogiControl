@@ -1,108 +1,26 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! The real UI state machine against the real broker service, hosted
-//! in-process (`logicontrol_service::host::start`) with the synthetic fake
-//! wheel from `logicontrol_hid::testing`, a temp data directory and a unique
-//! IPC instance, over real named pipes through `PipeControlClient`. No
-//! hardware, no production pipe names, nothing outside the temp directory.
-
-use std::sync::Arc;
-use std::time::Duration;
+//! in-process by `logicontrol_service::testing` with the synthetic fake
+//! wheel, a temp data directory and a unique IPC instance, over real named
+//! pipes through `PipeControlClient`. No hardware, no production pipe names,
+//! nothing outside the temp directory.
 
 use logicontrol_client::{ControlApi, PipeControlClient};
-use logicontrol_common::{Clock, ManualClock, Micros};
-use logicontrol_hid::testing::FakeHid;
-use logicontrol_ipc::InstanceName;
-use logicontrol_runtime::ManualTimer;
-use logicontrol_service::{
-    HostConfig, HostHandle, HostHid, HostOptions, RuntimeTiming, StaticSystemInfo, host,
-};
-use logicontrol_store::NullVersionInfo;
+use logicontrol_service::testing::TestBroker;
 use logicontrol_ui::connection;
 use logicontrol_ui::harness::Harness;
 use logicontrol_ui::reduce::{PickKind, PickOutcome, UiEvent};
 use logicontrol_ui::state::{Connection, Page, TuningTarget};
 
-const WAIT: Duration = Duration::from_secs(20);
-
-struct Broker {
-    host: Option<HostHandle>,
-    instance: InstanceName,
-    _dir: tempfile::TempDir,
-    _hid: FakeHid,
-}
-
-impl Drop for Broker {
-    fn drop(&mut self) {
-        if let Some(host) = self.host.take() {
-            host.shutdown();
-        }
-    }
-}
-
-fn options() -> HostOptions {
-    let mut options = HostOptions::default();
-    options.device.rescan_debounce = Duration::ZERO;
-    options.device.native_mode_settle_delay = Duration::ZERO;
-    options.device.native_mode_poll_interval = Duration::ZERO;
-    options.device.select_timeout = Duration::from_secs(10);
-    options.device.output_ready_timeout = Duration::from_secs(5);
-    options.raise_priority = false;
-    options.runtime_invoke_timeout = Duration::from_secs(5);
-    options.emergency_stop_timeout = Duration::from_secs(5);
-    options.cleanup_timeout = Duration::from_secs(10);
-    options.drain_timeout = Duration::from_secs(5);
-    options.runtime_shutdown_flush_timeout = Duration::from_secs(5);
-    options.pump_write_timeout = Duration::from_secs(2);
-    options
-}
-
-fn start_broker() -> Broker {
-    let hid = FakeHid::synthetic_wheel();
-    let dir = tempfile::tempdir().unwrap();
-    let instance = logicontrol_ipc::testing::unique_instance();
-    let clock = ManualClock::new(Micros::from_secs(1_000));
-    let (timer, _control) = ManualTimer::new(clock.clone());
-    let shared: Arc<dyn Clock> = Arc::new(clock);
-    let mut config = HostConfig::new(
-        HostHid {
-            enumerator: Arc::new(hid.enumerator.clone()),
-            transports: Arc::new(hid.transports.clone()),
-            calibration: Arc::new(hid.calibration.clone()),
-            input: Arc::new(hid.input.clone()),
-            notifications: Arc::new(hid.notifications.clone()),
-        },
-        dir.path(),
-        Arc::clone(&shared),
-    );
-    config.fake_hid = true;
-    config.instance = Some(instance.clone());
-    config.version_info = Arc::new(NullVersionInfo);
-    config.system_info = Arc::new(StaticSystemInfo {
-        operating_system: "Test OS".into(),
-        memory_integrity_enabled: Some(true),
-    });
-    config.runtime_timing = RuntimeTiming::Custom {
-        clock: shared,
-        timer: Box::new(timer),
-    };
-    config.options = options();
-    let host = host::start(config).expect("the broker host starts");
-    assert!(
-        host.wait_for_devices(WAIT, |s| s.ready),
-        "synthetic wheel ready"
-    );
-    Broker {
-        host: Some(host),
-        instance,
-        _dir: dir,
-        _hid: hid,
-    }
+/// The broker with the synthetic Driving Force GT attached and ready.
+fn start_broker() -> TestBroker {
+    TestBroker::synthetic()
 }
 
 /// The reducer, started, with its requests run synchronously on the real
 /// pipe clients built by the UI's own factories; host effects are recorded.
-fn started(broker: &Broker) -> Harness<PipeControlClient> {
+fn started(broker: &TestBroker) -> Harness<PipeControlClient> {
     let instance = Some(&broker.instance);
     let mut h = Harness::with_clients(
         connection::main_client(instance).unwrap(),

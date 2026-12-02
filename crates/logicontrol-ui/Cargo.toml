@@ -84,11 +84,8 @@ embed-resource = { workspace = true }
 logicontrol-ui = { path = ".", features = ["testing"] }
 i-slint-backend-testing = { workspace = true }
 logicontrol-ipc = { workspace = true, features = ["testing"] }
-# The real broker service in process, with fake HID (integration tests only).
-logicontrol-service = { workspace = true }
-logicontrol-hid = { workspace = true, features = ["testing"] }
-logicontrol-runtime = { workspace = true, features = ["testing"] }
-logicontrol-store = { workspace = true }
+# The real broker service in process, on fake HID (logicontrol_service::testing).
+logicontrol-service = { workspace = true, features = ["testing"] }
 png = { workspace = true }
 tempfile = { workspace = true }
 
