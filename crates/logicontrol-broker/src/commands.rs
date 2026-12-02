@@ -3,6 +3,7 @@
 //! The client commands: one request (or two, for `settings` changes) through
 //! [`ControlApi`], rendered as text or JSON.
 //!
+//! The commands are executed straight from clap's parsed [`Command`].
 //! [`execute`] is pure over the API so that tests drive it with a fake; the
 //! process entry point [`run`] connects a [`PipeControlClient`].
 
@@ -10,78 +11,62 @@ use crate::cli::{ClientArgs, Command, SettingsArgs, instance_env_error, resolve_
 use crate::exit::Exit;
 use crate::format;
 use logicontrol_client::{ClientError, ControlApi, PipeControlClient};
-use logicontrol_common::{ConfigurationId, DeviceId, Severity};
+use logicontrol_common::Severity;
 use logicontrol_protocol::control::DiagnosticPageRequest;
 use logicontrol_protocol::validate::{
     MAXIMUM_RANGE_DEGREES, MINIMUM_RANGE_DEGREES, validate_runtime_settings,
 };
 use logicontrol_protocol::{NOMINAL_MAX, RuntimeSettings};
 
-/// A client command with its arguments, independent of clap.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub enum Request {
-    Status,
-    Devices,
-    /// `None` selects automatic mode.
-    Select(Option<DeviceId>),
-    Profiles(ConfigurationId),
-    Settings(SettingsChange),
-    Telemetry,
-    Diagnostics {
-        events: u32,
-        min_severity: Option<Severity>,
-    },
-    EmergencyStop,
-    ResetEmergencyStop {
-        confirm: bool,
-    },
-    Info,
-    Shutdown(String),
+/// The reason `shutdown` sends when `--reason` is not given.
+const DEFAULT_SHUTDOWN_REASON: &str = "LogiControl.Broker shutdown";
+
+/// The options shared by the client commands; `None` for `serve`, `list`
+/// and `bench-runtime`, which do not talk to a broker.
+pub fn client_args(command: &Command) -> Option<&ClientArgs> {
+    match command {
+        Command::Status(client)
+        | Command::Devices(client)
+        | Command::Telemetry(client)
+        | Command::EmergencyStop(client)
+        | Command::Info(client)
+        | Command::Select { client, .. }
+        | Command::Profiles { client, .. }
+        | Command::Diagnostics { client, .. }
+        | Command::ResetEmergencyStop { client, .. }
+        | Command::Shutdown { client, .. } => Some(client),
+        Command::Settings(args) => Some(&args.client),
+        Command::Serve(_) | Command::List { .. } | Command::BenchRuntime(_) => None,
+    }
 }
 
-/// Requested setting changes (`None` keeps the current value).
-#[derive(Copy, Clone, Debug, Default, Eq, PartialEq)]
-pub struct SettingsChange {
-    pub range: Option<i32>,
-    pub master: Option<i32>,
-    pub periodic: Option<i32>,
-    pub spring: Option<i32>,
-    pub damper: Option<i32>,
-    pub friction: Option<i32>,
-    pub boundary: Option<i32>,
-    pub idle_autocenter: Option<i32>,
+/// Whether `settings` was given no value to change (it then only shows them).
+fn changes_nothing(args: &SettingsArgs) -> bool {
+    [
+        args.range,
+        args.master,
+        args.periodic,
+        args.spring,
+        args.damper,
+        args.friction,
+        args.boundary,
+        args.idle_autocenter,
+    ]
+    .iter()
+    .all(Option::is_none)
 }
 
-impl SettingsChange {
-    fn from_args(args: &SettingsArgs) -> Self {
-        Self {
-            range: args.range,
-            master: args.master,
-            periodic: args.periodic,
-            spring: args.spring,
-            damper: args.damper,
-            friction: args.friction,
-            boundary: args.boundary,
-            idle_autocenter: args.idle_autocenter,
-        }
-    }
-
-    pub fn is_empty(&self) -> bool {
-        *self == Self::default()
-    }
-
-    /// `current` with the requested fields replaced.
-    pub fn apply(&self, current: RuntimeSettings) -> RuntimeSettings {
-        RuntimeSettings {
-            range_degrees: self.range.unwrap_or(current.range_degrees),
-            master_gain: self.master.unwrap_or(current.master_gain),
-            periodic_gain: self.periodic.unwrap_or(current.periodic_gain),
-            spring_gain: self.spring.unwrap_or(current.spring_gain),
-            damper_gain: self.damper.unwrap_or(current.damper_gain),
-            friction_gain: self.friction.unwrap_or(current.friction_gain),
-            boundary_force: self.boundary.unwrap_or(current.boundary_force),
-            idle_autocenter: self.idle_autocenter.unwrap_or(current.idle_autocenter),
-        }
+/// `current` with the values given to `settings` replaced.
+fn apply(args: &SettingsArgs, current: RuntimeSettings) -> RuntimeSettings {
+    RuntimeSettings {
+        range_degrees: args.range.unwrap_or(current.range_degrees),
+        master_gain: args.master.unwrap_or(current.master_gain),
+        periodic_gain: args.periodic.unwrap_or(current.periodic_gain),
+        spring_gain: args.spring.unwrap_or(current.spring_gain),
+        damper_gain: args.damper.unwrap_or(current.damper_gain),
+        friction_gain: args.friction.unwrap_or(current.friction_gain),
+        boundary_force: args.boundary.unwrap_or(current.boundary_force),
+        idle_autocenter: args.idle_autocenter.unwrap_or(current.idle_autocenter),
     }
 }
 
@@ -147,64 +132,22 @@ pub fn error_text(error: &ClientError) -> String {
     text
 }
 
-/// Splits a parsed client command into its request and shared options.
-/// `None` for `serve`, `list` and `bench-runtime`.
-pub fn request_of(command: &Command) -> Option<(Request, ClientArgs)> {
-    Some(match command {
-        Command::Status(client) => (Request::Status, client.clone()),
-        Command::Devices(client) => (Request::Devices, client.clone()),
-        Command::Select { target, client } => (Request::Select(*target), client.clone()),
-        Command::Profiles { wheel, client } => (Request::Profiles(*wheel), client.clone()),
-        Command::Settings(args) => (
-            Request::Settings(SettingsChange::from_args(args)),
-            args.client.clone(),
-        ),
-        Command::Telemetry(client) => (Request::Telemetry, client.clone()),
-        Command::Diagnostics {
-            events,
-            min_severity,
-            client,
-        } => (
-            Request::Diagnostics {
-                events: *events,
-                min_severity: min_severity.map(Severity::from),
-            },
-            client.clone(),
-        ),
-        Command::EmergencyStop(client) => (Request::EmergencyStop, client.clone()),
-        Command::ResetEmergencyStop { confirm, client } => (
-            Request::ResetEmergencyStop { confirm: *confirm },
-            client.clone(),
-        ),
-        Command::Info(client) => (Request::Info, client.clone()),
-        Command::Shutdown { reason, client } => (
-            Request::Shutdown(
-                reason
-                    .clone()
-                    .unwrap_or_else(|| "LogiControl.Broker shutdown".into()),
-            ),
-            client.clone(),
-        ),
-        Command::Serve(_) | Command::List { .. } | Command::BenchRuntime(_) => return None,
-    })
-}
-
 /// Checks that need no broker. `Some` is the final outcome.
-pub fn precheck(request: &Request) -> Option<Outcome> {
-    match request {
-        Request::ResetEmergencyStop { confirm: false } => {
+pub fn precheck(command: &Command) -> Option<Outcome> {
+    match command {
+        Command::ResetEmergencyStop { confirm: false, .. } => {
             Some(Outcome::fail(RESET_NEEDS_CONFIRM.to_owned(), Exit::Usage))
         }
         _ => None,
     }
 }
 
-/// Runs `request` against `api`.
-pub fn execute(api: &mut dyn ControlApi, request: &Request, json: bool) -> Outcome {
-    if let Some(outcome) = precheck(request) {
+/// Runs the client `command` against `api`, printing JSON when `json`.
+pub fn execute(api: &mut dyn ControlApi, command: &Command, json: bool) -> Outcome {
+    if let Some(outcome) = precheck(command) {
         return outcome;
     }
-    match perform(api, request, json) {
+    match perform(api, command, json) {
         Ok(outcome) => outcome,
         Err(error) => Outcome::fail(error_text(&error), Exit::from_client_error(&error)),
     }
@@ -219,39 +162,39 @@ fn overview(
 
 fn perform(
     api: &mut dyn ControlApi,
-    request: &Request,
+    command: &Command,
     json: bool,
 ) -> Result<Outcome, ClientError> {
     let render = |text: String, json_text: String| Outcome::ok(if json { json_text } else { text });
-    Ok(match request {
-        Request::Status => {
+    Ok(match command {
+        Command::Status(_) => {
             let overview = overview(api)?;
             render(format::overview_text(&overview), format::json(&overview))
         }
-        Request::Devices => {
+        Command::Devices(_) => {
             let overview = overview(api)?;
             render(
                 format::devices_text(&overview),
                 format::json(&overview.wheels),
             )
         }
-        Request::Select(device) => {
-            let overview = api.select_wheel(*device)?;
+        Command::Select { target, .. } => {
+            let overview = api.select_wheel(*target)?;
             render(format::selected_text(&overview), format::json(&overview))
         }
-        Request::Profiles(wheel) => {
+        Command::Profiles { wheel, .. } => {
             let set = api.profiles(*wheel)?;
             render(format::profiles_text(&set), format::json(&set))
         }
-        Request::Settings(change) => {
+        Command::Settings(args) => {
             let current = api.runtime_settings()?;
-            if change.is_empty() {
+            if changes_nothing(args) {
                 render(
                     format::settings_text(&current),
                     format::settings_json(&current),
                 )
             } else {
-                let updated = change.apply(current);
+                let updated = apply(args, current);
                 if validate_runtime_settings(&updated).is_err() {
                     return Ok(Outcome::fail(
                         format!(
@@ -271,22 +214,23 @@ fn perform(
                 )
             }
         }
-        Request::Telemetry => {
+        Command::Telemetry(_) => {
             let telemetry = api.telemetry()?;
             render(format::telemetry_text(&telemetry), format::json(&telemetry))
         }
-        Request::Diagnostics {
+        Command::Diagnostics {
             events,
             min_severity,
+            ..
         } => {
             let page = api.diagnostic_events(&DiagnosticPageRequest {
                 offset: 0,
                 count: *events,
-                min_severity: *min_severity,
+                min_severity: min_severity.map(Severity::from),
             })?;
             render(format::diagnostics_text(&page), format::json(&page))
         }
-        Request::EmergencyStop => {
+        Command::EmergencyStop(_) => {
             api.emergency_stop()?;
             render(
                 "Emergency Stop is latched. All force output stays off until it is reset \
@@ -295,31 +239,35 @@ fn perform(
                 format::json(&serde_json::json!({ "emergencyStopLatched": true })),
             )
         }
-        Request::ResetEmergencyStop { .. } => {
+        Command::ResetEmergencyStop { .. } => {
             api.reset_emergency_stop()?;
             render(
                 "Emergency Stop was reset. Games can drive the wheel again.\n".to_owned(),
                 format::json(&serde_json::json!({ "emergencyStopLatched": false })),
             )
         }
-        Request::Info => {
+        Command::Info(_) => {
             let info = api.broker_info()?;
             render(format::info_text(&info), format::json(&info))
         }
-        Request::Shutdown(reason) => {
-            api.shutdown(reason)?;
+        Command::Shutdown { reason, .. } => {
+            api.shutdown(reason.as_deref().unwrap_or(DEFAULT_SHUTDOWN_REASON))?;
             render(
                 "The broker accepted the shutdown request. It stops all force output and exits.\n"
                     .to_owned(),
                 format::json(&serde_json::json!({ "shutdownRequested": true })),
             )
         }
+        // Not client commands (see `client_args`); `main` never sends them here.
+        Command::Serve(_) | Command::List { .. } | Command::BenchRuntime(_) => {
+            Outcome::fail("error: not a client command.\n".to_owned(), Exit::Usage)
+        }
     })
 }
 
-/// Process entry point for a client command.
-pub fn run(request: Request, client: ClientArgs) -> Outcome {
-    if let Some(outcome) = precheck(&request) {
+/// Process entry point for a client `command` with its shared options.
+pub fn run(command: &Command, client: &ClientArgs) -> Outcome {
+    if let Some(outcome) = precheck(command) {
         return outcome;
     }
     let instance = match resolve_instance(client.instance.as_ref()) {
@@ -335,14 +283,15 @@ pub fn run(request: Request, client: ClientArgs) -> Outcome {
         Ok(api) => api,
         Err(error) => return Outcome::fail(error_text(&error), Exit::from_client_error(&error)),
     };
-    execute(&mut api, &request, client.json)
+    execute(&mut api, command, client.json)
 }
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::cli::SettingsArgs;
     use crate::format::tests::overview;
     use logicontrol_client::ClientResult;
+    use logicontrol_common::{ConfigurationId, DeviceId};
     use logicontrol_protocol::control::*;
     use logicontrol_protocol::ipc::{ErrorKind, ResultCode};
     use std::collections::VecDeque;
@@ -495,59 +444,68 @@ mod tests {
         }
     }
 
-    fn run_fake(request: Request, json: bool) -> (Outcome, FakeApi) {
+    /// The command `args` parse to (program name and `--json` not included).
+    fn command(args: &[&str]) -> Command {
+        crate::cli::parse_from(std::iter::once("LogiControl.Broker").chain(args.iter().copied()))
+            .unwrap()
+            .command
+            .unwrap()
+    }
+
+    fn settings(args: SettingsArgs) -> Command {
+        Command::Settings(args)
+    }
+
+    fn run_fake(command: Command, json: bool) -> (Outcome, FakeApi) {
         let mut api = FakeApi::default();
-        let outcome = execute(&mut api, &request, json);
+        let outcome = execute(&mut api, &command, json);
         (outcome, api)
     }
 
     #[test]
     fn every_request_succeeds_in_text_and_json() {
-        let requests = [
-            Request::Status,
-            Request::Devices,
-            Request::Select(DeviceId::new(1)),
-            Request::Select(None),
-            Request::Profiles(ConfigurationId(uuid::Uuid::nil())),
-            Request::Settings(SettingsChange::default()),
-            Request::Telemetry,
-            Request::Diagnostics {
-                events: 5,
-                min_severity: None,
-            },
-            Request::EmergencyStop,
-            Request::ResetEmergencyStop { confirm: true },
-            Request::Info,
-            Request::Shutdown("bye".into()),
+        let commands = [
+            vec!["status"],
+            vec!["devices"],
+            vec!["select", "1"],
+            vec!["select", "auto"],
+            vec!["profiles", "00000000-0000-0000-0000-000000000000"],
+            vec!["settings"],
+            vec!["telemetry"],
+            vec!["diagnostics", "--events", "5"],
+            vec!["emergency-stop"],
+            vec!["reset-emergency-stop", "--confirm"],
+            vec!["info"],
+            vec!["shutdown", "--reason", "bye"],
         ];
-        for request in requests {
-            let (text, _) = run_fake(request.clone(), false);
-            assert_eq!(text.exit, Exit::Ok, "{request:?}");
+        for args in commands {
+            let (text, _) = run_fake(command(&args), false);
+            assert_eq!(text.exit, Exit::Ok, "{args:?}");
             assert!(
                 !text.stdout.is_empty() && text.stderr.is_empty(),
-                "{request:?}"
+                "{args:?}"
             );
             assert!(
                 serde_json::from_str::<serde_json::Value>(&text.stdout).is_err(),
-                "{request:?}: text output must not be JSON"
+                "{args:?}: text output must not be JSON"
             );
-            let (json, _) = run_fake(request.clone(), true);
+            let (json, _) = run_fake(command(&args), true);
             assert_eq!(json.exit, Exit::Ok);
             serde_json::from_str::<serde_json::Value>(&json.stdout)
-                .unwrap_or_else(|e| panic!("{request:?}: {e}: {}", json.stdout));
+                .unwrap_or_else(|e| panic!("{args:?}: {e}: {}", json.stdout));
         }
     }
 
     #[test]
     fn status_and_devices_render_the_overview() {
-        let (outcome, api) = run_fake(Request::Status, false);
+        let (outcome, api) = run_fake(command(&["status"]), false);
         assert!(
             outcome
                 .stdout
                 .contains("Driving Force GT, attached and ready")
         );
         assert_eq!(api.calls, ["overview"]);
-        let (outcome, _) = run_fake(Request::Devices, true);
+        let (outcome, _) = run_fake(command(&["devices"]), true);
         let value: serde_json::Value = serde_json::from_str(&outcome.stdout).unwrap();
         assert_eq!(value[0]["displayName"], "Driving Force GT");
         assert_eq!(value[0]["isReady"], true);
@@ -555,28 +513,26 @@ mod tests {
 
     #[test]
     fn select_and_shutdown_pass_their_arguments() {
-        let (outcome, api) = run_fake(Request::Select(DeviceId::new(3)), false);
+        let (outcome, api) = run_fake(command(&["select", "3"]), false);
         assert_eq!(api.calls, ["select 3"]);
         assert_eq!(outcome.stdout, "Selected wheel 1 (Driving Force GT).\n");
-        let (outcome, api) = run_fake(Request::Select(None), false);
+        let (outcome, api) = run_fake(command(&["select", "auto"]), false);
         assert_eq!(api.calls, ["select auto"]);
         assert_eq!(outcome.stdout, "Automatic wheel selection is on.\n");
-        let (_, api) = run_fake(Request::Shutdown("maintenance".into()), false);
+        let (_, api) = run_fake(command(&["shutdown", "--reason", "maintenance"]), false);
         assert_eq!(api.calls, ["shutdown maintenance"]);
     }
 
     #[test]
     fn settings_get_and_merge_then_set() {
-        let (outcome, api) = run_fake(Request::Settings(SettingsChange::default()), false);
+        let (outcome, api) = run_fake(command(&["settings"]), false);
         assert_eq!(api.calls, ["runtime_settings"]);
         assert!(outcome.stdout.contains("Range:           900 degrees"));
 
-        let change = SettingsChange {
-            range: Some(540),
-            master: Some(5_000),
-            ..SettingsChange::default()
-        };
-        let (outcome, api) = run_fake(Request::Settings(change), true);
+        let (outcome, api) = run_fake(
+            command(&["settings", "--range", "540", "--master", "5000"]),
+            true,
+        );
         assert_eq!(api.calls, ["runtime_settings", "set_runtime_settings"]);
         let expected = RuntimeSettings {
             range_degrees: 540,
@@ -592,22 +548,25 @@ mod tests {
 
     #[test]
     fn settings_out_of_range_are_refused_locally() {
-        let change = SettingsChange {
+        // Built directly: the command line already refuses a 10-degree range.
+        let out_of_range = settings(SettingsArgs {
             range: Some(10),
-            ..SettingsChange::default()
-        };
-        let (outcome, api) = run_fake(Request::Settings(change), false);
+            ..SettingsArgs::default()
+        });
+        let (outcome, api) = run_fake(out_of_range, false);
         assert_eq!(outcome.exit, Exit::Usage);
+        assert_eq!(
+            outcome.stderr,
+            "error: the resulting settings are out of range (gains 0..=10000, \
+             range 40..=900 degrees).\n"
+        );
         assert_eq!(api.calls, ["runtime_settings"], "nothing was set");
     }
 
     #[test]
     fn diagnostics_requests_one_page() {
         let (_, api) = run_fake(
-            Request::Diagnostics {
-                events: 17,
-                min_severity: Some(Severity::Warning),
-            },
+            command(&["diagnostics", "--events", "17", "--min-severity", "warning"]),
             false,
         );
         assert_eq!(
@@ -622,22 +581,19 @@ mod tests {
 
     #[test]
     fn reset_without_confirm_is_refused_before_connecting() {
-        let (outcome, api) = run_fake(Request::ResetEmergencyStop { confirm: false }, false);
+        let (outcome, api) = run_fake(command(&["reset-emergency-stop"]), false);
         assert_eq!(outcome.exit, Exit::Usage);
         assert!(outcome.stderr.contains("--confirm"));
         assert!(outcome.stderr.contains("safe"));
         assert!(api.calls.is_empty());
-        let outcome = run(
-            Request::ResetEmergencyStop { confirm: false },
-            ClientArgs::default(),
-        );
+        let outcome = run(&command(&["reset-emergency-stop"]), &ClientArgs::default());
         assert_eq!(outcome.exit, Exit::Usage, "no pipe is touched");
     }
 
     #[test]
     fn not_running_prints_the_hint() {
         let mut api = FakeApi::fail_with(ClientError::NotRunning);
-        let outcome = execute(&mut api, &Request::Status, false);
+        let outcome = execute(&mut api, &command(&["status"]), false);
         assert_eq!(outcome.exit, Exit::NotRunning);
         assert!(outcome.stdout.is_empty());
         assert!(
@@ -656,40 +612,31 @@ mod tests {
             field: Some("rangeDegrees".into()),
             message: "the Driving Force Pro supports only 200 and 900 degrees".into(),
         });
-        let outcome = execute(
-            &mut api,
-            &Request::Settings(SettingsChange {
-                range: Some(540),
-                ..Default::default()
-            }),
-            true,
-        );
+        let outcome = execute(&mut api, &command(&["settings", "--range", "540"]), true);
         assert_eq!(outcome.exit, Exit::RequestFailed);
         assert_eq!(
             outcome.stderr,
             "error: the Driving Force Pro supports only 200 and 900 degrees (field: rangeDegrees).\n"
         );
         let mut api = FakeApi::fail_with(ClientError::Timeout);
-        let outcome = execute(&mut api, &Request::EmergencyStop, false);
+        let outcome = execute(&mut api, &command(&["emergency-stop"]), false);
         assert_eq!(outcome.exit, Exit::RequestFailed);
         assert!(outcome.stderr.contains("did not answer in time"));
     }
 
     #[test]
     fn client_commands_map_from_the_command_line() {
-        let cli =
-            crate::cli::parse_from(["x", "select", "auto", "--json", "--instance", "a-1"]).unwrap();
-        let (request, client) = request_of(cli.command.as_ref().unwrap()).unwrap();
-        assert_eq!(request, Request::Select(None));
+        let select = command(&["select", "auto", "--json", "--instance", "a-1"]);
+        let client = client_args(&select).unwrap();
         assert!(client.json);
-        assert_eq!(client.instance.unwrap().as_str(), "a-1");
-        let cli = crate::cli::parse_from(["x", "shutdown"]).unwrap();
-        let (request, _) = request_of(cli.command.as_ref().unwrap()).unwrap();
-        assert_eq!(
-            request,
-            Request::Shutdown("LogiControl.Broker shutdown".into())
-        );
-        let cli = crate::cli::parse_from(["x", "list"]).unwrap();
-        assert!(request_of(cli.command.as_ref().unwrap()).is_none());
+        assert_eq!(client.instance.as_ref().unwrap().as_str(), "a-1");
+        let (_, api) = run_fake(select, false);
+        assert_eq!(api.calls, ["select auto"]);
+        let (_, api) = run_fake(command(&["shutdown"]), false);
+        assert_eq!(api.calls, ["shutdown LogiControl.Broker shutdown"]);
+        let settings = command(&["settings", "--json"]);
+        assert!(client_args(&settings).unwrap().json);
+        assert!(client_args(&command(&["list"])).is_none());
+        assert!(client_args(&command(&["serve"])).is_none());
     }
 }
