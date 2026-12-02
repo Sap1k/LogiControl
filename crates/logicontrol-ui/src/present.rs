@@ -11,8 +11,8 @@ use std::hash::{Hash, Hasher};
 
 use logicontrol_common::Severity;
 use logicontrol_protocol::control::{
-    DiagnosticEntry, GameProfileInfo, ImportAction as WireImportAction, ImportConflictPolicy,
-    RecentApplicationInfo, WheelControlInfo, WheelTuningSettings,
+    self, DiagnosticEntry, GameProfileInfo, RecentApplicationInfo, WheelControlInfo,
+    WheelTuningSettings,
 };
 use logicontrol_protocol::ipc::ErrorKind;
 use logicontrol_protocol::model::WheelIdentityStatus;
@@ -29,10 +29,10 @@ use crate::state::{
     self as st, AppState, Connection, ForceBlock, ImportPhase, MonitorPhase, SaveStatus,
 };
 use crate::strings;
-use crate::{
+use crate::ui::{
     AxisRow, BrokerStatus, ButtonTile, ChangeGroupRow, ChangeItemRow, ConfirmRequest, ContentState,
-    DetailRow, EditorStatus, EventRow, ImportAction, ImportEntryRow, ImportPolicy, ImportPreview,
-    InfoMessage, LaunchFailure, MessageKind, Page, ProfileRow, ProviderLine, ProviderStatus,
+    DetailRow, EditorStatus, EventRow, ImportAction, ImportEntryRow, ImportPreview, InfoMessage,
+    LaunchFailure, MessageKind, Page, ProfileEditor, ProfileRow, ProviderLine, ProviderStatus,
     RecentAppRow, SessionInfo, SeverityFilter, ThemeMode, TuningValues, WheelRow,
 };
 
@@ -105,7 +105,7 @@ pub struct ProfilesView {
     pub wheel_detail: SharedString,
     pub profiles: Vec<ProfileRow>,
     pub selected_index: i32,
-    pub editor: crate::ProfileEditor,
+    pub editor: ProfileEditor,
     pub tuning: TuningValues,
     pub limits: Limits,
     pub editor_status: EditorStatus,
@@ -247,78 +247,6 @@ fn ss(text: impl AsRef<str>) -> SharedString {
     SharedString::from(text.as_ref())
 }
 
-// ---- enum mapping ------------------------------------------------------------
-
-pub fn page(p: st::Page) -> Page {
-    match p {
-        st::Page::Overview => Page::Overview,
-        st::Page::Wheel => Page::Wheel,
-        st::Page::Profiles => Page::Profiles,
-        st::Page::InputTest => Page::InputTest,
-        st::Page::Diagnostics => Page::Diagnostics,
-        st::Page::Settings => Page::Settings,
-    }
-}
-
-pub fn page_from(p: Page) -> st::Page {
-    match p {
-        Page::Overview => st::Page::Overview,
-        Page::Wheel => st::Page::Wheel,
-        Page::Profiles => st::Page::Profiles,
-        Page::InputTest => st::Page::InputTest,
-        Page::Diagnostics => st::Page::Diagnostics,
-        Page::Settings => st::Page::Settings,
-    }
-}
-
-pub fn kind(k: st::MessageKind) -> MessageKind {
-    match k {
-        st::MessageKind::Info => MessageKind::Info,
-        st::MessageKind::Success => MessageKind::Success,
-        st::MessageKind::Warning => MessageKind::Warning,
-        st::MessageKind::Error => MessageKind::Error,
-    }
-}
-
-pub fn theme(mode: prefs::ThemeMode) -> ThemeMode {
-    match mode {
-        prefs::ThemeMode::System => ThemeMode::System,
-        prefs::ThemeMode::Light => ThemeMode::Light,
-        prefs::ThemeMode::Dark => ThemeMode::Dark,
-    }
-}
-
-pub fn theme_from(mode: ThemeMode) -> prefs::ThemeMode {
-    match mode {
-        ThemeMode::System => prefs::ThemeMode::System,
-        ThemeMode::Light => prefs::ThemeMode::Light,
-        ThemeMode::Dark => prefs::ThemeMode::Dark,
-    }
-}
-
-pub fn severity_filter(f: st::SeverityFilter) -> SeverityFilter {
-    match f {
-        st::SeverityFilter::All => SeverityFilter::All,
-        st::SeverityFilter::WarningsAndErrors => SeverityFilter::WarningsAndErrors,
-        st::SeverityFilter::ErrorsOnly => SeverityFilter::ErrorsOnly,
-    }
-}
-
-pub fn severity_filter_from(f: SeverityFilter) -> st::SeverityFilter {
-    match f {
-        SeverityFilter::All => st::SeverityFilter::All,
-        SeverityFilter::WarningsAndErrors => st::SeverityFilter::WarningsAndErrors,
-        SeverityFilter::ErrorsOnly => st::SeverityFilter::ErrorsOnly,
-    }
-}
-
-pub fn policy_from(p: ImportPolicy) -> ImportConflictPolicy {
-    match p {
-        ImportPolicy::Skip => ImportConflictPolicy::Skip,
-        ImportPolicy::Replace => ImportConflictPolicy::Replace,
-    }
-}
-
 fn severity_kind(severity: Severity) -> MessageKind {
     match severity {
         Severity::Trace | Severity::Info => MessageKind::Info,
@@ -438,7 +366,7 @@ fn app(s: &AppState) -> AppView {
         _ => String::new(),
     };
     AppView {
-        page: page(s.page),
+        page: s.page.into(),
         broker_status,
         status_text: ss(title),
         status_kind,
@@ -452,7 +380,7 @@ fn app(s: &AppState) -> AppView {
             .iter()
             .map(|m| InfoMessage {
                 key: ss(&m.key),
-                kind: kind(m.kind),
+                kind: m.kind.into(),
                 title: ss(&m.title),
                 text: ss(&m.text),
                 action_label: ss(match m.action {
@@ -970,7 +898,7 @@ fn profiles(s: &AppState) -> ProfilesView {
             .unwrap_or("")
     };
     let editor_view = match editor {
-        Some(e) => crate::ProfileEditor {
+        Some(e) => ProfileEditor {
             open: true,
             is_new: e.is_new(),
             name: ss(&e.draft.name),
@@ -985,7 +913,7 @@ fn profiles(s: &AppState) -> ProfilesView {
                 &e.draft.product_name
             })),
         },
-        None => crate::ProfileEditor::default(),
+        None => ProfileEditor::default(),
     };
     let editor_status = match editor {
         Some(e) => EditorStatus {
@@ -1096,11 +1024,11 @@ fn import(s: &AppState) -> (ImportPreview, Vec<ImportEntryRow>) {
                     e.executable_path.clone()
                 };
                 let (action, reason) = match e.action {
-                    WireImportAction::Add => (ImportAction::Add, String::new()),
-                    WireImportAction::Skip => {
+                    control::ImportAction::Add => (ImportAction::Add, String::new()),
+                    control::ImportAction::Skip => {
                         (ImportAction::Skip, strings::IMPORT_REASON_KEEP.to_owned())
                     }
-                    WireImportAction::Replace => (
+                    control::ImportAction::Replace => (
                         ImportAction::Replace,
                         strings::import_reason_replace(
                             existing_name(&e.executable_path)
@@ -1108,7 +1036,7 @@ fn import(s: &AppState) -> (ImportPreview, Vec<ImportEntryRow>) {
                                 .unwrap_or(&e.name),
                         ),
                     ),
-                    WireImportAction::Reject => (
+                    control::ImportAction::Reject => (
                         ImportAction::Reject,
                         match e.issue.as_ref().map(|i| i.kind) {
                             Some(ErrorKind::PathRequired) => {
@@ -1147,10 +1075,7 @@ fn import(s: &AppState) -> (ImportPreview, Vec<ImportEntryRow>) {
         ImportPreview {
             open: true,
             file_name: ss(&flow.file_name),
-            policy: match flow.policy {
-                ImportConflictPolicy::Skip => ImportPolicy::Skip,
-                ImportConflictPolicy::Replace => ImportPolicy::Replace,
-            },
+            policy: flow.policy.into(),
             summary: ss(summary),
             can_import: reduce::can_commit(flow) && s.connection.is_connected(),
             busy: flow.phase != ImportPhase::Preview,
@@ -1374,7 +1299,7 @@ fn diagnostics(s: &AppState) -> DiagnosticsView {
             entries.len(),
             page.map_or(0, |p| p.total_count as usize),
         )),
-        severity_filter: severity_filter(d.filter),
+        severity_filter: d.filter.into(),
         events_loading: d.events_stale && page.is_some(),
     }
 }
@@ -1393,7 +1318,7 @@ fn settings(s: &AppState) -> SettingsView {
         }),
         stop_broker_on_exit_only_if_started: s.preferences.stop_broker_on_exit
             == prefs::StopBrokerOnExit::OnlyIfStarted,
-        theme_mode: theme(s.preferences.theme_mode),
+        theme_mode: s.preferences.theme_mode.into(),
         version_text: ss(strings::version(env!("CARGO_PKG_VERSION"))),
         license_text: ss(strings::LICENSE),
         project_url: ss(strings::PROJECT_URL),
@@ -1579,7 +1504,7 @@ fn setup_result(p: &st::ProviderFlow) -> SetupResultView {
         has_result: true,
         action: ss(strings::setup_action_name(*action)),
         text: ss(text),
-        kind: self::kind(kind),
+        kind: kind.into(),
         next_step: ss(strings::setup_next_step(outcome).unwrap_or("")),
         log: ss(strings::setup_details(outcome).join("\n")),
         ..SetupResultView::default()
@@ -1723,9 +1648,9 @@ mod tests {
             };
             let shown = present(&s).app.page;
             for candidate in pages {
-                assert_eq!(page(candidate) == shown, candidate == current);
+                assert_eq!(Page::from(candidate) == shown, candidate == current);
             }
-            assert_eq!(page_from(shown), current);
+            assert_eq!(st::Page::from(shown), current);
         }
     }
 

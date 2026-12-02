@@ -10,9 +10,10 @@
 use std::time::Duration;
 
 use i_slint_backend_testing::{AccessibleRole, ElementHandle};
+use logicontrol_ui::MainWindow;
 use logicontrol_ui::prefs::ThemeMode;
 use logicontrol_ui::scenario::{self, Execution, Scenario};
-use logicontrol_ui::{AppState, MainWindow, Page, Theme};
+use logicontrol_ui::ui::{AppState, Page, Theme};
 use slint::platform::{PointerEventButton, WindowEvent};
 use slint::{ComponentHandle, LogicalPosition, LogicalSize};
 
@@ -25,7 +26,7 @@ fn window(width: f32) -> (MainWindow, impl Sized) {
     let running = scenario::launch(
         &ui,
         Scenario::Ready,
-        logicontrol_ui::present::page_from(Page::Overview),
+        Page::Overview.into(),
         ThemeMode::Light,
         Execution::Inline,
     )

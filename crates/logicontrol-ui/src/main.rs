@@ -26,7 +26,8 @@ use logicontrol_ui::host::{HostConfig, RealHost, window};
 use logicontrol_ui::prefs::ThemeMode;
 use logicontrol_ui::reduce::{HostEvent, Startup, UiEvent};
 use logicontrol_ui::scenario::{self, Execution};
-use logicontrol_ui::{AppState, AppTray, MainWindow, Theme, connection};
+use logicontrol_ui::ui::{AppState, Theme};
+use logicontrol_ui::{AppTray, MainWindow, connection};
 use slint::ComponentHandle;
 use time::{OffsetDateTime, UtcOffset};
 

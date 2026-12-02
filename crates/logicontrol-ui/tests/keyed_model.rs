@@ -5,8 +5,8 @@
 
 use std::cell::RefCell;
 
-use logicontrol_ui::ButtonTile;
 use logicontrol_ui::keyed_model::{Keyed, KeyedVecModel, RowStore, sync_rows};
+use logicontrol_ui::ui::ButtonTile;
 use slint::{Model, SharedString};
 
 #[derive(Clone, PartialEq, Debug)]

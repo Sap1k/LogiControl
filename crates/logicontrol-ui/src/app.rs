@@ -19,11 +19,10 @@ use crate::keyed_model::KeyedVecModel;
 use crate::present::{self, Limits, View};
 use crate::provider::SetupAction;
 use crate::reduce::{Effect, TimerId, UiEvent, reduce};
-use crate::state::{
-    AppState as UiModel, HoldDirection, TuningField as StField, TuningTarget as StTarget,
-};
+use crate::state;
+use crate::ui::*;
 use crate::worker::{ApiFactory, RequestWorker, SafetyWorker, Sink, execute, execute_safety};
-use crate::*;
+use crate::{color_scheme, install_helpers, strings};
 
 /// How request effects are executed.
 pub enum Backend {
@@ -223,7 +222,7 @@ impl Icons {
 
 struct Inner {
     ui: slint::Weak<MainWindow>,
-    state: RefCell<UiModel>,
+    state: RefCell<state::AppState>,
     queue: RefCell<VecDeque<UiEvent>>,
     dispatching: Cell<bool>,
     exec: RefCell<Exec>,
@@ -265,7 +264,7 @@ impl App {
         };
         let inner = Rc::new(Inner {
             ui: ui.as_weak(),
-            state: RefCell::new(UiModel::default()),
+            state: RefCell::new(state::AppState::default()),
             queue: RefCell::new(VecDeque::new()),
             dispatching: Cell::new(false),
             exec: RefCell::new(exec),
@@ -297,7 +296,7 @@ impl App {
         self.inner.dispatch(event);
     }
 
-    pub fn state(&self) -> Ref<'_, UiModel> {
+    pub fn state(&self) -> Ref<'_, state::AppState> {
         self.inner.state.borrow()
     }
 
@@ -599,8 +598,7 @@ fn apply(
 ) {
     let changed = |f: &dyn Fn(&View) -> bool| last.is_none_or(f);
     if changed(&|l| l.theme != v.theme) {
-        ui.global::<Theme>()
-            .set_color_scheme(color_scheme(present::theme(v.theme)));
+        ui.global::<Theme>().set_color_scheme(color_scheme(v.theme));
     }
     if changed(&|l| l.app != v.app) {
         let a = &v.app;
@@ -841,26 +839,6 @@ fn apply(
 // Callbacks
 // ============================================================================
 
-fn target(t: TuningTarget) -> StTarget {
-    match t {
-        TuningTarget::WheelDefault => StTarget::WheelDefault,
-        TuningTarget::Profile => StTarget::Profile,
-    }
-}
-
-fn field(f: TuningField) -> StField {
-    match f {
-        TuningField::RangeDegrees => StField::RangeDegrees,
-        TuningField::MasterPercent => StField::MasterPercent,
-        TuningField::IdleCenteringPercent => StField::IdleCenteringPercent,
-        TuningField::SoftStopPercent => StField::SoftStopPercent,
-        TuningField::PeriodicPercent => StField::PeriodicPercent,
-        TuningField::SpringPercent => StField::SpringPercent,
-        TuningField::DamperPercent => StField::DamperPercent,
-        TuningField::FrictionPercent => StField::FrictionPercent,
-    }
-}
-
 fn wire(ui: &MainWindow, inner: &Rc<Inner>) {
     // `send!(|args| event)` builds a callback that dispatches the event.
     macro_rules! send {
@@ -884,7 +862,7 @@ fn wire(ui: &MainWindow, inner: &Rc<Inner>) {
     use UiEvent as E;
 
     let a = ui.global::<AppState>();
-    a.on_navigate(send!(|page| E::Navigate(present::page_from(page))));
+    a.on_navigate(send!(|page| E::Navigate(page.into())));
     a.on_emergency_stop(send!(|| E::EmergencyStop));
     a.on_reset_emergency_stop_requested(send!(|| E::ResetEmergencyStopRequested));
     a.on_dismiss_message(send!(|key| E::DismissMessage(key.into())));
@@ -913,13 +891,13 @@ fn wire(ui: &MainWindow, inner: &Rc<Inner>) {
 
     let t = ui.global::<TuningActions>();
     t.on_value_changed(send!(|tg, f, value| E::TuningValueChanged(
-        target(tg),
-        field(f),
+        tg.into(),
+        f.into(),
         value
     )));
-    t.on_soft_stop_toggled(send!(|tg, on| E::SoftStopToggled(target(tg), on)));
-    t.on_save(send!(|tg| E::Save(target(tg))));
-    t.on_revert(send!(|tg| E::Revert(target(tg))));
+    t.on_soft_stop_toggled(send!(|tg, on| E::SoftStopToggled(tg.into(), on)));
+    t.on_save(send!(|tg| E::Save(tg.into())));
+    t.on_revert(send!(|tg| E::Revert(tg.into())));
 
     let p = ui.global::<ProfilesState>();
     p.on_wheel_selected(send!(|index| E::ProfilesWheelSelected(index)));
@@ -935,9 +913,7 @@ fn wire(ui: &MainWindow, inner: &Rc<Inner>) {
     p.on_browse_executable(send!(|| E::BrowseExecutable));
     p.on_duplicate_profile(send!(|| E::DuplicateProfile));
     p.on_delete_profile(send!(|| E::DeleteProfile));
-    p.on_import_policy_changed(send!(|policy| E::ImportPolicyChanged(
-        present::policy_from(policy)
-    )));
+    p.on_import_policy_changed(send!(|policy| E::ImportPolicyChanged(policy.into())));
     p.on_import_confirm(send!(|| E::ImportConfirm));
     p.on_import_cancel(send!(|| E::ImportCancel));
     p.on_start_broker(send!(|| E::StartBroker));
@@ -947,19 +923,14 @@ fn wire(ui: &MainWindow, inner: &Rc<Inner>) {
     i.on_reset_observations(send!(|| E::ResetObservations));
     i.on_raw_expanded_changed(send!(|v| E::RawExpanded(v)));
     i.on_force_test_pressed(send!(|direction, pressed| E::ForceTestPressed(
-        match direction {
-            ForceDirection::Left => HoldDirection::Left,
-            ForceDirection::Right => HoldDirection::Right,
-        },
+        direction.into(),
         pressed
     )));
 
     let d = ui.global::<DiagnosticsState>();
     d.on_export_support_bundle(send!(|include| E::ExportSupportBundle(include)));
     d.on_bundle_include_private_changed(send!(|v| E::BundleIncludePrivateChanged(v)));
-    d.on_severity_filter_changed(send!(|f| E::SeverityFilterChanged(
-        present::severity_filter_from(f)
-    )));
+    d.on_severity_filter_changed(send!(|f| E::SeverityFilterChanged(f.into())));
     d.on_refresh(send!(|| E::DiagnosticsRefresh));
     d.on_counters_expanded_changed(send!(|v| E::CountersExpanded(v)));
 
@@ -968,7 +939,7 @@ fn wire(ui: &MainWindow, inner: &Rc<Inner>) {
     s.on_start_broker(send!(|| E::StartBroker));
     s.on_stop_broker(send!(|| E::StopBroker));
     s.on_stop_broker_on_exit_changed(send!(|v| E::StopBrokerOnExitChanged(v)));
-    s.on_theme_mode_changed(send!(|mode| E::ThemeModeChanged(present::theme_from(mode))));
+    s.on_theme_mode_changed(send!(|mode| E::ThemeModeChanged(mode.into())));
     s.on_enable_soft_stop_changed(send!(|on| E::SoftStopPreferenceChanged(on)));
 
     let pv = ui.global::<ProviderState>();

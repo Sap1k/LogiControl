@@ -12,7 +12,8 @@ use logicontrol_ui::provider::{ProviderState, SetupAction, SetupExit, SetupOutco
 use logicontrol_ui::reduce::{Effect, HostEvent, UiEvent};
 use logicontrol_ui::scenario::demo_provider;
 use logicontrol_ui::state::{ConfirmSubject, Connection, MessageAction, MessageKind};
-use logicontrol_ui::{ProviderStatus, strings};
+use logicontrol_ui::strings;
+use logicontrol_ui::ui::ProviderStatus;
 
 fn with_provider(state: ProviderState) -> Harness {
     let mut h = demo_harness();

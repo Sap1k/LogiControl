@@ -20,7 +20,8 @@ use logicontrol_ui::reduce::{
 };
 use logicontrol_ui::scenario::Scenario;
 use logicontrol_ui::state::*;
-use logicontrol_ui::{BrokerStatus, ContentState, strings};
+use logicontrol_ui::strings;
+use logicontrol_ui::ui::{BrokerStatus, ContentState};
 
 fn broker_error(kind: ErrorKind, field: Option<&str>) -> ClientError {
     ClientError::Broker {
@@ -1070,7 +1071,7 @@ fn severity_filter_is_passed_to_the_broker() {
         view.diagnostics
             .events
             .iter()
-            .all(|e| e.severity == logicontrol_ui::MessageKind::Error)
+            .all(|e| e.severity == logicontrol_ui::ui::MessageKind::Error)
     );
 }
 
@@ -1099,7 +1100,7 @@ fn changing_the_severity_filter_keeps_the_rows_until_the_new_page_arrives() {
         after
             .events
             .iter()
-            .all(|e| e.severity == logicontrol_ui::MessageKind::Error)
+            .all(|e| e.severity == logicontrol_ui::ui::MessageKind::Error)
     );
 }
 

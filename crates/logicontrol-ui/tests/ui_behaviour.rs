@@ -16,10 +16,10 @@ use logicontrol_ui::fake::{FakeBroker, demo};
 use logicontrol_ui::prefs::ThemeMode;
 use logicontrol_ui::reduce::UiEvent;
 use logicontrol_ui::scenario::{self, Execution, Scenario};
-use logicontrol_ui::{
-    AppState, ForceDirection, InputTestState, MainWindow, Page, ProfilesState, TuningActions,
-    WheelState, strings,
+use logicontrol_ui::ui::{
+    AppState, ForceDirection, InputTestState, Page, ProfilesState, TuningActions, WheelState,
 };
+use logicontrol_ui::{MainWindow, strings};
 use slint::platform::{Key, PointerEventButton, WindowEvent};
 use slint::{ComponentHandle, LogicalPosition, LogicalSize, SharedString};
 
@@ -37,7 +37,7 @@ fn window_sized(scenario: Scenario, page: Page, height: f32) -> (MainWindow, Run
     let running = scenario::launch(
         &ui,
         scenario,
-        logicontrol_ui::present::page_from(page),
+        page.into(),
         ThemeMode::Light,
         Execution::Inline,
     )
@@ -327,7 +327,7 @@ fn bare_input_window() -> MainWindow {
     logicontrol_ui::install_helpers(&ui);
     ui.global::<AppState>().set_current_page(Page::InputTest);
     let page = ui.global::<InputTestState>();
-    page.set_content_state(logicontrol_ui::ContentState::Ready);
+    page.set_content_state(logicontrol_ui::ui::ContentState::Ready);
     page.set_force_test_enabled(true);
     ui.window().set_size(LogicalSize::new(1120.0, 2400.0));
     ui.show().expect("show");
@@ -421,7 +421,7 @@ fn every_page_builds_in_every_scenario() {
             let _running = scenario::launch(
                 &ui,
                 scenario,
-                logicontrol_ui::present::page_from(page),
+                page.into(),
                 ThemeMode::Dark,
                 Execution::Inline,
             )

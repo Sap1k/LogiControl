@@ -13,9 +13,10 @@
 use std::time::Duration;
 
 use i_slint_backend_testing::{AccessibleRole, ElementHandle, ElementQuery};
+use logicontrol_ui::MainWindow;
 use logicontrol_ui::prefs::ThemeMode;
 use logicontrol_ui::scenario::{self, Execution, Scenario};
-use logicontrol_ui::{MainWindow, Page};
+use logicontrol_ui::ui::Page;
 use slint::platform::{PointerEventButton, WindowEvent};
 use slint::{ComponentHandle, LogicalPosition, LogicalSize};
 
@@ -69,7 +70,7 @@ fn switching_the_event_filter_keeps_the_page_scrolled_to_the_events() {
     let _running = scenario::launch(
         &ui,
         Scenario::Ready,
-        logicontrol_ui::present::page_from(Page::Diagnostics),
+        Page::Diagnostics.into(),
         ThemeMode::Light,
         Execution::Inline,
     )
@@ -81,8 +82,8 @@ fn switching_the_event_filter_keeps_the_page_scrolled_to_the_events() {
     // Start from the shortest list (errors only): the events card is the last
     // on the page, so scrolled to it the page is at its end, and a shorter
     // list would legitimately pull the view back. Growing lists must not.
-    ui.global::<logicontrol_ui::DiagnosticsState>()
-        .invoke_severity_filter_changed(logicontrol_ui::SeverityFilter::ErrorsOnly);
+    ui.global::<logicontrol_ui::ui::DiagnosticsState>()
+        .invoke_severity_filter_changed(logicontrol_ui::ui::SeverityFilter::ErrorsOnly);
     step(500);
 
     // Scroll the page until the filter of the events card is on screen.

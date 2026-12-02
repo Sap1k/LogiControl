@@ -18,11 +18,12 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use i_slint_backend_testing::{AccessibleRole, ElementHandle, ElementQuery};
+use logicontrol_ui::MainWindow;
 use logicontrol_ui::app::App;
-use logicontrol_ui::prefs::ThemeMode as PrefTheme;
+use logicontrol_ui::prefs::ThemeMode;
 use logicontrol_ui::reduce::UiEvent;
 use logicontrol_ui::scenario::{self, Execution, Scenario};
-use logicontrol_ui::{MainWindow, Page, ProfilesState, Theme, ThemeMode};
+use logicontrol_ui::ui::{Page, ProfilesState, Theme};
 use slint::platform::software_renderer::{MinimalSoftwareWindow, RepaintBufferType};
 use slint::platform::{Platform, PointerEventButton, WindowAdapter, WindowEvent};
 use slint::{ComponentHandle, LogicalPosition, Model, Rgb8Pixel};
@@ -513,16 +514,11 @@ fn render(
     let window = MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer);
     *platform_window.borrow_mut() = Some(window.clone());
     let ui = MainWindow::new()?;
-    let theme = match shot.theme {
-        ThemeMode::Light => PrefTheme::Light,
-        ThemeMode::Dark => PrefTheme::Dark,
-        ThemeMode::System => PrefTheme::System,
-    };
     let _app = scenario::launch(
         &ui,
         shot.scenario,
-        logicontrol_ui::present::page_from(shot.page),
-        theme,
+        shot.page.into(),
+        shot.theme,
         Execution::Inline,
     )?;
     ui.global::<Theme>().set_high_contrast(shot.high_contrast);

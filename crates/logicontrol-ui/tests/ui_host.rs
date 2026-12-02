@@ -13,7 +13,8 @@ use logicontrol_ui::prefs::ThemeMode;
 use logicontrol_ui::reduce::UiEvent;
 use logicontrol_ui::scenario::{self, Execution, Scenario};
 use logicontrol_ui::state::HoldDirection;
-use logicontrol_ui::{MainWindow, Page, ProviderState, ProviderStatus, strings};
+use logicontrol_ui::ui::{Page, ProviderState, ProviderStatus};
+use logicontrol_ui::{MainWindow, strings};
 use slint::winit_030::winit::event::WindowEvent;
 use slint::{ComponentHandle, LogicalSize};
 
@@ -26,7 +27,7 @@ fn window(scenario: Scenario, page: Page) -> (MainWindow, (App, FakeBroker)) {
     let running = scenario::launch(
         &ui,
         scenario,
-        logicontrol_ui::present::page_from(page),
+        page.into(),
         ThemeMode::Light,
         Execution::Inline,
     )

@@ -15,7 +15,8 @@ use logicontrol_ui::harness::Harness;
 use logicontrol_ui::present::present;
 use logicontrol_ui::reduce::{Effect, PickKind, PickOutcome, UiEvent};
 use logicontrol_ui::state::*;
-use logicontrol_ui::{ImportAction, strings};
+use logicontrol_ui::strings;
+use logicontrol_ui::ui::ImportAction;
 
 fn pick_file(h: &mut Harness, kind: PickKind, outcome: PickOutcome) {
     let token = h.last_pick(kind).expect("a file dialog was requested");
@@ -371,11 +372,11 @@ fn broker_disappearing_and_reappearing() {
     let view = present(&h.state);
     assert_eq!(
         view.profiles.content_state,
-        logicontrol_ui::ContentState::BrokerStopped
+        logicontrol_ui::ui::ContentState::BrokerStopped
     );
     assert_eq!(
         view.app.broker_status,
-        logicontrol_ui::BrokerStatus::ConnectionLost
+        logicontrol_ui::ui::BrokerStatus::ConnectionLost
     );
     // Restarted broker: re-attached on the next tick, drafts kept.
     h.fake.set_running(true);

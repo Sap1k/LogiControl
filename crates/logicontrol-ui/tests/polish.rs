@@ -15,7 +15,8 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use i_slint_backend_testing::{AccessibleRole, ElementHandle, ElementQuery};
-use logicontrol_ui::{AppState, ConfirmRequest, InfoMessage, MainWindow, MessageKind, Page};
+use logicontrol_ui::MainWindow;
+use logicontrol_ui::ui::{AppState, ConfirmRequest, InfoMessage, MessageKind, Page};
 use slint::platform::{Key, PointerEventButton, WindowEvent};
 use slint::{ComponentHandle, LogicalPosition, LogicalSize, ModelRc, SharedString, VecModel};
 
@@ -119,7 +120,7 @@ fn clicking_a_segment_selects_it_without_a_focus_outline() {
     let picked = Rc::new(RefCell::new(Vec::new()));
     {
         let picked = picked.clone();
-        ui.global::<logicontrol_ui::DiagnosticsState>()
+        ui.global::<logicontrol_ui::ui::DiagnosticsState>()
             .on_severity_filter_changed(move |f| picked.borrow_mut().push(f));
     }
     let errors = find(&ui, "Errors", AccessibleRole::Tab);
@@ -160,11 +161,11 @@ fn selecting_a_segment_moves_nothing() {
     for index in [2, 1, 0] {
         // Selection comes from Rust: emulate it.
         let filter = [
-            logicontrol_ui::SeverityFilter::All,
-            logicontrol_ui::SeverityFilter::WarningsAndErrors,
-            logicontrol_ui::SeverityFilter::ErrorsOnly,
+            logicontrol_ui::ui::SeverityFilter::All,
+            logicontrol_ui::ui::SeverityFilter::WarningsAndErrors,
+            logicontrol_ui::ui::SeverityFilter::ErrorsOnly,
         ][index];
-        ui.global::<logicontrol_ui::DiagnosticsState>()
+        ui.global::<logicontrol_ui::ui::DiagnosticsState>()
             .set_severity_filter(filter);
         step(300);
         assert_eq!(control.size(), size, "the control changed size");

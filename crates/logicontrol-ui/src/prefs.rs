@@ -26,6 +26,8 @@ pub enum ThemeMode {
     Dark,
 }
 
+crate::mirror_enum!(ThemeMode, crate::ui::ThemeMode, [System, Light, Dark]);
+
 /// What happens to the broker when the user exits LogiControl.
 #[derive(Copy, Clone, Eq, PartialEq, Hash, Debug, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

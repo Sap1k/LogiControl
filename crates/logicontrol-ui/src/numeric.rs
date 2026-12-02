@@ -93,14 +93,14 @@ pub fn parsed_number(
     maximum: i32,
     step: i32,
     suffix: &str,
-) -> crate::ParsedNumber {
+) -> crate::ui::ParsedNumber {
     match parse_entry(text, minimum, maximum, step, suffix) {
-        Ok(value) => crate::ParsedNumber {
+        Ok(value) => crate::ui::ParsedNumber {
             ok: true,
             value,
             error: Default::default(),
         },
-        Err(_) => crate::ParsedNumber {
+        Err(_) => crate::ui::ParsedNumber {
             ok: false,
             value: 0,
             error: strings::entry_range_error(minimum.min(maximum), maximum.max(minimum)).into(),

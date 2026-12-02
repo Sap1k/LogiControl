@@ -7,9 +7,10 @@
 use std::time::Duration;
 
 use i_slint_backend_testing::{AccessibleRole, ElementHandle, ElementQuery};
+use logicontrol_ui::MainWindow;
 use logicontrol_ui::prefs::ThemeMode;
 use logicontrol_ui::scenario::{self, Execution, Scenario};
-use logicontrol_ui::{MainWindow, Page};
+use logicontrol_ui::ui::Page;
 use slint::{ComponentHandle, LogicalSize};
 
 fn window(scenario: Scenario, page: Page) -> (MainWindow, impl Sized) {
@@ -18,7 +19,7 @@ fn window(scenario: Scenario, page: Page) -> (MainWindow, impl Sized) {
     let running = scenario::launch(
         &ui,
         scenario,
-        logicontrol_ui::present::page_from(page),
+        page.into(),
         ThemeMode::Dark,
         Execution::Inline,
     )
