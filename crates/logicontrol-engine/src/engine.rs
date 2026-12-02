@@ -48,7 +48,7 @@
 //! can never overflow, and no operation is ever refused because of it. The
 //! legacy engine held 63 entries and threw when a 64th was added.
 
-use crate::api::{ConditionChangeKind, ConditionSlotChange, MixerSnapshot};
+use crate::api::{ConditionChange, ConditionSlotChange, MixerSnapshot};
 use crate::condition_queue::ConditionQueue;
 use crate::sine_table::{SINE_TABLE, SINE_TABLE_BITS};
 use logicontrol_common::Micros;
@@ -356,7 +356,7 @@ impl EffectEngine {
 
         entry.definition = definition;
         if entry.condition.is_some_and(|binding| binding.running) {
-            self.queue_condition(index, ConditionChangeKind::Update);
+            self.queue_condition(index, ConditionChange::Update);
         }
 
         Ok(handle)
@@ -771,12 +771,11 @@ impl EffectEngine {
             return;
         }
 
-        let kind = if should_run {
-            ConditionChangeKind::Start
+        if should_run {
+            self.queue_condition(index, ConditionChange::Start);
         } else {
-            ConditionChangeKind::Stop
-        };
-        self.queue_condition(index, kind);
+            self.queue_condition_stop(index);
+        }
         if let Some(binding) = self.entries[index]
             .as_mut()
             .and_then(|entry| entry.condition.as_mut())
@@ -799,33 +798,44 @@ impl EffectEngine {
                 .and_then(|entry| entry.condition)
                 .is_some_and(|binding| binding.running);
             if running {
-                self.queue_condition(index, ConditionChangeKind::Update);
+                self.queue_condition(index, ConditionChange::Update);
             }
         }
     }
 
-    /// Queues a change for the condition slot bound to `index`.
-    fn queue_condition(&mut self, index: usize, kind: ConditionChangeKind) {
+    /// Queues a Start or Update (`make`) with the effect's current scaled
+    /// parameters for the condition slot bound to `index`.
+    fn queue_condition(&mut self, index: usize, make: fn(ConditionParameters) -> ConditionChange) {
+        let Some(entry) = self.entries[index].as_ref() else {
+            return;
+        };
+        // Only condition effects are ever bound to a slot.
+        let (Some(binding), EffectParameters::Condition(condition)) =
+            (entry.condition, &entry.definition.parameters)
+        else {
+            return;
+        };
+        let change = make(self.prepare_condition(&entry.definition.common, condition));
+        self.condition_queue.push(ConditionSlotChange {
+            change,
+            slot: binding.slot,
+            handle: entry.handle,
+        });
+    }
+
+    /// Queues a Stop for the condition slot bound to `index`.
+    fn queue_condition_stop(&mut self, index: usize) {
         let Some(entry) = self.entries[index].as_ref() else {
             return;
         };
         let Some(binding) = entry.condition else {
             return;
         };
-        let parameters = match (&entry.definition.parameters, kind) {
-            (_, ConditionChangeKind::Stop) => None,
-            (EffectParameters::Condition(condition), _) => {
-                Some(self.prepare_condition(&entry.definition.common, condition))
-            }
-            _ => None,
-        };
-        let change = ConditionSlotChange {
-            change: kind,
+        self.condition_queue.push(ConditionSlotChange {
+            change: ConditionChange::Stop,
             slot: binding.slot,
             handle: entry.handle,
-            parameters,
-        };
-        self.condition_queue.push(change);
+        });
     }
 
     /// Scales condition parameters by the effect gain, game gain and master

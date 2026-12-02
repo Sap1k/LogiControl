@@ -7,7 +7,8 @@
 mod common;
 
 use common::*;
-use logicontrol_engine::{ConditionChangeKind, Coordinator, EffectEngine};
+use logicontrol_engine::{Coordinator, EffectEngine};
+use logicontrol_protocol::FirmwareSlotOperation;
 use logicontrol_protocol::ipc::{ResultCode, limits};
 use logicontrol_protocol::validate::MAXIMUM_EFFECTS_PER_SESSION;
 use logicontrol_protocol::{
@@ -59,7 +60,7 @@ fn condition_slots_allocate_lowest_free_and_reject_fourth() {
     for slot in 0..3u8 {
         let change = engine.pop_condition_change().expect("change");
         assert_eq!(change.slot, slot);
-        assert_eq!(change.change, ConditionChangeKind::Start);
+        assert_eq!(change.change.operation(), FirmwareSlotOperation::Start);
     }
 }
 
@@ -73,16 +74,16 @@ fn condition_slot_survives_pause_and_is_reused_after_stop() {
 
     engine.pause(us(0));
     let paused = engine.pop_condition_change().unwrap();
-    assert_eq!(paused.change, ConditionChangeKind::Stop);
+    assert_eq!(paused.change.operation(), FirmwareSlotOperation::Stop);
     assert_eq!(paused.slot, start.slot);
     engine.continue_playback(us(0)).unwrap();
     let resume = engine.pop_condition_change().unwrap();
-    assert_eq!(resume.change, ConditionChangeKind::Start);
+    assert_eq!(resume.change.operation(), FirmwareSlotOperation::Start);
     assert_eq!(resume.slot, start.slot);
 
     engine.stop(first).unwrap();
     let stop = engine.pop_condition_change().unwrap();
-    assert_eq!(stop.change, ConditionChangeKind::Stop);
+    assert_eq!(stop.change.operation(), FirmwareSlotOperation::Stop);
     engine.start(us(0), second, 1, false, true).unwrap();
     let reused = engine.pop_condition_change().unwrap();
     assert_eq!(reused.slot, start.slot);
@@ -202,7 +203,7 @@ fn delayed_condition_reserves_slot_but_does_not_activate_firmware_early() {
     assert!(engine.pop_condition_change().is_none());
     engine.render(us(5_000));
     let started = engine.pop_condition_change().expect("start");
-    assert_eq!(started.change, ConditionChangeKind::Start);
+    assert_eq!(started.change.operation(), FirmwareSlotOperation::Start);
     assert_eq!(started.slot, 0);
 }
 
@@ -214,13 +215,13 @@ fn actuator_mute_stops_conditions_without_advancing_or_releasing_their_slots() {
     let started = engine.pop_condition_change().unwrap();
     engine.set_actuators_enabled(false).unwrap();
     let stopped = engine.pop_condition_change().unwrap();
-    assert_eq!(stopped.change, ConditionChangeKind::Stop);
+    assert_eq!(stopped.change.operation(), FirmwareSlotOperation::Stop);
     assert_eq!(stopped.slot, started.slot);
     assert!(engine.has_active_effects());
 
     engine.set_actuators_enabled(true).unwrap();
     let resumed = engine.pop_condition_change().unwrap();
-    assert_eq!(resumed.change, ConditionChangeKind::Start);
+    assert_eq!(resumed.change.operation(), FirmwareSlotOperation::Start);
     assert_eq!(resumed.slot, started.slot);
 }
 
@@ -243,7 +244,7 @@ fn condition_gain_updates_are_applied_in_documented_order() {
     let handle = download(&mut engine, definition);
     engine.start(us(0), handle, 1, false, true).unwrap();
     let change = engine.pop_condition_change().unwrap();
-    let parameters = change.parameters.unwrap();
+    let parameters = change.change.parameters().unwrap();
     assert_eq!(parameters.positive_coefficient, 2_000);
     assert_eq!(parameters.positive_saturation, 2_000);
 
@@ -255,8 +256,8 @@ fn condition_gain_updates_are_applied_in_documented_order() {
         })
         .unwrap();
     let refreshed = engine.pop_condition_change().unwrap();
-    assert_eq!(refreshed.change, ConditionChangeKind::Update);
-    let parameters = refreshed.parameters.unwrap();
+    assert_eq!(refreshed.change.operation(), FirmwareSlotOperation::Update);
+    let parameters = refreshed.change.parameters().unwrap();
     assert_eq!(parameters.positive_coefficient, 2_000);
     assert_eq!(parameters.positive_saturation, 1_000);
 }
@@ -339,10 +340,10 @@ fn solo_stops_other_effects_before_condition_slot_allocation() {
     engine.start(us(0), solo, 1, true, true).unwrap();
 
     let first_stop = engine.pop_condition_change().unwrap();
-    assert_eq!(first_stop.change, ConditionChangeKind::Stop);
+    assert_eq!(first_stop.change.operation(), FirmwareSlotOperation::Stop);
     assert_eq!(first_stop.slot, first_start.slot);
     let solo_start = engine.pop_condition_change().unwrap();
-    assert_eq!(solo_start.change, ConditionChangeKind::Start);
+    assert_eq!(solo_start.change.operation(), FirmwareSlotOperation::Start);
     assert_eq!(solo_start.slot, first_start.slot);
     assert_eq!(engine.state(first), Some(EffectPlaybackState::Stopped));
 }
@@ -430,7 +431,7 @@ fn natural_condition_completion_releases_its_slot_for_lowest_free_reuse() {
     let started = engine.pop_condition_change().unwrap();
     engine.render(us(1_000));
     let stopped = engine.pop_condition_change().unwrap();
-    assert_eq!(stopped.change, ConditionChangeKind::Stop);
+    assert_eq!(stopped.change.operation(), FirmwareSlotOperation::Stop);
     assert_eq!(stopped.slot, started.slot);
 
     assert_eq!(engine.start(us(1_000), next, 1, false, true), Ok(()));

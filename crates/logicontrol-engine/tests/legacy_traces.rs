@@ -66,9 +66,10 @@ mod common;
 use common::*;
 use logicontrol_common::{Micros, SessionId};
 use logicontrol_engine::{
-    ConditionChangeKind, ConditionSlotChange, Coordinator, EffectEngine, FixedSettingsPolicy,
-    Mixer, MixerSnapshot, SettingsPolicy,
+    ConditionSlotChange, Coordinator, EffectEngine, FixedSettingsPolicy, Mixer, MixerSnapshot,
+    SettingsPolicy,
 };
+use logicontrol_protocol::FirmwareSlotOperation;
 use logicontrol_protocol::ipc::ResultCode;
 use logicontrol_protocol::{
     EffectUpdateMask, ForceTestDirection, ProviderDeviceCommand, RuntimeSettings,
@@ -239,10 +240,10 @@ fn compare_changes(ctx: &mut Ctx, changes: &[ConditionSlotChange], expected: &Va
     let actual_list: Vec<String> = changes
         .iter()
         .map(|change| {
-            let kind = match change.change {
-                ConditionChangeKind::Start => "start",
-                ConditionChangeKind::Update => "update",
-                ConditionChangeKind::Stop => "stop",
+            let kind = match change.change.operation() {
+                FirmwareSlotOperation::Start => "start",
+                FirmwareSlotOperation::Update => "update",
+                FirmwareSlotOperation::Stop => "stop",
             };
             describe(kind, i64::from(change.slot) + 1, i64::from(change.handle))
         })
@@ -253,7 +254,10 @@ fn compare_changes(ctx: &mut Ctx, changes: &[ConditionSlotChange], expected: &Va
         .collect();
     ctx.eq("condition_changes", actual_list, expected_list);
 
-    let actual_parameters: Vec<_> = changes.iter().map(|change| change.parameters).collect();
+    let actual_parameters: Vec<_> = changes
+        .iter()
+        .map(|change| change.change.parameters())
+        .collect();
     let expected_parameters: Vec<_> = expected
         .iter()
         .map(|e| {

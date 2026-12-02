@@ -5,7 +5,7 @@
 mod common;
 
 use common::*;
-use logicontrol_engine::{ConditionChangeKind, ConditionSlotChange};
+use logicontrol_engine::{ConditionChange, ConditionSlotChange};
 use logicontrol_hid::testing::{FakeTransport, GateMode, OutputPath};
 use logicontrol_hid::{HidDeviceInfo, HidError, HidTransport};
 use logicontrol_protocol::{FirmwareSlot, WheelModel};
@@ -191,10 +191,9 @@ fn barriers_and_condition_changes_share_one_fifo() {
     pump.publish_barrier(wheel.protocol.disable_autocenter());
     assert!(gate.wait_entered(LONG));
     let stop_slot = |slot| ConditionSlotChange {
-        change: ConditionChangeKind::Stop,
+        change: ConditionChange::Stop,
         slot,
         handle: 1,
-        parameters: None,
     };
     pump.publish_condition_change(&stop_slot(0));
     pump.publish_barrier(wheel.protocol.enable_autocenter());

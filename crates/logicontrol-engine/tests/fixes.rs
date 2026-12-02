@@ -8,19 +8,18 @@ mod common;
 
 use common::*;
 use logicontrol_common::SessionId;
-use logicontrol_engine::{
-    ConditionChangeKind, Coordinator, CoordinatorEvent, EffectEngine, Mixer, SettingsPolicy,
-};
+use logicontrol_engine::{Coordinator, CoordinatorEvent, EffectEngine, Mixer, SettingsPolicy};
+use logicontrol_protocol::FirmwareSlotOperation;
 use logicontrol_protocol::ipc::ResultCode;
 use logicontrol_protocol::{
     ConditionKind, EffectCommon, EffectDefinition, EffectPlaybackState, EffectUpdateMask,
     ForceTestDirection, ProviderDeviceCommand, RuntimeSettings, Waveform,
 };
 
-fn kinds(mixer: &mut dyn Mixer) -> Vec<(ConditionChangeKind, u8, u32)> {
+fn kinds(mixer: &mut dyn Mixer) -> Vec<(FirmwareSlotOperation, u8, u32)> {
     drain_changes(mixer)
         .into_iter()
-        .map(|change| (change.change, change.slot, change.handle))
+        .map(|change| (change.change.operation(), change.slot, change.handle))
         .collect()
 }
 
@@ -36,7 +35,7 @@ fn upsert(coordinator: &mut Coordinator, session: SessionId, definition: &Effect
         .unwrap()
 }
 
-use ConditionChangeKind::{Start, Stop, Update};
+use FirmwareSlotOperation::{Start, Stop, Update};
 
 // ------------------------------------------------------------------ fix 1
 
@@ -379,7 +378,10 @@ fn fix_06_start_during_pause_takes_effect_on_continue() {
     // effects resume where they stopped.
     engine.continue_playback(us(5_000)).unwrap();
     let started = engine.pop_condition_change().unwrap();
-    assert_eq!((started.change, started.handle), (Start, spring_handle));
+    assert_eq!(
+        (started.change.operation(), started.handle),
+        (Start, spring_handle)
+    );
     assert_eq!(
         engine.state(ramp_handle),
         Some(EffectPlaybackState::Playing)
@@ -437,17 +439,20 @@ fn fix_07_restart_into_delay_stops_the_firmware_condition_for_the_delay() {
     engine.start(us(0), handle, 1, false, true).unwrap();
     assert!(engine.pop_condition_change().is_none());
     engine.render(us(5_000));
-    assert_eq!(engine.pop_condition_change().unwrap().change, Start);
+    assert_eq!(
+        engine.pop_condition_change().unwrap().change.operation(),
+        Start
+    );
 
     engine.start(us(6_000), handle, 1, false, true).unwrap();
     assert_eq!(engine.state(handle), Some(EffectPlaybackState::Delayed));
     let stopped = engine.pop_condition_change().unwrap();
-    assert_eq!((stopped.change, stopped.slot), (Stop, 0));
+    assert_eq!((stopped.change.operation(), stopped.slot), (Stop, 0));
     engine.render(us(10_999));
     assert!(engine.pop_condition_change().is_none());
     engine.render(us(11_000));
     let started = engine.pop_condition_change().unwrap();
-    assert_eq!((started.change, started.slot), (Start, 0));
+    assert_eq!((started.change.operation(), started.slot), (Start, 0));
 }
 
 // ------------------------------------------------------------------ fix 8
@@ -604,12 +609,15 @@ fn fix_12_condition_changes_coalesce_per_slot_and_keep_stop_before_start() {
     engine.start(us(2), third, 1, false, true).unwrap();
     engine.set_game_gain(5_000).unwrap();
     let changes = drain_changes(&mut engine);
-    let summary: Vec<_> = changes.iter().map(|c| (c.change, c.slot)).collect();
+    let summary: Vec<_> = changes
+        .iter()
+        .map(|c| (c.change.operation(), c.slot))
+        .collect();
     assert_eq!(summary, vec![(Start, 1), (Start, 2), (Update, 0)]);
     assert!(
         changes
             .iter()
-            .all(|c| c.parameters.unwrap().positive_coefficient == 2_500)
+            .all(|c| c.change.parameters().unwrap().positive_coefficient == 2_500)
     );
 
     // Solo: every Stop precedes the Start that reuses a slot.
@@ -636,7 +644,8 @@ fn fix_12_condition_changes_coalesce_per_slot_and_keep_stop_before_start() {
 #[test]
 fn a_negative_direction_does_not_turn_a_spring_into_a_repelling_one() {
     use logicontrol_common::Micros;
-    use logicontrol_engine::{ConditionChangeKind, EffectEngine};
+    use logicontrol_engine::EffectEngine;
+    use logicontrol_protocol::FirmwareSlotOperation;
     use logicontrol_protocol::{
         ConditionKind, ConditionParameters, EffectCommon, EffectDefinition, EffectParameters,
     };
@@ -670,8 +679,11 @@ fn a_negative_direction_does_not_turn_a_spring_into_a_repelling_one() {
             .expect("start");
         engine.render(Micros(0));
         let change = engine.pop_condition_change().expect("a condition change");
-        assert_eq!(change.change, ConditionChangeKind::Start);
-        change.parameters.expect("start carries parameters")
+        assert_eq!(change.change.operation(), FirmwareSlotOperation::Start);
+        change
+            .change
+            .parameters()
+            .expect("start carries parameters")
     };
 
     let forward = prepared(10_000);

@@ -6,9 +6,8 @@ mod common;
 
 use common::*;
 use logicontrol_common::{Micros, SessionId};
-use logicontrol_engine::{
-    ConditionChangeKind, Coordinator, CoordinatorEvent, EffectEngine, Mixer, SettingsPolicy,
-};
+use logicontrol_engine::{Coordinator, CoordinatorEvent, EffectEngine, Mixer, SettingsPolicy};
+use logicontrol_protocol::FirmwareSlotOperation;
 use logicontrol_protocol::ipc::ResultCode;
 use logicontrol_protocol::{
     ConditionKind, EffectCommon, EffectPlaybackState, EffectUpdateMask, ForceTestDirection,
@@ -126,7 +125,7 @@ fn emergency_stop_inhibits_output_stops_everything_and_refuses_until_reset() {
     assert!(coordinator.take_stop_all_barrier());
     let changes = drain_changes(&mut coordinator);
     assert_eq!(changes.len(), 1);
-    assert_eq!(changes[0].change, ConditionChangeKind::Stop);
+    assert_eq!(changes[0].change.operation(), FirmwareSlotOperation::Stop);
     assert_eq!(changes[0].handle, spring_handle);
     assert_eq!(
         coordinator.effect_status(session, constant_handle),
@@ -303,7 +302,7 @@ fn close_session_resets_effects_and_requests_barrier_only_for_the_owner() {
     assert_eq!(coordinator.owner_session(), None);
     let changes = drain_changes(&mut coordinator);
     assert_eq!(changes.len(), 1);
-    assert_eq!(changes[0].change, ConditionChangeKind::Stop);
+    assert_eq!(changes[0].change.operation(), FirmwareSlotOperation::Stop);
     assert_eq!(changes[0].handle, spring_handle);
     assert_eq!(coordinator.session_count(), 0);
     assert_eq!(
@@ -325,7 +324,7 @@ fn closing_a_released_session_still_delivers_its_pending_condition_stops() {
     let next = coordinator.open_session(us(1), None).unwrap();
     let changes = drain_changes(&mut coordinator);
     assert_eq!(changes.len(), 1);
-    assert_eq!(changes[0].change, ConditionChangeKind::Stop);
+    assert_eq!(changes[0].change.operation(), FirmwareSlotOperation::Stop);
     assert_eq!(changes[0].handle, handle);
     assert_eq!(coordinator.session_count(), 1);
     assert!(coordinator.heartbeat(us(2), next).is_ok());
@@ -357,9 +356,9 @@ fn condition_queue_never_refuses_and_keeps_only_meaningful_changes() {
     let changes: Vec<_> = std::iter::from_fn(|| engine.pop_condition_change()).collect();
     assert_eq!(changes.len(), 3);
     for (slot, change) in changes.iter().enumerate() {
-        assert_eq!(change.change, ConditionChangeKind::Start);
+        assert_eq!(change.change.operation(), FirmwareSlotOperation::Start);
         assert_eq!(usize::from(change.slot), slot);
-        assert_eq!(change.parameters.unwrap().positive_coefficient, 0);
+        assert_eq!(change.change.parameters().unwrap().positive_coefficient, 0);
     }
 
     // Force-reducing operations: Stops are always delivered.
@@ -372,7 +371,7 @@ fn condition_queue_never_refuses_and_keeps_only_meaningful_changes() {
     assert!(
         changes
             .iter()
-            .all(|c| c.change == ConditionChangeKind::Stop)
+            .all(|c| c.change.operation() == FirmwareSlotOperation::Stop)
     );
 }
 
@@ -397,7 +396,7 @@ fn coordinator_settings_change_is_never_refused() {
     assert!(
         changes
             .iter()
-            .all(|c| c.change == ConditionChangeKind::Start)
+            .all(|c| c.change.operation() == FirmwareSlotOperation::Start)
     );
     // Safety paths still work and deliver a Stop for every running slot.
     coordinator.emergency_stop(us(0));
@@ -406,7 +405,7 @@ fn coordinator_settings_change_is_never_refused() {
     assert!(
         changes
             .iter()
-            .all(|c| c.change == ConditionChangeKind::Stop)
+            .all(|c| c.change.operation() == FirmwareSlotOperation::Stop)
     );
     assert!(coordinator.take_stop_all_barrier());
 }
@@ -437,7 +436,7 @@ fn many_ownership_cycles_without_draining_never_overflow() {
     }
     let changes = drain_changes(&mut coordinator);
     assert_eq!(changes.len(), 1);
-    assert_eq!(changes[0].change, ConditionChangeKind::Stop);
+    assert_eq!(changes[0].change.operation(), FirmwareSlotOperation::Stop);
     assert_eq!(changes[0].slot, 0);
 
     // With a final Start pending, the Stop precedes it.
@@ -450,13 +449,13 @@ fn many_ownership_cycles_without_draining_never_overflow() {
         .unwrap();
     let changes: Vec<_> = drain_changes(&mut coordinator)
         .into_iter()
-        .map(|c| (c.change, c.handle))
+        .map(|c| (c.change.operation(), c.handle))
         .collect();
     assert_eq!(
         changes,
         vec![
-            (ConditionChangeKind::Stop, ha),
-            (ConditionChangeKind::Start, hb)
+            (FirmwareSlotOperation::Stop, ha),
+            (FirmwareSlotOperation::Start, hb)
         ]
     );
 }
@@ -608,7 +607,12 @@ fn condition_preparation_uses_the_class_gain_for_each_kind() {
         };
         let handle = download(&mut engine, condition(effect_common, kind, 10_000, -10_000));
         engine.start(us(0), handle, 1, false, true).unwrap();
-        let parameters = engine.pop_condition_change().unwrap().parameters.unwrap();
+        let parameters = engine
+            .pop_condition_change()
+            .unwrap()
+            .change
+            .parameters()
+            .unwrap();
         assert_eq!(parameters.kind, kind);
         // The direction scales by its magnitude only: the coefficients keep
         // their own signs (the first implementation flipped them here).

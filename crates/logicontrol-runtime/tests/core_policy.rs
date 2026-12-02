@@ -7,7 +7,7 @@ mod common;
 
 use common::*;
 use logicontrol_common::{Clock, Micros};
-use logicontrol_engine::{ConditionChangeKind, ConditionSlotChange, Coordinator, CoordinatorEvent};
+use logicontrol_engine::{ConditionChange, ConditionSlotChange, Coordinator, CoordinatorEvent};
 use logicontrol_protocol::{
     ClassicWheelProtocol, ConditionKind, ConditionParameters, FirmwareSlot, RuntimeSettings,
 };
@@ -243,11 +243,10 @@ fn condition_changes_are_published_in_order_after_the_force() {
         negative_saturation: 10_000,
         dead_band: 0,
     };
-    let change = |kind, slot| ConditionSlotChange {
-        change: kind,
+    let change = |change, slot| ConditionSlotChange {
+        change,
         slot,
         handle: 9,
-        parameters: (kind != ConditionChangeKind::Stop).then_some(spring),
     };
     let (mut core, clock) = core(script.mixer());
     let sink = RecordingSink::new();
@@ -257,13 +256,11 @@ fn condition_changes_are_published_in_order_after_the_force() {
         let mut state = script.lock();
         state
             .changes
-            .push_back(change(ConditionChangeKind::Start, 0));
+            .push_back(change(ConditionChange::Start(spring), 0));
         state
             .changes
-            .push_back(change(ConditionChangeKind::Update, 0));
-        state
-            .changes
-            .push_back(change(ConditionChangeKind::Stop, 0));
+            .push_back(change(ConditionChange::Update(spring), 0));
+        state.changes.push_back(change(ConditionChange::Stop, 0));
         state.stop_all_pending = true;
     }
     command(&mut core, &clock, |_, _| {});
@@ -272,9 +269,9 @@ fn condition_changes_are_published_in_order_after_the_force() {
         vec![
             Barrier(dfgt().stop_all()),
             Force(0),
-            SinkRecord::Condition(change(ConditionChangeKind::Start, 0)),
-            SinkRecord::Condition(change(ConditionChangeKind::Update, 0)),
-            SinkRecord::Condition(change(ConditionChangeKind::Stop, 0)),
+            SinkRecord::Condition(change(ConditionChange::Start(spring), 0)),
+            SinkRecord::Condition(change(ConditionChange::Update(spring), 0)),
+            SinkRecord::Condition(change(ConditionChange::Stop, 0)),
         ]
     );
 }

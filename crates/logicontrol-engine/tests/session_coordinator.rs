@@ -12,7 +12,8 @@ mod common;
 
 use common::*;
 use logicontrol_common::SessionId;
-use logicontrol_engine::{ConditionChangeKind, Coordinator, Mixer};
+use logicontrol_engine::{Coordinator, Mixer};
+use logicontrol_protocol::FirmwareSlotOperation;
 use logicontrol_protocol::ipc::ResultCode;
 use logicontrol_protocol::{
     EffectCommon, EffectParameters, EffectUpdateMask, ForceTestDirection, ProviderDeviceCommand,
@@ -25,10 +26,10 @@ fn ready() -> Coordinator {
     coordinator
 }
 
-fn kinds(coordinator: &mut Coordinator) -> Vec<ConditionChangeKind> {
+fn kinds(coordinator: &mut Coordinator) -> Vec<FirmwareSlotOperation> {
     drain_changes(coordinator)
         .into_iter()
-        .map(|change| change.change)
+        .map(|change| change.change.operation())
         .collect()
 }
 
@@ -104,7 +105,7 @@ fn owner_lease_expiry_stops_force_destroys_state_and_releases_slots() {
     assert_eq!(coordinator.owner_session(), None);
     // The Start was never drained, so only the Stop remains (the condition
     // queue coalesces per slot; legacy delivered Start then Stop).
-    assert_eq!(kinds(&mut coordinator), vec![ConditionChangeKind::Stop]);
+    assert_eq!(kinds(&mut coordinator), vec![FirmwareSlotOperation::Stop]);
     assert_eq!(
         coordinator.effect_status(session, handle),
         Err(ResultCode::SessionLost)
@@ -250,7 +251,7 @@ fn device_removal_invalidates_all_handles_and_releases_ownership_and_condition_s
     );
     // The Start was never drained, so only the Stop remains (the condition
     // queue coalesces per slot; legacy delivered Start then Stop).
-    assert_eq!(kinds(&mut coordinator), vec![ConditionChangeKind::Stop]);
+    assert_eq!(kinds(&mut coordinator), vec![FirmwareSlotOperation::Stop]);
 }
 
 #[test]
