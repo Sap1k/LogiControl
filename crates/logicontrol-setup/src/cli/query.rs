@@ -2,7 +2,7 @@
 
 //! The read-only commands, `plan` and `status`.
 
-use super::args::Args;
+use super::args::{PlanArgs, StatusArgs};
 use super::dlls::{absolute, inspect_dll, resolve_dlls};
 use super::result::{CommandResult, Outcome, plan_document};
 use super::{Host, state_dir};
@@ -10,24 +10,29 @@ use crate::discovery;
 use crate::plan::Plan;
 use crate::status::{self, StatusInputs};
 
-pub(super) fn run_plan(args: &Args, host: &mut dyn Host) -> CommandResult {
-    let command = Some(args.command.as_str());
-    let (x64, x86, note) = match resolve_dlls(args, host) {
+pub(super) fn run_plan(
+    command: Option<&str>,
+    args: &PlanArgs,
+    host: &mut dyn Host,
+) -> CommandResult {
+    let (x64, x86, note) = match resolve_dlls(&args.dlls, host) {
         Ok((x64, x86)) => (x64, x86, None),
-        Err((message, _)) => {
+        Err(error) => {
             // A plan does not need the files: fall back to the packaged names.
             let dir = host.executable_dir().unwrap_or_default();
             let x64 = args
+                .dlls
                 .x64
-                .clone()
-                .and_then(|p| absolute(&p).ok())
+                .as_deref()
+                .and_then(|p| absolute(p).ok())
                 .unwrap_or_else(|| dir.join(discovery::PACKAGED_X64).display().to_string());
             let x86 = args
+                .dlls
                 .x86
-                .clone()
-                .and_then(|p| absolute(&p).ok())
+                .as_deref()
+                .and_then(|p| absolute(p).ok())
                 .unwrap_or_else(|| dir.join(discovery::PACKAGED_X86).display().to_string());
-            (x64, x86, Some(message))
+            (x64, x86, Some(error))
         }
     };
     let plan = Plan::new(&x64, &x86);
@@ -47,9 +52,12 @@ pub(super) fn run_plan(args: &Args, host: &mut dyn Host) -> CommandResult {
     result
 }
 
-pub(super) fn run_status(args: &Args, host: &mut dyn Host) -> CommandResult {
-    let command = Some(args.command.as_str());
-    let state = match state_dir(args, host) {
+pub(super) fn run_status(
+    command: Option<&str>,
+    args: &StatusArgs,
+    host: &mut dyn Host,
+) -> CommandResult {
+    let state = match state_dir(args.state_dir.as_deref(), host) {
         Ok(state) => state,
         Err(error) => {
             let mut result = CommandResult::new(
@@ -61,7 +69,7 @@ pub(super) fn run_status(args: &Args, host: &mut dyn Host) -> CommandResult {
             return result;
         }
     };
-    let expected = resolve_dlls(args, host).ok();
+    let expected = resolve_dlls(&args.dlls, host).ok();
     let report = status::status(
         host.registry(),
         &state,

@@ -2,18 +2,21 @@
 
 //! `uninstall` (and its spelling `unregister`).
 
-use super::args::Args;
+use super::args::UninstallArgs;
 use super::result::{ChangeAction, CommandResult, Outcome, change};
 use super::{Host, require_elevation, state_dir};
 use crate::engine::{self, KeyOutcome, TreeOutcome, UnregisterError, ValueOutcome};
 use crate::registry::display_value_name;
 
-pub(super) fn run_uninstall(args: &Args, host: &mut dyn Host) -> CommandResult {
-    let command = Some(args.command.as_str());
+pub(super) fn run_uninstall(
+    command: Option<&str>,
+    args: &UninstallArgs,
+    host: &mut dyn Host,
+) -> CommandResult {
     if let Some(refusal) = require_elevation(command, host) {
         return refusal;
     }
-    let state = match state_dir(args, host) {
+    let state = match state_dir(args.state_dir.as_deref(), host) {
         Ok(state) => state,
         Err(error) => {
             let mut result = CommandResult::new(

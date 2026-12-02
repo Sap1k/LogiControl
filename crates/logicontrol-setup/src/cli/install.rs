@@ -2,7 +2,7 @@
 
 //! `install` (and its spellings `register` and `repair`).
 
-use super::args::Args;
+use super::args::InstallArgs;
 use super::dlls::{resolve_dlls, validate_dlls};
 use super::result::{ChangeAction, CommandResult, ConflictInfo, Outcome, change};
 use super::{Host, require_elevation, state_dir};
@@ -15,12 +15,15 @@ use std::path::Path;
 const LEGACY_REMEDY: &str = "This is most likely a registration made by the old development script Register-Development.ps1 (from the earlier C++ provider, kept on the repository's `old` branch). To continue, either run its counterpart Unregister-Development.ps1 from an elevated PowerShell and then install again, or install again with --replace-existing-provider: the existing entries are backed up first and are put back by uninstall.";
 const OTHER_REMEDY: &str = "Another force-feedback provider is registered for these wheels. Install again with --replace-existing-provider to replace it: its entries are backed up first and are put back exactly by uninstall.";
 
-pub(super) fn run_install(args: &Args, host: &mut dyn Host) -> CommandResult {
-    let command = Some(args.command.as_str());
+pub(super) fn run_install(
+    command: Option<&str>,
+    args: &InstallArgs,
+    host: &mut dyn Host,
+) -> CommandResult {
     if let Some(refusal) = require_elevation(command, host) {
         return refusal;
     }
-    let state = match state_dir(args, host) {
+    let state = match state_dir(args.state_dir.as_deref(), host) {
         Ok(state) => state,
         Err(error) => {
             let mut result = CommandResult::new(
@@ -32,16 +35,16 @@ pub(super) fn run_install(args: &Args, host: &mut dyn Host) -> CommandResult {
             return result;
         }
     };
-    let (x64, x86) = match resolve_dlls(args, host) {
+    let (x64, x86) = match resolve_dlls(&args.dlls, host) {
         Ok(paths) => paths,
-        Err((message, missing)) => {
+        Err(error) => {
             let mut result = CommandResult::new(
                 command,
                 Outcome::ValidationError,
                 "The provider DLLs could not be found, so nothing was changed.",
             );
-            result.messages.push(message);
-            result.missing_dlls = missing;
+            result.messages.push(error.to_string());
+            result.missing_dlls = error.into_missing();
             return result;
         }
     };
@@ -63,7 +66,7 @@ pub(super) fn run_install(args: &Args, host: &mut dyn Host) -> CommandResult {
         &state,
         &plan,
         RegisterOptions {
-            replace_existing_provider: args.replace,
+            replace_existing_provider: args.replace_existing_provider,
             dll_exists: &exists,
         },
     );

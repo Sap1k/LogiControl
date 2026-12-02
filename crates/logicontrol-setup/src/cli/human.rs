@@ -2,16 +2,17 @@
 
 //! The human-readable output: what the command did, or the plan.
 
-use super::args::{Args, Verb};
 use super::result::{CommandResult, Outcome};
 use crate::plan;
 use crate::registry::display_value_name;
 use std::io::Write;
 
+/// Prints `result` for a person: to `out` on success, otherwise to `err`.
+/// A plan (only `plan` produces one) is printed key by key; `verbose` adds
+/// every registry change.
 pub(super) fn print_human(
-    verb: Verb,
-    args: &Args,
     result: &CommandResult,
+    verbose: bool,
     out: &mut dyn Write,
     err: &mut dyn Write,
 ) {
@@ -20,9 +21,7 @@ pub(super) fn print_human(
     } else {
         err
     };
-    if verb == Verb::Plan
-        && let Some(plan) = &result.plan
-    {
+    if let Some(plan) = &result.plan {
         let _ = writeln!(stream, "{}", result.summary);
         let _ = writeln!(stream, "Provider CLSID {}", plan.clsid);
         for message in &result.messages {
@@ -80,7 +79,7 @@ pub(super) fn print_human(
         }
         let _ = writeln!(stream, "  Installation record: {}", report.manifest.path);
     }
-    if args.verbose && !result.changes.is_empty() {
+    if verbose && !result.changes.is_empty() {
         let _ = writeln!(stream, "Every change:");
         for change in &result.changes {
             let name = change

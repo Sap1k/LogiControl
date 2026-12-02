@@ -33,7 +33,7 @@ impl Host for SystemHost {
 }
 
 fn main() -> ExitCode {
-    let args: Vec<String> = std::env::args().skip(1).collect();
+    let args: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
     let mut host = SystemHost {
         registry: WindowsRegistry,
     };

@@ -28,10 +28,11 @@ pub use result::{
 use crate::registry::Registry;
 use crate::state::StateDir;
 use crate::win32::SystemError;
-use args::{Args, USAGE, Verb, parse, sniff_result_file};
+use args::{Command, Output, Parsed, help_text, parse, sniff_result_file, version_line};
 use human::print_human;
 use install::run_install;
 use query::{run_plan, run_status};
+use std::ffi::{OsStr, OsString};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use uninstall::run_uninstall;
@@ -48,59 +49,68 @@ pub trait Host {
     fn registry(&mut self) -> &mut dyn Registry;
 }
 
-/// Runs the command line. Returns the result (its `exit_code` is the process
-/// exit code). Human output goes to `out`/`err` unless `--quiet`; `--json`
-/// prints the result document instead.
+/// Runs the command line (the arguments after the program name). Returns the
+/// result (its `exit_code` is the process exit code). Human output goes to
+/// `out`/`err` unless `--quiet`; `--json` prints the result document instead.
+///
+/// A command line that cannot be parsed still writes its result document
+/// to the `--result-file` it names, if it names one.
 pub fn run(
-    args: &[String],
+    args: &[impl AsRef<OsStr>],
     host: &mut dyn Host,
     out: &mut dyn Write,
     err: &mut dyn Write,
 ) -> CommandResult {
-    let (verb, args) = match parse(args) {
-        Ok(parsed) => parsed,
+    let args: Vec<OsString> = args.iter().map(|arg| arg.as_ref().to_owned()).collect();
+    // The command as typed (`register`, not `install`), for the result.
+    let typed = args.first().map(|arg| arg.to_string_lossy().into_owned());
+    let typed = typed.as_deref();
+    let command = match parse(&args) {
+        Ok(Parsed::Run(command)) => command,
+        Ok(Parsed::Help) => {
+            let _ = write!(out, "{}", help_text());
+            return CommandResult::new(typed, Outcome::Success, "Printed usage.");
+        }
+        Ok(Parsed::Version) => {
+            let _ = writeln!(out, "{}", version_line());
+            return CommandResult::new(typed, Outcome::Success, "Printed the version.");
+        }
         Err(message) => {
             let mut result = CommandResult::new(
-                args.first().map(String::as_str),
+                typed,
                 Outcome::UsageError,
                 format!("The command line is not valid: {message}."),
             );
             result
                 .messages
                 .push("Run logicontrol-setup help for usage.".to_owned());
-            if let Some(path) = sniff_result_file(args) {
+            if let Some(path) = sniff_result_file(&args) {
                 report_result_file(&path, &result, err);
             }
-            let _ = writeln!(err, "{}\n\n{USAGE}", result.summary);
+            let _ = writeln!(err, "{}\n\n{}", result.summary, help_text());
             return result;
         }
     };
-    let command = Some(args.command.as_str());
-    let result = match verb {
-        Verb::Help => {
-            let _ = write!(out, "{USAGE}");
-            return CommandResult::new(command, Outcome::Success, "Printed usage.");
-        }
-        Verb::Version => {
-            let _ = writeln!(out, "logicontrol-setup {}", env!("CARGO_PKG_VERSION"));
-            return CommandResult::new(command, Outcome::Success, "Printed the version.");
-        }
-        Verb::Plan => run_plan(&args, host),
-        Verb::Status => run_status(&args, host),
-        Verb::Install => run_install(&args, host),
-        Verb::Uninstall => run_uninstall(&args, host),
+    let result = match &command {
+        Command::Plan(options) => run_plan(typed, options, host),
+        Command::Status(options) => run_status(typed, options, host),
+        Command::Install(options) | Command::Repair(options) => run_install(typed, options, host),
+        Command::Uninstall(options) => run_uninstall(typed, options, host),
     };
-    if let Some(path) = &args.result_file {
+    if let Some(path) = command.result_file() {
         report_result_file(path, &result, err);
     }
-    if args.json {
-        let _ = writeln!(
-            out,
-            "{}",
-            serde_json::to_string_pretty(&result).unwrap_or_default()
-        );
-    } else if !args.quiet {
-        print_human(verb, &args, &result, out, err);
+    match command.output() {
+        Output::Json => {
+            let _ = writeln!(
+                out,
+                "{}",
+                serde_json::to_string_pretty(&result).unwrap_or_default()
+            );
+        }
+        Output::Quiet => {}
+        Output::Text => print_human(&result, false, out, err),
+        Output::Verbose => print_human(&result, true, out, err),
     }
     result
 }
@@ -115,8 +125,9 @@ fn report_result_file(path: &Path, result: &CommandResult, err: &mut dyn Write) 
     }
 }
 
-fn state_dir(args: &Args, host: &dyn Host) -> Result<StateDir, SystemError> {
-    match &args.state_dir {
+/// The state directory: `--state-dir`, else the host's default.
+fn state_dir(explicit: Option<&Path>, host: &dyn Host) -> Result<StateDir, SystemError> {
+    match explicit {
         Some(dir) => Ok(StateDir::new(dir)),
         None => host.default_state_dir().map(StateDir::new),
     }
