@@ -5,8 +5,6 @@
 //! provider DLL stand-in over the real provider pipe and raw control
 //! connections.
 
-#![allow(dead_code)]
-
 pub use logicontrol_service::testing::*;
 
 use logicontrol_client::{ControlApi, PipeControlClient};

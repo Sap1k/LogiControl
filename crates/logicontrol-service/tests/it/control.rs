@@ -3,9 +3,7 @@
 //! Roles, profiles, the overview, the input monitor, the force test, limits
 //! and the single-instance guard.
 
-mod common;
-
-use common::*;
+use crate::common::*;
 use logicontrol_client::{ClientError, ControlApi};
 use logicontrol_common::{ConfigurationId, Micros};
 use logicontrol_hid::testing::{

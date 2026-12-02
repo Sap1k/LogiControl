@@ -4,9 +4,7 @@
 //! malformed frames, against the real host over real pipes. The cases follow
 //! the legacy `BrokerRequestDispatcherTests.cs` (14 tests), in IPC v2 terms.
 
-mod common;
-
-use common::*;
+use crate::common::*;
 use logicontrol_client::{ClientError, ControlApi};
 use logicontrol_common::DeviceId;
 use logicontrol_hid::testing::{FakeHid, devices};

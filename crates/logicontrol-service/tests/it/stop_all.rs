@@ -3,9 +3,7 @@
 //! The end-to-end vertical slice and every StopAll path, proven on the fake
 //! transport's ordered output log.
 
-mod common;
-
-use common::*;
+use crate::common::*;
 use logicontrol_client::{ClientError, ControlApi};
 use logicontrol_common::Micros;
 use logicontrol_hid::HidError;

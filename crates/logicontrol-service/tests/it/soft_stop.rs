@@ -4,9 +4,7 @@
 //! handle), and when on, a steering feed whose liveness follows the reader,
 //! not the wheel's motion.
 
-mod common;
-
-use common::*;
+use crate::common::*;
 use logicontrol_client::ControlApi;
 use logicontrol_hid::testing::{FakeHid, FakeInputReader, input_report};
 use logicontrol_hid::{HidDeviceInfo, HidError, HidInputReader, HidInputReport, HidInputStream};
