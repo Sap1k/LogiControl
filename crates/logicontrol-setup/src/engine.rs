@@ -235,27 +235,30 @@ fn is_planned_effect(name: &str) -> bool {
         .any(|e| e.guid_string.eq_ignore_ascii_case(name))
 }
 
-/// Registers `plan`: conflict check, backup, writes in plan order, manifest.
-///
-/// Nothing is written to the registry before the backup and a pending
-/// manifest are on disk. If a write fails, every write of this run is undone
-/// in reverse order and the previous manifest is put back.
-pub fn register(
-    registry: &mut dyn Registry,
-    state: &StateDir,
+/// What [`find_conflicts`] found.
+struct Conflicts {
+    /// Every conflict, stale ones included.
+    conflicts: Vec<Conflict>,
+    /// Each effect subkey LogiControl does not provide, with its contents.
+    extras: Vec<(KeyLocation, KeyTree)>,
+}
+
+/// The entries `plan` would overwrite that `manifest` does not own, and a
+/// snapshot of every effect subkey LogiControl does not provide (which only
+/// `--replace-existing-provider` lets `register` remove). Reads only.
+fn find_conflicts(
+    registry: &dyn Registry,
     plan: &Plan,
-    options: RegisterOptions<'_>,
-) -> Result<RegisterReport, RegisterError> {
-    let existing = load_owned_state(state)?;
+    manifest: Option<&Manifest>,
+    dll_exists: &dyn Fn(&str) -> bool,
+) -> Result<Conflicts, RegistryError> {
     let owned = |key: &KeyLocation, name: &str, current: &RegValue| {
-        existing.as_ref().is_some_and(|(manifest, _)| {
+        manifest.is_some_and(|manifest| {
             manifest
                 .owned(key, name)
                 .is_some_and(|o| &o.value == current)
         })
     };
-
-    // Conflict check.
     let mut conflicts = Vec::new();
     for (view, key, _) in plan.com_servers() {
         if let Some(current) = registry.read_value(&key, plan::DEFAULT)?
@@ -264,7 +267,7 @@ pub fn register(
             let path = current.display_data();
             conflicts.push(Conflict::ComServer {
                 view,
-                stale: !(options.dll_exists)(&path),
+                stale: !dll_exists(&path),
                 key,
                 current: path,
             });
@@ -313,6 +316,47 @@ pub fn register(
             });
         }
     }
+    Ok(Conflicts { conflicts, extras })
+}
+
+/// Applies `operations` in order. If one fails, it and every earlier one are
+/// undone in reverse order; the error is the failure and the undo steps that
+/// failed.
+fn apply_all(
+    registry: &mut dyn Registry,
+    operations: &[Operation],
+) -> Result<(), (RegistryError, Vec<RegistryError>)> {
+    for (index, operation) in operations.iter().enumerate() {
+        if let Err(cause) = apply(registry, operation) {
+            let rollback_errors: Vec<RegistryError> = operations[..=index]
+                .iter()
+                .rev()
+                .filter_map(|done| undo(registry, done).err())
+                .collect();
+            return Err((cause, rollback_errors));
+        }
+    }
+    Ok(())
+}
+
+/// Registers `plan`: conflict check, backup, writes in plan order, manifest.
+///
+/// Nothing is written to the registry before the backup and a pending
+/// manifest are on disk. If a write fails, every write of this run is undone
+/// in reverse order and the previous manifest is put back.
+pub fn register(
+    registry: &mut dyn Registry,
+    state: &StateDir,
+    plan: &Plan,
+    options: RegisterOptions<'_>,
+) -> Result<RegisterReport, RegisterError> {
+    let existing = load_owned_state(state)?;
+    let Conflicts { conflicts, extras } = find_conflicts(
+        registry,
+        plan,
+        existing.as_ref().map(|(manifest, _)| manifest),
+        options.dll_exists,
+    )?;
     if conflicts.iter().any(|c| !c.is_stale()) && !options.replace_existing_provider {
         return Err(RegisterError::Conflict(conflicts));
     }
@@ -469,28 +513,23 @@ pub fn register(
         return Err(RegisterError::State(error));
     }
 
-    for (index, operation) in operations.iter().enumerate() {
-        if let Err(cause) = apply(registry, operation) {
-            let rollback_errors: Vec<RegistryError> = operations[..=index]
-                .iter()
-                .rev()
-                .filter_map(|done| undo(registry, done).err())
-                .collect();
-            if !rollback_errors.is_empty() {
-                return Err(RegisterError::RollbackFailed(Box::new(RollbackFailure {
-                    cause,
-                    rollback_errors,
-                    manifest: state.manifest_path(),
-                    backup: state.backup_path(&backup_ref.file),
-                })));
-            }
-            return Err(restore_previous_manifest(
-                state,
-                previous_manifest,
-                &backup_ref,
+    if let Err((cause, rollback_errors)) = apply_all(registry, &operations) {
+        if !rollback_errors.is_empty() {
+            return Err(RegisterError::RollbackFailed(Box::new(RollbackFailure {
                 cause,
-            ));
+                rollback_errors,
+                manifest: state.manifest_path(),
+                backup: state.backup_path(&backup_ref.file),
+            })));
         }
+        return Err(restore_previous_manifest(
+            state,
+            previous_manifest,
+            &backup_ref,
+            cause,
+        ));
+    }
+    for operation in &operations {
         match operation {
             Operation::CreateKey(key) => report.created_keys.push(key.clone()),
             Operation::SetValue {
