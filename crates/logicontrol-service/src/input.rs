@@ -41,18 +41,18 @@
 
 use crate::config::SteeringSink;
 use crate::failure::Failure;
-use crate::service::{DeviceView, lock};
+use crate::service::DeviceView;
 use crate::threads::{ThreadCounters, ThreadKind};
-use logicontrol_common::{CancelToken, DeviceId, DiagnosticSink, Severity};
+use logicontrol_common::{
+    CancelToken, DeviceId, DiagnosticSink, SessionId, Severity, Worker, lock,
+};
 use logicontrol_engine::MAXIMUM_RAW_STEERING_POSITION;
 use logicontrol_hid::{HidDeviceInfo, HidInputReader, HidInputReport};
 use logicontrol_protocol::control::{InputControlValue, InputSnapshot};
 use logicontrol_protocol::ipc::{ErrorKind, ResultCode};
 use logicontrol_store::{DiagnosticBuffer, WallClock};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex};
-use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 use time::OffsetDateTime;
 
@@ -118,32 +118,6 @@ pub fn steering_position(report: &HidInputReport) -> Option<i32> {
     i32::try_from(position.clamp(0, scale)).ok()
 }
 
-/// Signals its receiver when dropped (thread exit, normal or by panic).
-struct DoneSignal(Sender<()>);
-
-impl Drop for DoneSignal {
-    fn drop(&mut self) {
-        let _ = self.0.send(());
-    }
-}
-
-/// Cancels, then joins within [`STOP_BOUND`]; returns the handle when the
-/// thread did not finish in time.
-fn stop_thread(
-    cancel: &CancelToken,
-    done: &Receiver<()>,
-    worker: JoinHandle<()>,
-) -> Option<JoinHandle<()>> {
-    cancel.cancel();
-    match done.recv_timeout(STOP_BOUND) {
-        Ok(()) | Err(RecvTimeoutError::Disconnected) => {
-            let _ = worker.join();
-            None
-        }
-        Err(RecvTimeoutError::Timeout) => Some(worker),
-    }
-}
-
 // ------------------------------------------------------------------ monitor
 
 struct MonitorShared {
@@ -159,18 +133,10 @@ impl MonitorShared {
     }
 }
 
-struct Worker {
-    cancel: CancelToken,
-    done: Receiver<()>,
-    thread: JoinHandle<()>,
-}
-
-#[derive(Default)]
-struct MonitorState {
-    owner: Option<u64>,
-    worker: Option<Worker>,
-    /// Threads that outlived their stop (hung reader); joined at shutdown.
-    orphans: Vec<JoinHandle<()>>,
+/// The monitor's owner and its reader thread.
+struct Running {
+    owner: SessionId,
+    worker: Worker,
 }
 
 /// What a monitor start needs from the service.
@@ -178,7 +144,6 @@ pub(crate) struct MonitorStart {
     pub device: HidDeviceInfo,
     pub selected: DeviceId,
     pub devices: Arc<DeviceView>,
-    pub counters: Arc<ThreadCounters>,
     pub diagnostics: Arc<DiagnosticBuffer>,
     pub wall_clock: Arc<dyn WallClock>,
 }
@@ -188,7 +153,8 @@ pub(crate) struct InputMonitor {
     reader: Arc<dyn HidInputReader>,
     read_timeout: Duration,
     idle_pause: Duration,
-    state: Mutex<MonitorState>,
+    counters: Arc<ThreadCounters>,
+    running: Mutex<Option<Running>>,
     shared: Arc<MonitorShared>,
 }
 
@@ -206,12 +172,14 @@ impl InputMonitor {
         reader: Arc<dyn HidInputReader>,
         read_timeout: Duration,
         idle_pause: Duration,
+        counters: Arc<ThreadCounters>,
     ) -> Self {
         Self {
             reader,
             read_timeout,
             idle_pause,
-            state: Mutex::new(MonitorState::default()),
+            counters,
+            running: Mutex::new(None),
             shared: Arc::new(MonitorShared {
                 snapshot: Mutex::new(InputSnapshot {
                     is_monitoring: false,
@@ -226,25 +194,19 @@ impl InputMonitor {
         }
     }
 
-    /// Gives `owner` the monitor for `start.device` and starts reading.
-    pub fn start(&self, owner: u64, start: MonitorStart) -> Result<(), Failure> {
-        let mut state = lock(&self.state);
-        match state.owner {
-            Some(current) if current != owner => return Err(busy()),
-            Some(_)
-                if state
-                    .worker
-                    .as_ref()
-                    .is_some_and(|w| !w.thread.is_finished()) =>
-            {
-                return Ok(());
-            }
+    /// Gives `owner` the monitor for `start.device` and starts reading. A
+    /// running monitor of the same owner is left alone; one whose reader
+    /// has stopped (an error, a wheel change) is restarted.
+    pub fn start(&self, owner: SessionId, start: MonitorStart) -> Result<(), Failure> {
+        let mut running = lock(&self.running);
+        match running.as_ref() {
+            Some(current) if current.owner != owner => return Err(busy()),
+            Some(current) if !current.worker.is_finished() => return Ok(()),
             _ => {}
         }
-        if let Some(worker) = state.worker.take()
-            && let Some(orphan) = stop_thread(&worker.cancel, &worker.done, worker.thread)
-        {
-            state.orphans.push(orphan);
+        if let Some(previous) = running.take() {
+            self.counters
+                .stop_worker(ThreadKind::InputMonitor, previous.worker, STOP_BOUND);
         }
         let now = start.wall_clock.now();
         self.shared.update(|snapshot| {
@@ -254,37 +216,27 @@ impl InputMonitor {
             snapshot.pressed_buttons.clear();
             snapshot.error = None;
         });
-        let cancel = CancelToken::new();
-        let (sender, done) = mpsc::channel();
         let shared = Arc::clone(&self.shared);
         let reader = Arc::clone(&self.reader);
-        let thread_cancel = cancel.clone();
         let (read_timeout, idle_pause) = (self.read_timeout, self.idle_pause);
-        let counters = Arc::clone(&start.counters);
         let diagnostics = Arc::clone(&start.diagnostics);
-        let spawned = counters.spawn(
+        let spawned = self.counters.spawn_worker(
             ThreadKind::InputMonitor,
             "logicontrol-input-monitor",
-            move || {
-                let _done = DoneSignal(sender);
+            move |cancel| {
                 monitor_main(
                     &shared,
                     reader.as_ref(),
                     &start,
-                    &thread_cancel,
+                    &cancel,
                     read_timeout,
                     idle_pause,
                 );
             },
         );
         match spawned {
-            Ok(thread) => {
-                state.owner = Some(owner);
-                state.worker = Some(Worker {
-                    cancel,
-                    done,
-                    thread,
-                });
+            Ok(worker) => {
+                *running = Some(Running { owner, worker });
                 Ok(())
             }
             Err(error) => {
@@ -303,46 +255,45 @@ impl InputMonitor {
     }
 
     /// Stops the monitor for its owner (idempotent when nobody owns it).
-    pub fn stop(&self, owner: u64) -> Result<(), Failure> {
-        let mut state = lock(&self.state);
-        match state.owner {
+    pub fn stop(&self, owner: SessionId) -> Result<(), Failure> {
+        let mut running = lock(&self.running);
+        match running.as_ref() {
             None => Ok(()),
-            Some(current) if current != owner => Err(busy()),
+            Some(current) if current.owner != owner => Err(busy()),
             Some(_) => {
-                self.stop_locked(&mut state);
+                self.stop_locked(&mut running);
                 Ok(())
             }
         }
     }
 
     /// Releases the monitor if `owner` holds it (connection closed).
-    pub fn release(&self, owner: u64) {
-        let mut state = lock(&self.state);
-        if state.owner == Some(owner) {
-            self.stop_locked(&mut state);
-        }
-    }
-
-    /// Stops the monitor whoever owns it and joins every thread (shutdown).
-    pub fn stop_all(&self) {
-        let orphans = {
-            let mut state = lock(&self.state);
-            if state.owner.is_some() {
-                self.stop_locked(&mut state);
-            }
-            std::mem::take(&mut state.orphans)
-        };
-        for orphan in orphans {
-            let _ = orphan.join();
-        }
-    }
-
-    fn stop_locked(&self, state: &mut MonitorState) {
-        state.owner = None;
-        if let Some(worker) = state.worker.take()
-            && let Some(orphan) = stop_thread(&worker.cancel, &worker.done, worker.thread)
+    pub fn release(&self, owner: SessionId) {
+        let mut running = lock(&self.running);
+        if running
+            .as_ref()
+            .is_some_and(|current| current.owner == owner)
         {
-            state.orphans.push(orphan);
+            self.stop_locked(&mut running);
+        }
+    }
+
+    /// Stops the monitor whoever owns it and joins every monitor thread,
+    /// including readers that outlived an earlier stop (shutdown).
+    pub fn stop_all(&self) {
+        {
+            let mut running = lock(&self.running);
+            if running.is_some() {
+                self.stop_locked(&mut running);
+            }
+        }
+        self.counters.join_orphans(ThreadKind::InputMonitor);
+    }
+
+    fn stop_locked(&self, running: &mut Option<Running>) {
+        if let Some(previous) = running.take() {
+            self.counters
+                .stop_worker(ThreadKind::InputMonitor, previous.worker, STOP_BOUND);
         }
         self.shared
             .update(|snapshot| snapshot.is_monitoring = false);
@@ -354,7 +305,6 @@ impl InputMonitor {
         (snapshot.sequence > after_sequence).then(|| snapshot.clone())
     }
 }
-
 fn monitor_main(
     shared: &MonitorShared,
     reader: &dyn HidInputReader,
@@ -481,47 +431,34 @@ pub(crate) struct SteeringFeedConfig {
     pub sink: Arc<dyn SteeringSink>,
     pub device: HidDeviceInfo,
     pub read_timeout: Duration,
-    pub counters: Arc<ThreadCounters>,
     pub diagnostics: Arc<DiagnosticBuffer>,
 }
 
 /// A running steering feed. See the module docs.
 pub(crate) struct SteeringFeed {
-    cancel: CancelToken,
     gate: Arc<FeedGate>,
-    done: Receiver<()>,
-    thread: JoinHandle<()>,
+    worker: Worker,
 }
 
 impl SteeringFeed {
     /// Starts the feed thread; `None` (logged, sink cleared) when it cannot start.
-    pub fn start(config: SteeringFeedConfig) -> Option<Self> {
+    pub fn start(config: SteeringFeedConfig, counters: &Arc<ThreadCounters>) -> Option<Self> {
         let gate = Arc::new(FeedGate {
             open: Mutex::new(true),
             sink: Arc::clone(&config.sink),
         });
-        let cancel = CancelToken::new();
-        let (sender, done) = mpsc::channel();
         let thread_gate = Arc::clone(&gate);
-        let thread_cancel = cancel.clone();
-        let counters = Arc::clone(&config.counters);
         let diagnostics = Arc::clone(&config.diagnostics);
-        let spawned = counters.spawn(
+        let spawned = counters.spawn_worker(
             ThreadKind::SteeringFeed,
             "logicontrol-steering-feed",
-            move || {
-                let _done = DoneSignal(sender);
-                feed_main(&config, &thread_gate, &thread_cancel);
+            move |cancel| {
+                feed_main(&config, &thread_gate, &cancel);
                 thread_gate.close();
             },
         );
         match spawned {
-            Ok(thread) => Some(Self {
-                cancel,
-                gate,
-                done,
-                thread,
-            }),
+            Ok(worker) => Some(Self { gate, worker }),
             Err(error) => {
                 gate.close();
                 diagnostics.record(
@@ -534,15 +471,15 @@ impl SteeringFeed {
         }
     }
 
-    /// Stops publishing, clears the sink and joins the thread within a bound.
-    /// Returns the thread when a hung read kept it from finishing in time.
-    pub fn stop(self) -> Option<JoinHandle<()>> {
-        self.cancel.cancel();
+    /// Stops publishing, clears the sink and stops the thread within a bound.
+    /// Returns `false` when a hung read kept it from finishing in time; the
+    /// thread is then joined at shutdown (`ThreadCounters::join_orphans`).
+    pub fn stop(self, counters: &ThreadCounters) -> bool {
+        self.worker.cancel();
         self.gate.close();
-        stop_thread(&self.cancel, &self.done, self.thread)
+        counters.stop_worker(ThreadKind::SteeringFeed, self.worker, STOP_BOUND)
     }
 }
-
 fn feed_main(config: &SteeringFeedConfig, gate: &FeedGate, cancel: &CancelToken) {
     let mut stream = match config.reader.open(&config.device) {
         Ok(stream) => stream,

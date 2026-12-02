@@ -20,7 +20,7 @@ use logicontrol_protocol::control::{
 use logicontrol_protocol::ipc::provider::{ProviderRequest, device_state_from_flags};
 use logicontrol_protocol::ipc::{DeviceStateFlags, ErrorKind, ResultCode, opcode};
 use logicontrol_protocol::{ForceTestDirection, LifecycleReason, WheelModel};
-use logicontrol_service::StartError;
+use logicontrol_service::{StartError, ThreadKind};
 use std::time::Duration;
 
 fn broker_error(
@@ -34,7 +34,7 @@ fn broker_error(
     }
 }
 
-fn selected_configuration(harness: &Harness) -> ConfigurationId {
+fn selected_configuration(harness: &TestBroker) -> ConfigurationId {
     harness
         .host()
         .device_snapshot()
@@ -64,7 +64,7 @@ fn profile_request(
     }
 }
 
-fn force_request(harness: &Harness, direction: ForceTestDirection) -> ForceTestRequest {
+fn force_request(harness: &TestBroker, direction: ForceTestDirection) -> ForceTestRequest {
     let snapshot = harness.host().device_snapshot();
     let wheel = snapshot.selected().unwrap();
     ForceTestRequest {
@@ -81,7 +81,7 @@ fn force_request(harness: &Harness, direction: ForceTestDirection) -> ForceTestR
 
 #[test]
 fn provider_query_device_state_reveals_nothing_about_other_sessions() {
-    let harness = Harness::synthetic();
+    let harness = TestBroker::synthetic();
     let mut owner = harness.provider();
     owner.play_constant(3_000);
     let mut other = harness.provider();
@@ -97,7 +97,7 @@ fn provider_query_device_state_reveals_nothing_about_other_sessions() {
 
 #[test]
 fn second_provider_waits_for_the_owner() {
-    let harness = Harness::synthetic();
+    let harness = TestBroker::synthetic();
     let mut first = harness.provider();
     let first_handle = first.play_constant(3_000);
     let mut second = harness.provider();
@@ -119,7 +119,7 @@ fn second_provider_waits_for_the_owner() {
 
 #[test]
 fn a_profile_applies_on_claim_and_the_default_returns_on_release() {
-    let harness = Harness::synthetic();
+    let harness = TestBroker::synthetic();
     let mut control = harness.control();
     let wheel = selected_configuration(&harness);
     let profile = control
@@ -171,7 +171,7 @@ fn a_profile_applies_on_claim_and_the_default_returns_on_release() {
 
 #[test]
 fn deleting_the_active_profile_reverts_to_the_default() {
-    let harness = Harness::synthetic();
+    let harness = TestBroker::synthetic();
     let mut control = harness.control();
     let wheel = selected_configuration(&harness);
     let profile = control
@@ -194,7 +194,7 @@ fn deleting_the_active_profile_reverts_to_the_default() {
 
 #[test]
 fn saving_the_default_in_effect_applies_it() {
-    let harness = Harness::synthetic();
+    let harness = TestBroker::synthetic();
     let mut control = harness.control();
     let wheel = selected_configuration(&harness);
     let mark = harness.writes().len();
@@ -213,7 +213,7 @@ fn saving_the_default_in_effect_applies_it() {
 
 #[test]
 fn validation_kinds_reach_the_client_with_their_fields() {
-    let harness = Harness::synthetic();
+    let harness = TestBroker::synthetic();
     let mut control = harness.control();
     let wheel = selected_configuration(&harness);
     let cases: Vec<(UpsertProfileRequest, ErrorKind, &str)> = vec![
@@ -308,7 +308,7 @@ fn driving_force_pro_rejects_an_unsupported_range() {
 
 #[test]
 fn import_dry_run_then_commit() {
-    let harness = Harness::synthetic();
+    let harness = TestBroker::synthetic();
     let mut control = harness.control();
     let wheel = selected_configuration(&harness);
     let exported = |path: &str| ExportedProfile {
@@ -343,7 +343,7 @@ fn import_dry_run_then_commit() {
 
 #[test]
 fn a_connected_wheel_cannot_be_removed_but_a_saved_one_can() {
-    let harness = Harness::synthetic();
+    let harness = TestBroker::synthetic();
     let mut control = harness.control();
     let wheel = selected_configuration(&harness);
     let (code, kind, _) = broker_error(control.remove_wheel_configuration(wheel));
@@ -582,7 +582,7 @@ fn force_test_refusals_have_specific_kinds() {
     assert_eq!(kind, ErrorKind::AmbiguousWheel);
     drop(harness);
 
-    let harness = Harness::synthetic();
+    let harness = TestBroker::synthetic();
     let mut control = harness.control();
     let good = force_request(&harness, ForceTestDirection::Left);
     for (field, mutate) in [
@@ -644,7 +644,7 @@ fn force_test_refusals_have_specific_kinds() {
 /// Starts the test, lets it ramp so force reaches the wheel, and returns the
 /// write-log index after the force.
 fn start_force_test(
-    harness: &Harness,
+    harness: &TestBroker,
     control: &mut logicontrol_client::PipeControlClient,
 ) -> usize {
     let mark = harness.writes().len();
@@ -663,7 +663,7 @@ fn start_force_test(
     harness.writes().len()
 }
 
-fn assert_stop_all_after(harness: &Harness, mark: usize) {
+fn assert_stop_all_after(harness: &TestBroker, mark: usize) {
     assert!(
         harness.wait_writes(|w| w[mark..].iter().any(|r| is_stop_all(r))),
         "{:02x?}",
@@ -673,7 +673,7 @@ fn assert_stop_all_after(harness: &Harness, mark: usize) {
 
 #[test]
 fn force_test_start_renew_and_stop() {
-    let harness = Harness::synthetic();
+    let harness = TestBroker::synthetic();
     let mut control = harness.control();
     let mark = start_force_test(&harness, &mut control);
     assert_eq!(
@@ -693,7 +693,7 @@ fn force_test_start_renew_and_stop() {
 
 #[test]
 fn force_test_lease_expires_on_the_clock() {
-    let harness = Harness::synthetic();
+    let harness = TestBroker::synthetic();
     let mut control = harness.control();
     let mark = start_force_test(&harness, &mut control);
     harness.advance(Micros::from_millis(400));
@@ -706,7 +706,7 @@ fn force_test_lease_expires_on_the_clock() {
 
 #[test]
 fn force_test_ends_when_a_provider_connects() {
-    let harness = Harness::synthetic();
+    let harness = TestBroker::synthetic();
     let mut control = harness.control();
     let mark = start_force_test(&harness, &mut control);
     let _provider = harness.provider();
@@ -715,7 +715,7 @@ fn force_test_ends_when_a_provider_connects() {
 
 #[test]
 fn force_test_ends_on_emergency_stop() {
-    let harness = Harness::synthetic();
+    let harness = TestBroker::synthetic();
     let mut control = harness.control();
     let mark = start_force_test(&harness, &mut control);
     control.emergency_stop().unwrap();
@@ -724,7 +724,7 @@ fn force_test_ends_on_emergency_stop() {
 
 #[test]
 fn force_test_ends_when_its_connection_closes() {
-    let harness = Harness::synthetic();
+    let harness = TestBroker::synthetic();
     let mut control = harness.control();
     let mark = start_force_test(&harness, &mut control);
     drop(control);
@@ -733,7 +733,7 @@ fn force_test_ends_when_its_connection_closes() {
 
 #[test]
 fn force_test_ends_on_wheel_removal() {
-    let harness = Harness::synthetic();
+    let harness = TestBroker::synthetic();
     let mut control = harness.control();
     let mark = start_force_test(&harness, &mut control);
     harness.hid.enumerator.remove_device(DFGT_PATH);
@@ -746,7 +746,7 @@ fn force_test_ends_on_wheel_removal() {
 
 #[test]
 fn broker_info_diagnostics_and_events() {
-    let harness = Harness::synthetic();
+    let harness = TestBroker::synthetic();
     let mut control = harness.control();
     let info = control.broker_info().unwrap();
     assert!(info.fake_hid);
@@ -784,7 +784,7 @@ fn broker_info_diagnostics_and_events() {
 
 #[test]
 fn connection_limits_are_enforced() {
-    let harness = Harness::synthetic();
+    let harness = TestBroker::synthetic();
     let providers: Vec<FakeProvider> = (0..32).map(|_| harness.provider()).collect();
     match harness.try_provider() {
         Err(ConnectError::ConnectionLimit { .. }) => {}
@@ -818,7 +818,7 @@ fn hello_must_arrive_in_time() {
 
 #[test]
 fn a_second_broker_on_the_same_instance_is_refused_without_touching_hid() {
-    let harness = Harness::synthetic();
+    let harness = TestBroker::synthetic();
     let second_hid = FakeHid::synthetic_wheel();
     let mut builder = Builder::new(second_hid);
     builder.instance = Some(harness.instance.clone());
@@ -836,7 +836,7 @@ fn a_second_broker_on_the_same_instance_is_refused_without_touching_hid() {
 
 #[test]
 fn every_thread_is_joined_after_shutdown() {
-    let mut harness = Harness::synthetic();
+    let mut harness = TestBroker::synthetic();
     let mut control = harness.control();
     control.start_input_monitor().unwrap();
     let mut provider = harness.provider();
@@ -845,6 +845,6 @@ fn every_thread_is_joined_after_shutdown() {
     let host = harness.shutdown();
     let stats = host.thread_stats();
     assert_eq!(stats.live(), 0, "{stats:?}");
-    assert!(stats.connection_spawned >= 3);
-    assert_eq!(stats.accept_spawned, 2);
+    assert!(stats.spawned(ThreadKind::Connection) >= 3);
+    assert_eq!(stats.spawned(ThreadKind::Accept), 2);
 }

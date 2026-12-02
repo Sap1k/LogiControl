@@ -38,31 +38,42 @@
 
 use crate::failure::Failure;
 use crate::service::{InternalEvent, Service};
+use logicontrol_common::lock;
 use logicontrol_common::{SessionId, Severity};
 use logicontrol_ipc::{HelloAccept, HelloRefusal, ServerConnection, ServerSession, SessionEnd};
 use logicontrol_protocol::ProviderDeviceCommand;
-use logicontrol_protocol::ipc::hello::{HelloRequest, pack_version};
+use logicontrol_protocol::ipc::hello::{self, HelloRequest};
 use logicontrol_protocol::ipc::provider::{EffectRequest, ProviderRequest, ProviderResponse};
 use logicontrol_protocol::ipc::{ErrorKind, ResultCode, StartFlags};
 use logicontrol_protocol::validate::validate_effect;
 use logicontrol_store::{file_name, normalize_executable_path};
-use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::Ordering;
+use std::sync::{Arc, Mutex};
 
-/// The broker's version packed for Hello.
-pub(crate) fn broker_version() -> u32 {
-    let part = |text: &str| text.parse::<u32>().unwrap_or(0);
-    let major = part(env!("CARGO_PKG_VERSION_MAJOR")).min(255) as u8;
-    let minor = part(env!("CARGO_PKG_VERSION_MINOR")).min(255) as u8;
-    let patch = part(env!("CARGO_PKG_VERSION_PATCH")).min(u32::from(u16::MAX)) as u16;
-    pack_version(major, minor, patch)
+/// The coordinator session a provider connection opened, if any. Written on
+/// the runtime thread by Hello's open command and emptied by the guard's
+/// clean-up command, which runs after it.
+#[derive(Default)]
+struct SessionSlot(Mutex<Option<SessionId>>);
+
+impl SessionSlot {
+    fn set(&self, id: SessionId) {
+        *lock(&self.0) = Some(id);
+    }
+
+    fn get(&self) -> Option<SessionId> {
+        *lock(&self.0)
+    }
+
+    fn take(&self) -> Option<SessionId> {
+        lock(&self.0).take()
+    }
 }
 
 /// Closes the coordinator session (if one was opened) when dropped.
 struct SessionGuard {
     service: Arc<Service>,
-    /// The opened session's ID, written on the runtime thread; 0 = none.
-    opened: Arc<AtomicU64>,
+    opened: Arc<SessionSlot>,
     label: String,
     reason: String,
 }
@@ -70,7 +81,7 @@ struct SessionGuard {
 impl Drop for SessionGuard {
     fn drop(&mut self) {
         let opened = Arc::clone(&self.opened);
-        let id = self.opened.load(Ordering::SeqCst);
+        let id = self.opened.get();
         if self.service.is_faulted() {
             return;
         }
@@ -78,11 +89,11 @@ impl Drop for SessionGuard {
         // timed-out open that may still write it.
         self.service
             .cleanup("closing a provider session", move |c, now| {
-                if let Some(id) = SessionId::new(opened.swap(0, Ordering::SeqCst)) {
+                if let Some(id) = opened.take() {
                     let _ = c.close_session(now, id);
                 }
             });
-        if id != 0 {
+        if let Some(id) = id {
             self.service.log(
                 Severity::Info,
                 "sessions",
@@ -317,7 +328,7 @@ fn admit(
     service: &Service,
     hello: &HelloRequest,
     executable: Option<String>,
-    opened: &Arc<AtomicU64>,
+    opened: &Arc<SessionSlot>,
 ) -> Result<HelloAccept, HelloRefusal> {
     let refusal = |failure: Failure| HelloRefusal {
         status: failure.code,
@@ -337,13 +348,13 @@ fn admit(
     let slot = Arc::clone(opened);
     let result = service.call(move |c, now| {
         let id = c.open_session(now, executable.as_deref())?;
-        slot.store(id.get(), Ordering::SeqCst);
+        slot.set(id);
         Ok::<SessionId, ResultCode>(id)
     });
     match result {
         Ok(Ok(id)) => Ok(HelloAccept {
             session_id: id.into(),
-            broker_version: broker_version(),
+            broker_version: hello::VERSION,
             capabilities: 0,
         }),
         Ok(Err(code)) => Err(refusal(Failure::coordinator(code))),
@@ -372,7 +383,7 @@ pub(crate) fn run(service: &Arc<Service>, connection: ServerConnection) {
         || "unknown executable".to_owned(),
         |path| file_name(path).to_owned(),
     );
-    let opened = Arc::new(AtomicU64::new(0));
+    let opened = Arc::new(SessionSlot::default());
     let mut guard = SessionGuard {
         service: Arc::clone(service),
         opened: Arc::clone(&opened),
@@ -399,7 +410,7 @@ pub(crate) fn run(service: &Arc<Service>, connection: ServerConnection) {
     };
     // `admit` stores the session before accepting, so a completed handshake
     // always leaves one here.
-    let Some(id) = SessionId::new(opened.load(Ordering::SeqCst)) else {
+    let Some(id) = opened.get() else {
         guard.reason = "no session was opened".to_owned();
         return;
     };

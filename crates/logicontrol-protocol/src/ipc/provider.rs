@@ -118,16 +118,6 @@ impl StartEffectRequest {
     pub const fn arguments_valid(&self) -> bool {
         self.iterations >= 1 && self.start_flags().is_some()
     }
-
-    /// [`StartFlags::SOLO`]: stop every other effect of the session first.
-    pub const fn solo(&self) -> bool {
-        StartFlags::from_bits_retain(self.flags).contains(StartFlags::SOLO)
-    }
-
-    /// [`StartFlags::RESTART`]: restart the effect if it is playing.
-    pub const fn restart(&self) -> bool {
-        StartFlags::from_bits_retain(self.flags).contains(StartFlags::RESTART)
-    }
 }
 
 /// A request on the provider pipe.

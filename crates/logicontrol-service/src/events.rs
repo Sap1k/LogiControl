@@ -18,13 +18,13 @@
 //! It exits when the runtime reports `Stopped` or `RuntimeFaulted` and the
 //! stop token is raised, or when the stop token is raised and the queue is empty.
 
-use crate::service::{InternalEvent, Service, lock};
+use crate::service::{InternalEvent, Service};
+use logicontrol_common::lock;
 use logicontrol_common::{CancelToken, Severity};
 use logicontrol_engine::CoordinatorEvent;
 use logicontrol_runtime::{EventReceiver, RuntimeEvent};
 use logicontrol_store::file_name;
 use std::sync::Arc;
-use std::sync::atomic::Ordering;
 use std::sync::mpsc::Receiver;
 use std::time::Duration;
 
@@ -105,8 +105,8 @@ fn handle(service: &Service, event: RuntimeEvent) -> bool {
             false
         }
         RuntimeEvent::RuntimeFaulted { reason } => {
-            service.faulted.store(true, Ordering::SeqCst);
-            *lock(&service.fault_reason) = Some(reason.clone());
+            // The first fault is the one reported; the runtime does not recover.
+            let _ = service.fault.set(reason.clone());
             service.log(
                 Severity::Error,
                 "runtime",

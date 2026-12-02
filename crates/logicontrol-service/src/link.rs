@@ -38,8 +38,9 @@
 
 use crate::config::{HostOptions, SteeringSink};
 use crate::input::{SteeringFeed, SteeringFeedConfig};
-use crate::service::{RuntimeAccess, lock};
+use crate::service::RuntimeAccess;
 use crate::threads::ThreadCounters;
+use logicontrol_common::lock;
 use logicontrol_common::{CancelToken, Clock, ConfigurationId, DiagnosticSink, Severity};
 use logicontrol_devices::{
     AttachId, DetachRequest, LinkAttachment, LinkError, OutputLink, OutputState,
@@ -54,7 +55,6 @@ use logicontrol_runtime::{
 use logicontrol_store::{DiagnosticBuffer, ProfileStore};
 use std::sync::Arc;
 use std::sync::Mutex;
-use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 /// Feeds the runtime's own steering mailbox.
@@ -114,9 +114,6 @@ pub(crate) struct RuntimeLink {
     steering_read_timeout: Duration,
     steering: Option<SteeringSetup>,
     attached: Mutex<Option<Attached>>,
-    /// Steering feed threads that did not stop within their bound (a hung
-    /// reader); joined at host shutdown.
-    orphans: Mutex<Vec<JoinHandle<()>>>,
 }
 
 fn link_error(error: RuntimeError) -> LinkError {
@@ -178,7 +175,6 @@ impl RuntimeLink {
             steering_read_timeout: options.steering_read_timeout,
             steering,
             attached: Mutex::new(None),
-            orphans: Mutex::new(Vec::new()),
         }
     }
 
@@ -231,20 +227,11 @@ impl RuntimeLink {
     }
 
     fn stop_feed(&self, feed: SteeringFeed) {
-        if let Some(orphan) = feed.stop() {
+        if !feed.stop(&self.counters) {
             self.log(
                 Severity::Warning,
                 "the steering reader did not return in time; its thread is left to finish".into(),
             );
-            lock(&self.orphans).push(orphan);
-        }
-    }
-
-    /// Joins steering feed threads that outlived their stop (host shutdown).
-    pub fn join_orphans(&self) {
-        let orphans = std::mem::take(&mut *lock(&self.orphans));
-        for orphan in orphans {
-            let _ = orphan.join();
         }
     }
 
@@ -362,14 +349,16 @@ impl OutputLink for RuntimeLink {
             return Err(error);
         }
         let feed = self.steering.as_ref().map(|setup| {
-            SteeringFeed::start(SteeringFeedConfig {
-                reader: Arc::clone(&setup.reader),
-                sink: Arc::clone(&setup.sink),
-                device: device.clone(),
-                read_timeout: self.steering_read_timeout,
-                counters: Arc::clone(&self.counters),
-                diagnostics: Arc::clone(&self.diagnostics),
-            })
+            SteeringFeed::start(
+                SteeringFeedConfig {
+                    reader: Arc::clone(&setup.reader),
+                    sink: Arc::clone(&setup.sink),
+                    device: device.clone(),
+                    read_timeout: self.steering_read_timeout,
+                    diagnostics: Arc::clone(&self.diagnostics),
+                },
+                &self.counters,
+            )
         });
         self.log(
             Severity::Info,

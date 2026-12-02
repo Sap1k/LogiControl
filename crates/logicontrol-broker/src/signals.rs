@@ -21,9 +21,10 @@
 //! replacement, which [`spawn_session_window`] provides. The console handler
 //! still handles both events for the case where they are delivered.
 
+use logicontrol_common::{ignore_poison, lock, panic_text};
 use std::fmt;
 use std::path::PathBuf;
-use std::sync::{Condvar, Mutex, MutexGuard};
+use std::sync::{Condvar, Mutex};
 use std::time::Duration;
 
 /// How long a handler for a terminating event waits for the ordered shutdown.
@@ -112,11 +113,33 @@ impl fmt::Display for Trigger {
     }
 }
 
-#[derive(Default)]
-struct SignalState {
-    trigger: Option<Trigger>,
-    panicked: bool,
-    finished: bool,
+/// What the signal has recorded; it only moves forward.
+enum SignalState {
+    /// No trigger yet.
+    Waiting,
+    /// A shutdown was triggered.
+    Triggered {
+        /// The first trigger; later ones are ignored, except that a panic is
+        /// remembered in `later_panic`.
+        first: Trigger,
+        /// A panic was raised after `first`.
+        later_panic: bool,
+        /// The ordered shutdown has completed.
+        finished: bool,
+    },
+}
+
+impl SignalState {
+    fn trigger(&self) -> Option<&Trigger> {
+        match self {
+            Self::Waiting => None,
+            Self::Triggered { first, .. } => Some(first),
+        }
+    }
+
+    fn finished(&self) -> bool {
+        matches!(self, Self::Triggered { finished: true, .. })
+    }
 }
 
 /// A one-shot shutdown request plus a "shutdown finished" flag.
@@ -134,29 +157,28 @@ impl Default for ShutdownSignal {
 impl ShutdownSignal {
     pub const fn new() -> Self {
         Self {
-            state: Mutex::new(SignalState {
-                trigger: None,
-                panicked: false,
-                finished: false,
-            }),
+            state: Mutex::new(SignalState::Waiting),
             changed: Condvar::new(),
         }
     }
 
-    fn lock(&self) -> MutexGuard<'_, SignalState> {
-        self.state.lock().unwrap_or_else(|e| e.into_inner())
-    }
-
     /// Records `trigger` if nothing was recorded yet. Returns whether it was the first.
     pub fn raise(&self, trigger: Trigger) -> bool {
-        let mut state = self.lock();
-        if trigger == Trigger::Panic {
-            state.panicked = true;
-        }
-        let first = state.trigger.is_none();
-        if first {
-            state.trigger = Some(trigger);
-        }
+        let mut state = lock(&self.state);
+        let first = match &mut *state {
+            SignalState::Waiting => {
+                *state = SignalState::Triggered {
+                    first: trigger,
+                    later_panic: false,
+                    finished: false,
+                };
+                true
+            }
+            SignalState::Triggered { later_panic, .. } => {
+                *later_panic |= trigger == Trigger::Panic;
+                false
+            }
+        };
         self.changed.notify_all();
         first
     }
@@ -164,38 +186,46 @@ impl ShutdownSignal {
     /// The first trigger, if any.
     #[cfg(test)]
     pub fn trigger(&self) -> Option<Trigger> {
-        self.lock().trigger.clone()
+        lock(&self.state).trigger().cloned()
     }
 
     /// Whether any panic was recorded (even after another trigger).
     pub fn panicked(&self) -> bool {
-        self.lock().panicked
+        match &*lock(&self.state) {
+            SignalState::Waiting => false,
+            SignalState::Triggered {
+                first, later_panic, ..
+            } => *first == Trigger::Panic || *later_panic,
+        }
     }
 
     /// Blocks until a trigger is recorded and returns the first one.
     pub fn wait(&self) -> Trigger {
-        let state = self.lock();
-        let state = self
-            .changed
-            .wait_while(state, |state| state.trigger.is_none())
-            .unwrap_or_else(|e| e.into_inner());
-        state.trigger.clone().unwrap_or(Trigger::Panic)
+        let state = lock(&self.state);
+        let state = ignore_poison(
+            self.changed
+                .wait_while(state, |state| state.trigger().is_none()),
+        );
+        state.trigger().cloned().unwrap_or(Trigger::Panic)
     }
 
-    /// The ordered shutdown has completed; wakes [`Self::wait_finished`].
+    /// The ordered shutdown after the first trigger has completed; wakes
+    /// [`Self::wait_finished`]. Without a trigger there is nothing to finish.
     pub fn mark_finished(&self) {
-        self.lock().finished = true;
+        if let SignalState::Triggered { finished, .. } = &mut *lock(&self.state) {
+            *finished = true;
+        }
         self.changed.notify_all();
     }
 
     /// Waits up to `timeout` for [`Self::mark_finished`]. Returns whether it happened.
     pub fn wait_finished(&self, timeout: Duration) -> bool {
-        let state = self.lock();
-        let (state, _) = self
-            .changed
-            .wait_timeout_while(state, timeout, |state| !state.finished)
-            .unwrap_or_else(|e| e.into_inner());
-        state.finished
+        let state = lock(&self.state);
+        let (state, _) = ignore_poison(
+            self.changed
+                .wait_timeout_while(state, timeout, |state| !state.finished()),
+        );
+        state.finished()
     }
 }
 
@@ -363,16 +393,6 @@ pub fn panic_report(thread: Option<&str>, location: Option<String>, payload: &st
     )
 }
 
-fn payload_text(payload: &(dyn std::any::Any + Send)) -> &str {
-    if let Some(text) = payload.downcast_ref::<&str>() {
-        text
-    } else if let Some(text) = payload.downcast_ref::<String>() {
-        text
-    } else {
-        "<non-string panic payload>"
-    }
-}
-
 /// File (in the log directory) that panics are appended to. The diagnostic
 /// buffer's own `broker.log` belongs to the service, which exposes no way to
 /// record an entry from outside, so panics get their own file.
@@ -386,7 +406,7 @@ pub fn install_panic_hook(log_dir: Option<PathBuf>) {
         let location = info
             .location()
             .map(|l| format!("{}:{}:{}", l.file(), l.line(), l.column()));
-        let report = panic_report(thread.name(), location, payload_text(info.payload()));
+        let report = panic_report(thread.name(), location, &panic_text(info.payload()));
         let backtrace = std::backtrace::Backtrace::capture();
         eprintln!("error: {report}");
         if backtrace.status() == std::backtrace::BacktraceStatus::Captured {
@@ -437,6 +457,21 @@ mod tests {
         );
         assert!(signal.panicked());
         assert_eq!(signal.wait(), Trigger::Console(ConsoleEvent::CtrlC));
+    }
+
+    #[test]
+    fn only_a_triggered_shutdown_can_finish() {
+        let signal = ShutdownSignal::new();
+        signal.mark_finished();
+        assert!(!signal.wait_finished(Duration::ZERO));
+        assert!(signal.raise(Trigger::WindowClose));
+        assert!(!signal.wait_finished(Duration::ZERO));
+        signal.mark_finished();
+        assert!(signal.wait_finished(Duration::ZERO));
+        assert!(!signal.panicked());
+        assert!(!signal.raise(Trigger::Panic));
+        assert!(signal.panicked());
+        assert_eq!(signal.trigger(), Some(Trigger::WindowClose));
     }
 
     #[test]
@@ -515,9 +550,10 @@ mod tests {
             handle_window_message(&signal, WM_PAINT, 0, Duration::ZERO),
             None
         );
-        signal.mark_finished();
+        // Nothing marks the shutdown finished here, so the handler waits
+        // only for its (zero) grace period.
         assert_eq!(
-            handle_window_message(&signal, WM_ENDSESSION, 1, Duration::from_secs(30)),
+            handle_window_message(&signal, WM_ENDSESSION, 1, Duration::ZERO),
             Some(0)
         );
         assert_eq!(signal.trigger(), Some(Trigger::SessionEnd));
@@ -550,9 +586,9 @@ mod tests {
         assert!(text.contains("boom"));
         assert!(panic_report(None, None, "x").contains("<unnamed>"));
         let payload: Box<dyn std::any::Any + Send> = Box::new(String::from("owned"));
-        assert_eq!(payload_text(payload.as_ref()), "owned");
+        assert_eq!(panic_text(payload.as_ref()), "owned");
         let payload: Box<dyn std::any::Any + Send> = Box::new(5u8);
-        assert_eq!(payload_text(payload.as_ref()), "<non-string panic payload>");
+        assert_eq!(panic_text(payload.as_ref()), "non-string panic payload");
     }
 
     #[test]

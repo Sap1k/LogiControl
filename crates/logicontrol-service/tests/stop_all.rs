@@ -16,7 +16,7 @@ use logicontrol_protocol::ipc::{ResultCode, opcode};
 use logicontrol_service::ShutdownReason;
 
 /// The last successful write is StopAll and every transport is closed.
-fn assert_stop_all_last_and_closed(harness: &Harness) {
+fn assert_stop_all_last_and_closed(harness: &TestBroker) {
     let writes = harness.writes();
     assert!(
         writes.last().is_some_and(|r| is_stop_all(r)),
@@ -37,7 +37,7 @@ fn stop_all_after(writes: &[Vec<u8>], from: usize) -> Option<usize> {
 
 #[test]
 fn end_to_end_constant_force_reaches_the_wheel() {
-    let harness = Harness::synthetic();
+    let harness = TestBroker::synthetic();
     let mut control = harness.control();
     let overview = overview(&mut control);
     assert!(overview.device_ready);
@@ -70,7 +70,7 @@ fn end_to_end_constant_force_reaches_the_wheel() {
 
 #[test]
 fn normal_shutdown_writes_stop_all_last_and_closes_the_transport() {
-    let mut harness = Harness::synthetic();
+    let mut harness = TestBroker::synthetic();
     let mut provider = harness.provider();
     provider.play_constant(4_000);
     let host = harness.shutdown();
@@ -85,7 +85,7 @@ fn normal_shutdown_writes_stop_all_last_and_closes_the_transport() {
 
 #[test]
 fn control_shutdown_drains_and_stops_the_host() {
-    let harness = Harness::synthetic();
+    let harness = TestBroker::synthetic();
     let mut provider = harness.provider();
     provider.play_constant(4_000);
     let mut control = harness.control();
@@ -102,7 +102,7 @@ fn control_shutdown_drains_and_stops_the_host() {
 
 #[test]
 fn provider_disconnect_mid_effect_stops_the_wheel() {
-    let harness = Harness::synthetic();
+    let harness = TestBroker::synthetic();
     let mut provider = harness.provider();
     provider.play_constant(4_000);
     let mark = harness.writes().len();
@@ -116,7 +116,7 @@ fn provider_disconnect_mid_effect_stops_the_wheel() {
 
 #[test]
 fn provider_hang_expires_the_lease() {
-    let harness = Harness::synthetic();
+    let harness = TestBroker::synthetic();
     let mut provider = harness.provider();
     let handle = provider.play_constant(4_000);
     let mark = harness.writes().len();
@@ -139,7 +139,7 @@ fn provider_hang_expires_the_lease() {
 
 #[test]
 fn invalid_input_never_changes_output_and_three_violations_close() {
-    let harness = Harness::synthetic();
+    let harness = TestBroker::synthetic();
     let mut provider = harness.provider();
     provider.play_constant(4_000);
     let expected = expected_constant_start(4_000);
@@ -212,7 +212,7 @@ fn invalid_input_never_changes_output_and_three_violations_close() {
 
 #[test]
 fn oversize_frame_is_refused_without_reading_it() {
-    let harness = Harness::synthetic();
+    let harness = TestBroker::synthetic();
     let name = harness.host().provider_pipe().clone();
     let mut raw = logicontrol_ipc::testing::RawClient::connect(&name, WAIT).unwrap();
     let hello = provider_hello().encode();
@@ -237,7 +237,7 @@ fn oversize_frame_is_refused_without_reading_it() {
 
 #[test]
 fn device_removal_resets_effects_and_reattach_works() {
-    let harness = Harness::synthetic();
+    let harness = TestBroker::synthetic();
     let mut provider = harness.provider();
     let handle = provider.play_constant(4_000);
     let mark = harness.writes().len();
@@ -266,7 +266,7 @@ fn device_removal_resets_effects_and_reattach_works() {
 
 #[test]
 fn output_write_fault_resets_and_recovers_on_rescan() {
-    let harness = Harness::synthetic();
+    let harness = TestBroker::synthetic();
     let opened = harness.hid.transports.open_count();
     let mut provider = harness.provider();
     assert_eq!(provider.bind(DFGT_PATH), ResultCode::Ok);
@@ -300,7 +300,7 @@ fn output_write_fault_resets_and_recovers_on_rescan() {
 
 #[test]
 fn runtime_fault_stops_output_refuses_sessions_and_keeps_control() {
-    let harness = Harness::synthetic();
+    let harness = TestBroker::synthetic();
     let mut provider = harness.provider();
     provider.play_constant(4_000);
     let mark = harness.writes().len();
@@ -328,7 +328,7 @@ fn runtime_fault_stops_output_refuses_sessions_and_keeps_control() {
 
 #[test]
 fn emergency_stop_latches_until_confirmed_reset() {
-    let harness = Harness::synthetic();
+    let harness = TestBroker::synthetic();
     let mut provider = harness.provider();
     let handle = provider.play_constant(4_000);
     let mark = harness.writes().len();
@@ -367,14 +367,14 @@ fn emergency_stop_latches_until_confirmed_reset() {
 
 #[test]
 fn shutdown_while_idle_still_ends_with_stop_all() {
-    let mut harness = Harness::synthetic();
+    let mut harness = TestBroker::synthetic();
     let _ = harness.shutdown();
     assert_stop_all_last_and_closed(&harness);
 }
 
 #[test]
 fn errors_reach_the_control_client_as_kinds() {
-    let harness = Harness::synthetic();
+    let harness = TestBroker::synthetic();
     let mut control = harness.control();
     match control.reset_emergency_stop() {
         Ok(()) => {}

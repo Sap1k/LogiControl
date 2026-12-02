@@ -47,8 +47,8 @@ fn main() -> ExitCode {
         Some(Command::BenchRuntime(args)) => {
             emit(bench::run(args.seconds, args.runs, args.stress, args.json))
         }
-        Some(command) => match commands::request_of(&command) {
-            Some((request, client)) => emit(commands::run(request, client)),
+        Some(command) => match commands::client_args(&command) {
+            Some(client) => emit(commands::run(&command, client)),
             None => Exit::Usage,
         },
     };

@@ -18,6 +18,10 @@
 //!    its first scan may attach a wheel right away.
 //! 7. Start the two accept threads. Clients can connect from here on.
 //!
+//! A failure stops what was already started: in steps 4 to 6 a guard shuts
+//! the runtime down and joins the event thread; in step 7 the host exists,
+//! and dropping its handle runs the ordered shutdown.
+//!
 //! # Shutdown order ([`HostHandle::shutdown`])
 //!
 //! 1. Stop accepting (both accept threads joined, listeners closed).
@@ -38,17 +42,21 @@
 //! request, which arrives on a connection thread, can trigger it); callers of
 //! [`HostHandle::shutdown`] join that thread. It is idempotent.
 
-use crate::config::{HostConfig, RuntimeTiming, SteeringSink};
+use crate::config::{HostConfig, RuntimeTiming, SoftStop, SteeringSink};
 use crate::events;
 use crate::input::InputMonitor;
 use crate::link::{FanOut, RuntimeLink, RuntimeSteering, SteeringSetup, StoreResolver};
 use crate::policy::StorePolicy;
-use crate::service::{BrokerFacts, DeviceView, RuntimeAccess, Service, lock};
-use crate::threads::{ThreadCounters, ThreadKind};
-use logicontrol_common::{CancelToken, DiagnosticSink, Severity};
+use crate::service::{
+    BrokerFacts, ConnectionRegistry, ControlSessionIds, DeviceView, RateLimiter, RuntimeAccess,
+    Service,
+};
+use crate::threads::{ThreadCounters, ThreadKind, ThreadStats, join_worker};
+use logicontrol_common::{CancelToken, DiagnosticSink, Severity, Worker};
+use logicontrol_common::{ignore_poison, lock};
 use logicontrol_devices::{DeviceManagerConfig, DeviceManagerHandle, DeviceSnapshot, HidBackend};
 use logicontrol_engine::{Coordinator, GlobalStatus};
-use logicontrol_ipc::{AcceptError, BindError, InstanceName, Listener, PipeName};
+use logicontrol_ipc::{AcceptError, BindError, InstanceName, Listener, NameError, PipeName};
 use logicontrol_protocol::control::DiagnosticEntry;
 use logicontrol_protocol::ipc::Role;
 use logicontrol_runtime::{RuntimeError, RuntimeOptions, RuntimeTelemetry};
@@ -57,44 +65,38 @@ use logicontrol_store::{
 };
 use std::fmt;
 use std::path::PathBuf;
+use std::sync::OnceLock;
+use std::sync::atomic::AtomicBool;
 use std::sync::mpsc;
 use std::sync::{Arc, Condvar, Mutex, Weak};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-/// Why [`start`] failed.
-#[derive(Debug)]
+/// Why [`start`] failed. `Display` is the line the broker prints.
+#[derive(Debug, thiserror::Error)]
 pub enum StartError {
     /// Another broker owns one of the pipes (the broker exits with code 3).
+    #[error("another LogiControl broker is already running")]
     AlreadyRunning,
-    /// A pipe could not be named or created.
-    Pipe(String),
+    /// A pipe name could not be formed for the current user.
+    #[error("the broker pipes could not be created: {0}")]
+    PipeName(NameError),
+    /// A pipe could not be created.
+    #[error("the broker pipes could not be created: {0}")]
+    Pipe(std::io::Error),
     /// The data or log directory could not be created.
+    #[error("the data directory could not be created: {0}")]
     DataDirectory(std::io::Error),
     /// The profile store could not be opened without risking data.
+    #[error("the profile store could not be opened: {0}")]
     Store(StoreError),
     /// The effect runtime could not start.
+    #[error("the effect runtime could not start: {0}")]
     Runtime(RuntimeError),
     /// A thread could not be spawned.
+    #[error("a broker thread could not start: {0}")]
     Thread(std::io::Error),
 }
-
-impl fmt::Display for StartError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::AlreadyRunning => f.write_str("another LogiControl broker is already running"),
-            Self::Pipe(detail) => write!(f, "the broker pipes could not be created: {detail}"),
-            Self::DataDirectory(error) => {
-                write!(f, "the data directory could not be created: {error}")
-            }
-            Self::Store(error) => write!(f, "the profile store could not be opened: {error}"),
-            Self::Runtime(error) => write!(f, "the effect runtime could not start: {error}"),
-            Self::Thread(error) => write!(f, "a broker thread could not start: {error}"),
-        }
-    }
-}
-
-impl std::error::Error for StartError {}
 
 /// Why the host is shutting down.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -105,45 +107,45 @@ pub enum ShutdownReason {
     ControlRequest(String),
 }
 
-/// Thread counters (spawned and exited) for the threads this crate owns.
-#[derive(Copy, Clone, Debug, Default, Eq, PartialEq)]
-pub struct ThreadStats {
-    pub accept_spawned: u64,
-    pub accept_exited: u64,
-    pub connection_spawned: u64,
-    pub connection_exited: u64,
-    pub event_spawned: u64,
-    pub event_exited: u64,
-    pub input_monitor_spawned: u64,
-    pub input_monitor_exited: u64,
-    pub steering_feed_spawned: u64,
-    pub steering_feed_exited: u64,
+/// Where the host is in its life; it only moves forward.
+enum ShutdownState {
+    /// No shutdown was requested.
+    Running,
+    /// The ordered shutdown is running.
+    ShuttingDown {
+        reason: ShutdownReason,
+        /// The shutdown thread, until a caller of `shutdown_and_join` takes
+        /// it to join it; `None` when the shutdown runs inline.
+        worker: Option<JoinHandle<()>>,
+    },
+    /// The ordered shutdown has completed.
+    Stopped {
+        reason: ShutdownReason,
+        /// As in `ShuttingDown`: the thread may still be finishing.
+        worker: Option<JoinHandle<()>>,
+    },
 }
 
-impl ThreadStats {
-    /// Threads spawned and not yet exited (the shutdown thread excluded).
-    pub fn live(&self) -> u64 {
-        (self.accept_spawned
-            + self.connection_spawned
-            + self.event_spawned
-            + self.input_monitor_spawned
-            + self.steering_feed_spawned)
-            .saturating_sub(
-                self.accept_exited
-                    + self.connection_exited
-                    + self.event_exited
-                    + self.input_monitor_exited
-                    + self.steering_feed_exited,
-            )
+impl ShutdownState {
+    /// Why the shutdown was requested; `None` while running.
+    fn reason(&self) -> Option<&ShutdownReason> {
+        match self {
+            Self::Running => None,
+            Self::ShuttingDown { reason, .. } | Self::Stopped { reason, .. } => Some(reason),
+        }
     }
-}
 
-#[derive(Default)]
-struct ShutdownState {
-    requested: Option<ShutdownReason>,
-    worker: Option<JoinHandle<()>>,
-    started: bool,
-    done: bool,
+    fn is_stopped(&self) -> bool {
+        matches!(self, Self::Stopped { .. })
+    }
+
+    /// Takes the shutdown thread's handle, to join it.
+    fn take_worker(&mut self) -> Option<JoinHandle<()>> {
+        match self {
+            Self::Running => None,
+            Self::ShuttingDown { worker, .. } | Self::Stopped { worker, .. } => worker.take(),
+        }
+    }
 }
 
 struct HostInner {
@@ -151,10 +153,8 @@ struct HostInner {
     devices: DeviceManagerHandle,
     provider_pipe: PipeName,
     control_pipe: PipeName,
-    accept_token: CancelToken,
-    accept_threads: Mutex<Vec<JoinHandle<()>>>,
-    event_stop: CancelToken,
-    event_thread: Mutex<Option<JoinHandle<()>>>,
+    accept_workers: Mutex<Vec<Worker>>,
+    event_worker: Mutex<Option<Worker>>,
     shutdown: Mutex<ShutdownState>,
     shutdown_changed: Condvar,
 }
@@ -163,14 +163,14 @@ impl HostInner {
     /// Records the request and starts the shutdown thread (once).
     fn request_shutdown(self: &Arc<Self>, reason: ShutdownReason) {
         let mut state = lock(&self.shutdown);
-        if state.requested.is_none() {
-            state.requested = Some(reason);
-            self.shutdown_changed.notify_all();
-        }
-        if state.started {
+        if !matches!(*state, ShutdownState::Running) {
             return;
         }
-        state.started = true;
+        *state = ShutdownState::ShuttingDown {
+            reason,
+            worker: None,
+        };
+        self.shutdown_changed.notify_all();
         let inner = Arc::clone(self);
         let spawned =
             self.service
@@ -179,7 +179,11 @@ impl HostInner {
                     inner.run_shutdown()
                 });
         match spawned {
-            Ok(worker) => state.worker = Some(worker),
+            Ok(thread) => {
+                if let ShutdownState::ShuttingDown { worker, .. } = &mut *state {
+                    *worker = Some(thread);
+                }
+            }
             Err(error) => {
                 // Run it here rather than not at all.
                 drop(state);
@@ -197,10 +201,11 @@ impl HostInner {
         let service = &self.service;
         service.log(Severity::Info, "lifecycle", "broker shutting down");
         // 1. Stop accepting.
-        self.accept_token.cancel();
-        for thread in std::mem::take(&mut *lock(&self.accept_threads)) {
-            let _ = thread.join();
+        let accept = std::mem::take(&mut *lock(&self.accept_workers));
+        for worker in &accept {
+            worker.cancel();
         }
+        accept.into_iter().for_each(join_worker);
         // 2. End every connection (sessions closed, force tests released).
         service.connections.close_all();
         // 3. StopAll, confirmed.
@@ -228,7 +233,7 @@ impl HostInner {
         // 5. Detach (StopAll last, transport closed).
         self.devices.shutdown();
         // 6. Readers left behind by a hung read.
-        service.link.join_orphans();
+        service.counters.join_orphans(ThreadKind::SteeringFeed);
         // 7. The runtime thread.
         let outcome = service.runtime.handle().shutdown();
         service.log(
@@ -237,31 +242,33 @@ impl HostInner {
             format!("effect runtime stopped: {outcome:?}"),
         );
         // 8. The event thread.
-        self.event_stop.cancel();
-        if let Some(thread) = lock(&self.event_thread).take() {
-            let _ = thread.join();
+        if let Some(worker) = lock(&self.event_worker).take() {
+            join_worker(worker);
         }
         lock(&service.internal).take();
         // 9. Diagnostics.
         service.log(Severity::Info, "lifecycle", "broker stopped");
         let _ = service.diagnostics.flush();
         let mut state = lock(&self.shutdown);
-        state.done = true;
+        if let ShutdownState::ShuttingDown { reason, worker } =
+            std::mem::replace(&mut *state, ShutdownState::Running)
+        {
+            *state = ShutdownState::Stopped { reason, worker };
+        }
         self.shutdown_changed.notify_all();
     }
 
     fn shutdown_and_join(self: &Arc<Self>) {
         self.request_shutdown(ShutdownReason::Requested);
-        let worker = lock(&self.shutdown).worker.take();
+        let worker = lock(&self.shutdown).take_worker();
         if let Some(worker) = worker {
             let _ = worker.join();
         }
         let state = lock(&self.shutdown);
-        drop(
+        drop(ignore_poison(
             self.shutdown_changed
-                .wait_while(state, |state| !state.done)
-                .unwrap_or_else(|e| e.into_inner()),
-        );
+                .wait_while(state, |state| !state.is_stopped()),
+        ));
     }
 }
 
@@ -291,28 +298,28 @@ impl HostHandle {
     /// to wait for it to finish.
     pub fn wait(&self) -> ShutdownReason {
         let state = lock(&self.inner.shutdown);
-        let state = self
-            .inner
-            .shutdown_changed
-            .wait_while(state, |state| state.requested.is_none())
-            .unwrap_or_else(|e| e.into_inner());
-        state.requested.clone().unwrap_or(ShutdownReason::Requested)
+        let state = ignore_poison(
+            self.inner
+                .shutdown_changed
+                .wait_while(state, |state| state.reason().is_none()),
+        );
+        state.reason().cloned().unwrap_or(ShutdownReason::Requested)
     }
 
     /// As [`Self::wait`], giving up after `timeout`.
     pub fn wait_timeout(&self, timeout: Duration) -> Option<ShutdownReason> {
         let state = lock(&self.inner.shutdown);
-        let (state, _) = self
-            .inner
-            .shutdown_changed
-            .wait_timeout_while(state, timeout, |state| state.requested.is_none())
-            .unwrap_or_else(|e| e.into_inner());
-        state.requested.clone()
+        let (state, _) = ignore_poison(self.inner.shutdown_changed.wait_timeout_while(
+            state,
+            timeout,
+            |state| state.reason().is_none(),
+        ));
+        state.reason().cloned()
     }
 
     /// Whether the ordered shutdown has completed.
     pub fn is_shut_down(&self) -> bool {
-        lock(&self.inner.shutdown).done
+        lock(&self.inner.shutdown).is_stopped()
     }
 
     pub fn provider_pipe(&self) -> &PipeName {
@@ -395,19 +402,7 @@ impl HostHandle {
 
     /// Thread counters for the threads this crate owns.
     pub fn thread_stats(&self) -> ThreadStats {
-        let counters = &self.inner.service.counters;
-        ThreadStats {
-            accept_spawned: counters.spawned(ThreadKind::Accept),
-            accept_exited: counters.exited(ThreadKind::Accept),
-            connection_spawned: counters.spawned(ThreadKind::Connection),
-            connection_exited: counters.exited(ThreadKind::Connection),
-            event_spawned: counters.spawned(ThreadKind::Event),
-            event_exited: counters.exited(ThreadKind::Event),
-            input_monitor_spawned: counters.spawned(ThreadKind::InputMonitor),
-            input_monitor_exited: counters.exited(ThreadKind::InputMonitor),
-            steering_feed_spawned: counters.spawned(ThreadKind::SteeringFeed),
-            steering_feed_exited: counters.exited(ThreadKind::SteeringFeed),
-        }
+        self.inner.service.counters.stats()
     }
 
     /// Open pipe connections.
@@ -415,14 +410,10 @@ impl HostHandle {
         self.inner.service.connections.open_count()
     }
 
-    /// Test-only: makes the runtime thread panic inside a command, which is
-    /// the runtime's internal-failure path (fail-safe StopAll, `RuntimeFaulted`).
-    #[doc(hidden)]
-    pub fn inject_runtime_panic(&self) {
-        let _ = self.inner.service.runtime.handle().invoke(
-            |_: &mut Coordinator, _| -> () { panic!("injected runtime fault (test hook)") },
-            Duration::from_secs(5),
-        );
+    /// The shared service state (the `testing` hooks).
+    #[cfg(feature = "testing")]
+    pub(crate) fn service(&self) -> &Service {
+        &self.inner.service
     }
 }
 
@@ -435,7 +426,7 @@ impl Drop for HostHandle {
 fn bind(name: &PipeName) -> Result<Listener, StartError> {
     Listener::bind_first(name).map_err(|error| match error {
         BindError::AlreadyRunning => StartError::AlreadyRunning,
-        BindError::Io(error) => StartError::Pipe(error.to_string()),
+        BindError::Io(error) => StartError::Pipe(error),
     })
 }
 
@@ -463,7 +454,37 @@ fn accept_loop(service: Arc<Service>, mut listener: Listener, role: Role, token:
     }
 }
 
-/// Builds and starts the broker (see the module docs for the order).
+/// What [`start`] has started before the host exists. If `start` returns
+/// early, dropping it undoes those parts in the order of the ordered
+/// shutdown: the runtime is shut down (its final StopAll), then the event
+/// thread is joined. [`Started::into_event_worker`] disarms it on success.
+#[derive(Default)]
+struct Started {
+    runtime: Option<Arc<RuntimeAccess>>,
+    event_worker: Option<Worker>,
+}
+
+impl Started {
+    /// Disarms the guard, handing the event thread to the host.
+    fn into_event_worker(mut self) -> Option<Worker> {
+        self.runtime = None;
+        self.event_worker.take()
+    }
+}
+
+impl Drop for Started {
+    fn drop(&mut self) {
+        if let Some(runtime) = self.runtime.take() {
+            runtime.handle().shutdown();
+        }
+        if let Some(worker) = self.event_worker.take() {
+            join_worker(worker);
+        }
+    }
+}
+
+/// Builds and starts the broker (see the module docs for the order). On an
+/// error, everything started so far has been stopped again.
 pub fn start(config: HostConfig) -> Result<HostHandle, StartError> {
     let HostConfig {
         hid,
@@ -474,19 +495,19 @@ pub fn start(config: HostConfig) -> Result<HostHandle, StartError> {
         wall_clock,
         version_info,
         system_info,
-        soft_stop_enabled,
-        steering_observer,
+        soft_stop,
         runtime_timing,
         build_id,
         executable_path,
         options,
     } = config;
+    let soft_stop_enabled = soft_stop.is_enabled();
 
     // 1. Single-instance guard: both pipes before anything else.
     let provider_pipe = PipeName::for_current_user(Role::Provider, instance.as_ref())
-        .map_err(|e| StartError::Pipe(e.to_string()))?;
+        .map_err(StartError::PipeName)?;
     let control_pipe = PipeName::for_current_user(Role::Control, instance.as_ref())
-        .map_err(|e| StartError::Pipe(e.to_string()))?;
+        .map_err(StartError::PipeName)?;
     let provider_listener = bind(&provider_pipe)?;
     let control_listener = bind(&control_pipe)?;
 
@@ -513,6 +534,7 @@ pub fn start(config: HostConfig) -> Result<HostHandle, StartError> {
     );
 
     // 4. Runtime.
+    let mut started = Started::default();
     let devices_view = Arc::new(DeviceView::default());
     let coordinator = Coordinator::new(Box::new(StorePolicy::new(
         Arc::clone(&store),
@@ -533,28 +555,29 @@ pub fn start(config: HostConfig) -> Result<HostHandle, StartError> {
     }
     .map_err(StartError::Runtime)?;
     let runtime = Arc::new(RuntimeAccess::new(runtime));
-    let started = if soft_stop_enabled {
+    started.runtime = Some(Arc::clone(&runtime));
+    if soft_stop_enabled {
         runtime.call(options.cleanup_timeout, |c, _| {
             c.set_range_lock_enabled(true)
         })
     } else {
         runtime.refresh(options.cleanup_timeout)
-    };
-    if let Err(error) = started {
-        runtime.handle().shutdown();
-        return Err(StartError::Runtime(error));
     }
+    .map_err(StartError::Runtime)?;
 
     let counters = Arc::new(ThreadCounters::default());
-    let steering = soft_stop_enabled.then(|| {
-        let mut sinks: Vec<Arc<dyn SteeringSink>> =
-            vec![Arc::new(RuntimeSteering(runtime.handle().steering_input()))];
-        sinks.extend(steering_observer);
-        SteeringSetup {
-            reader: Arc::clone(&hid.input),
-            sink: Arc::new(FanOut(sinks)),
+    let steering = match soft_stop {
+        SoftStop::Off => None,
+        SoftStop::On { observer } => {
+            let mut sinks: Vec<Arc<dyn SteeringSink>> =
+                vec![Arc::new(RuntimeSteering(runtime.handle().steering_input()))];
+            sinks.extend(observer);
+            Some(SteeringSetup {
+                reader: Arc::clone(&hid.input),
+                sink: Arc::new(FanOut(sinks)),
+            })
         }
-    });
+    };
     let link = Arc::new(RuntimeLink::new(
         Arc::clone(&runtime),
         Arc::clone(&clock),
@@ -567,6 +590,7 @@ pub fn start(config: HostConfig) -> Result<HostHandle, StartError> {
         Arc::clone(&hid.input),
         options.input_read_timeout,
         options.input_idle_pause,
+        Arc::clone(&counters),
     );
     let facts = BrokerFacts {
         executable_path: executable_path
@@ -581,39 +605,40 @@ pub fn start(config: HostConfig) -> Result<HostHandle, StartError> {
     };
     let (internal_sender, internal_receiver) = mpsc::channel();
     let device_options = options.device;
-    let service = Arc::new(Service::new(
-        Arc::clone(&runtime),
-        Arc::clone(&devices_view),
-        Arc::clone(&store),
-        Arc::clone(&diagnostics),
-        Arc::clone(&link),
+    let service = Arc::new(Service {
+        runtime: Arc::clone(&runtime),
+        devices: Arc::clone(&devices_view),
+        store: Arc::clone(&store),
+        diagnostics: Arc::clone(&diagnostics),
+        link: Arc::clone(&link),
         monitor,
         wall_clock,
         version_info,
         system_info,
         options,
         facts,
-        Arc::clone(&counters),
-        internal_sender,
-    ));
+        counters: Arc::clone(&counters),
+        connections: ConnectionRegistry::default(),
+        overview: Mutex::default(),
+        application_names: Mutex::default(),
+        fault: OnceLock::new(),
+        host_latched: AtomicBool::new(false),
+        internal: Mutex::new(Some(internal_sender)),
+        violations: Mutex::new(RateLimiter::new()),
+        control_sessions: ControlSessionIds::default(),
+        shutdown_hook: OnceLock::new(),
+    });
 
     // 5. Event thread.
-    let event_stop = CancelToken::new();
-    let event_thread = {
-        let service = Arc::clone(&service);
-        let events = runtime.handle().events();
-        let stop = event_stop.clone();
-        counters.spawn(ThreadKind::Event, "logicontrol-events", move || {
-            events::run(service, events, internal_receiver, stop)
-        })
-    };
-    let event_thread = match event_thread {
-        Ok(thread) => thread,
-        Err(error) => {
-            runtime.handle().shutdown();
-            return Err(StartError::Thread(error));
-        }
-    };
+    let events = runtime.handle().events();
+    let event_service = Arc::clone(&service);
+    started.event_worker = Some(
+        counters
+            .spawn_worker(ThreadKind::Event, "logicontrol-events", move |stop| {
+                events::run(event_service, events, internal_receiver, stop)
+            })
+            .map_err(StartError::Thread)?,
+    );
 
     // 6. Device manager.
     let devices = DeviceManagerHandle::spawn(DeviceManagerConfig {
@@ -631,28 +656,19 @@ pub fn start(config: HostConfig) -> Result<HostHandle, StartError> {
         )),
         diagnostics: sink,
         clock,
-    });
-    let devices = match devices {
-        Ok(devices) => devices,
-        Err(error) => {
-            runtime.handle().shutdown();
-            event_stop.cancel();
-            let _ = event_thread.join();
-            return Err(StartError::Thread(error));
-        }
-    };
+    })
+    .map_err(StartError::Thread)?;
     devices_view.set(devices.clone());
 
+    // From here on, dropping the handle runs the ordered shutdown.
     let inner = Arc::new(HostInner {
         service: Arc::clone(&service),
         devices,
         provider_pipe,
         control_pipe,
-        accept_token: CancelToken::new(),
-        accept_threads: Mutex::new(Vec::new()),
-        event_stop,
-        event_thread: Mutex::new(Some(event_thread)),
-        shutdown: Mutex::new(ShutdownState::default()),
+        accept_workers: Mutex::new(Vec::new()),
+        event_worker: Mutex::new(started.into_event_worker()),
+        shutdown: Mutex::new(ShutdownState::Running),
         shutdown_changed: Condvar::new(),
     });
     let weak: Weak<HostInner> = Arc::downgrade(&inner);
@@ -669,15 +685,13 @@ pub fn start(config: HostConfig) -> Result<HostHandle, StartError> {
         (control_listener, Role::Control),
     ] {
         let service = Arc::clone(&service);
-        let token = handle.inner.accept_token.clone();
         let name = format!("logicontrol-accept-{}", role.pipe_suffix());
-        match counters.spawn(ThreadKind::Accept, &name, move || {
-            accept_loop(service, listener, role, token)
-        }) {
-            Ok(thread) => lock(&handle.inner.accept_threads).push(thread),
-            // Dropping the handle shuts everything started so far down.
-            Err(error) => return Err(StartError::Thread(error)),
-        }
+        let worker = counters
+            .spawn_worker(ThreadKind::Accept, &name, move |token| {
+                accept_loop(service, listener, role, token)
+            })
+            .map_err(StartError::Thread)?;
+        lock(&handle.inner.accept_workers).push(worker);
     }
     service.log(
         Severity::Info,

@@ -9,11 +9,11 @@
 
 use logicontrol_client::{ControlApi, PipeControlClient};
 use logicontrol_ipc::InstanceName;
+use logicontrol_ipc::testing::unique_instance;
 use std::io::{BufRead, BufReader, Read};
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus, Output, Stdio};
-use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -21,19 +21,6 @@ const BIN: &str = env!("CARGO_BIN_EXE_logicontrol-broker");
 /// Generous: parallel tests and a loaded machine.
 const WAIT: Duration = Duration::from_secs(30);
 const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
-
-fn unique_instance() -> String {
-    static NEXT: AtomicU32 = AtomicU32::new(0);
-    let nanos = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.subsec_nanos());
-    format!(
-        "brk-{}-{}-{}",
-        std::process::id(),
-        NEXT.fetch_add(1, Ordering::Relaxed),
-        nanos % 1_000_000
-    )
-}
 
 /// A command for the binary with a controlled environment.
 fn broker_command() -> Command {
@@ -184,7 +171,7 @@ impl Broker {
     fn start_with(configure: impl FnOnce(&mut Command)) -> Self {
         let temp = tempfile::tempdir().unwrap();
         let data_dir = temp.path().join("data");
-        let instance = unique_instance();
+        let instance = unique_instance().to_string();
         let mut command = broker_command();
         command
             .args(["serve", "--fake-hid", "--instance", &instance, "--data-dir"])
@@ -393,7 +380,9 @@ fn serve_and_every_client_command() {
         broker.data_dir.to_str().unwrap(),
     ]);
     assert_eq!(code(&second), 3, "{}", text(&second.stderr));
-    assert!(started.elapsed() < Duration::from_secs(10));
+    // Only a hang guard: the exit code is the assertion. A loaded machine
+    // may take seconds to start a process.
+    assert!(started.elapsed() < WAIT);
     let stderr = text(&second.stderr);
     assert_eq!(stderr.lines().count(), 1, "one line: {stderr}");
     assert!(stderr.contains("already running"), "{stderr}");
@@ -492,7 +481,7 @@ fn a_panic_runs_the_ordered_shutdown_and_exits_1() {
 
 #[test]
 fn client_commands_without_a_broker_print_the_hint() {
-    let instance = unique_instance();
+    let instance = unique_instance().to_string();
     for args in [
         vec!["status"],
         vec!["devices", "--json"],
@@ -515,7 +504,7 @@ fn client_commands_without_a_broker_print_the_hint() {
 fn version_and_help_touch_nothing() {
     let temp = tempfile::tempdir().unwrap();
     let data_dir = temp.path().join("never");
-    let instance = unique_instance();
+    let instance = unique_instance().to_string();
     let real_default =
         std::env::var_os("LOCALAPPDATA").map(|base| PathBuf::from(base).join("LogiControl"));
     let existed_before = real_default.as_ref().is_some_and(|p| p.exists());
@@ -586,7 +575,7 @@ fn usage_errors_exit_2() {
 fn serve_without_fake_hid_refuses_under_the_guard() {
     let temp = tempfile::tempdir().unwrap();
     let data_dir = temp.path().join("data");
-    let instance = unique_instance();
+    let instance = unique_instance().to_string();
     // The guard is set explicitly by broker_command(); this never opens hardware.
     let started = Instant::now();
     let output = run(&[
@@ -597,7 +586,9 @@ fn serve_without_fake_hid_refuses_under_the_guard() {
         data_dir.to_str().unwrap(),
     ]);
     assert_eq!(code(&output), 6, "{}", text(&output.stderr));
-    assert!(started.elapsed() < Duration::from_secs(10));
+    // Only a hang guard: the exit code is the assertion. A loaded machine
+    // may take seconds to start a process.
+    assert!(started.elapsed() < WAIT);
     let stderr = text(&output.stderr);
     assert!(stderr.contains("LOGICONTROL_FORBID_HID"), "{stderr}");
     assert!(stderr.contains("--fake-hid"), "{stderr}");
