@@ -194,10 +194,13 @@ Prerequisites:
 - Visual Studio Build Tools with the "Desktop development with C++"
   workload (the MSVC linker and Windows SDK).
 
-Format, lint, build and test everything for both targets:
+Format, lint and test the whole workspace on x64, and the crates linked
+into the provider DLL (with the end-to-end tests, which load the 32-bit DLL)
+on x86:
 
 ```powershell
 .\tools\build\check.ps1
+.\tools\build\check.ps1 -Package logicontrol-engine -SkipX86   # one crate, x64 only
 ```
 
 The script sets `LOGICONTROL_FORBID_HID=1`, which stops every part of
