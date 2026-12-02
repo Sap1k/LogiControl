@@ -34,7 +34,7 @@ use logicontrol_protocol::control::{
     SetWheelDefaultRequest, UpsertProfileRequest, ValidationIssue, ValidationReport,
     WheelProfileSet, WheelTuningSettings,
 };
-use logicontrol_protocol::ipc::{ErrorKind, ResultCode};
+use logicontrol_protocol::ipc::ErrorKind;
 use logicontrol_protocol::model::{RuntimeSettings, WheelIdentityStatus, WheelModel};
 use logicontrol_protocol::{
     catalog::definition,
@@ -145,65 +145,13 @@ const F_PRODUCT: &str = "productName";
 const F_PUBLISHER: &str = "publisher";
 const F_RANGE: &str = "settings.rangeDegrees";
 
-fn issue(field: &str, kind: ErrorKind, message: impl Into<String>) -> ValidationIssue {
-    ValidationIssue {
-        field: field.to_owned(),
-        kind,
-        message: message.into(),
-    }
-}
-
-fn code_for(kind: ErrorKind) -> ResultCode {
-    match kind {
-        ErrorKind::WheelNotFound | ErrorKind::ProfileNotFound => ResultCode::NotFound,
-        ErrorKind::DuplicateExecutable | ErrorKind::ProfileLimit | ErrorKind::WheelLimit => {
-            ResultCode::Conflict
-        }
-        ErrorKind::StoreWriteFailed
-        | ErrorKind::StoreCorrupt
-        | ErrorKind::StoreSchemaUnsupported => ResultCode::StorageError,
-        _ => ResultCode::InvalidArgument,
-    }
-}
-
-fn static_field(field: &str) -> Option<&'static str> {
-    const ALL: [&str; 18] = [
-        F_WHEEL,
-        F_ID,
-        F_PROFILE_ID,
-        F_NAME,
-        F_DISPLAY_NAME,
-        F_PATH,
-        F_PRODUCT,
-        F_PUBLISHER,
-        F_RANGE,
-        "settings.masterPercent",
-        "settings.periodicPercent",
-        "settings.springPercent",
-        "settings.damperPercent",
-        "settings.frictionPercent",
-        "settings.idleAutocenterPercent",
-        "settings.softStopPercent",
-        "document.model",
-        "document.schemaVersion",
-    ];
-    ALL.into_iter().find(|candidate| *candidate == field)
-}
-
-impl From<ValidationIssue> for StoreError {
-    fn from(issue: ValidationIssue) -> Self {
-        StoreError {
-            code: code_for(issue.kind),
-            kind: issue.kind,
-            field: static_field(&issue.field),
-            message: issue.message,
-        }
-    }
+/// One validation issue; `field` is `""` when no single field is at fault.
+fn issue(field: &'static str, kind: ErrorKind, message: impl Into<String>) -> StoreError {
+    StoreError::new(kind, Some(field).filter(|f| !f.is_empty()), message)
 }
 
 fn wheel_not_found() -> StoreError {
     StoreError::new(
-        ResultCode::NotFound,
         ErrorKind::WheelNotFound,
         Some(F_WHEEL),
         "The wheel configuration does not exist.",
@@ -212,7 +160,6 @@ fn wheel_not_found() -> StoreError {
 
 fn write_failed(error: &std::io::Error) -> StoreError {
     StoreError::new(
-        ResultCode::StorageError,
         ErrorKind::StoreWriteFailed,
         None,
         format!("Could not save the profile store: {error}"),
@@ -224,7 +171,7 @@ fn write_failed(error: &std::io::Error) -> StoreError {
 fn check_settings(
     model: WheelModel,
     settings: &WheelTuningSettings,
-    issues: &mut Vec<ValidationIssue>,
+    issues: &mut Vec<StoreError>,
 ) {
     let wheel = definition(model);
     if let Err(error @ TuningValidationError::RangeUnsupported { .. }) =
@@ -263,7 +210,7 @@ struct CheckedProfile {
     publisher: String,
 }
 
-fn text_too_long(field: &str, maximum: usize) -> ValidationIssue {
+fn text_too_long(field: &'static str, maximum: usize) -> StoreError {
     issue(
         field,
         ErrorKind::TextTooLong,
@@ -271,7 +218,7 @@ fn text_too_long(field: &str, maximum: usize) -> ValidationIssue {
     )
 }
 
-fn path_issue(error: &PathError) -> ValidationIssue {
+fn path_issue(error: &PathError) -> StoreError {
     issue(F_PATH, error.error_kind(), error.message())
 }
 
@@ -284,7 +231,7 @@ fn check_profile_fields(
     product_name: &str,
     publisher: &str,
     settings: &WheelTuningSettings,
-    issues: &mut Vec<ValidationIssue>,
+    issues: &mut Vec<StoreError>,
 ) -> Option<CheckedProfile> {
     let before = issues.len();
     let name = name.trim();
@@ -385,7 +332,6 @@ fn check_display_name(display_name: &str) -> Result<String, StoreError> {
     let trimmed = display_name.trim();
     if trimmed.is_empty() {
         return Err(StoreError::new(
-            ResultCode::InvalidArgument,
             ErrorKind::NameRequired,
             Some(F_DISPLAY_NAME),
             "A wheel display name is required.",
@@ -393,7 +339,6 @@ fn check_display_name(display_name: &str) -> Result<String, StoreError> {
     }
     if char_len(trimmed) > MAX_NAME_CHARS {
         return Err(StoreError::new(
-            ResultCode::InvalidArgument,
             ErrorKind::TextTooLong,
             Some(F_DISPLAY_NAME),
             format!("Text cannot exceed {MAX_NAME_CHARS} characters."),
@@ -404,7 +349,6 @@ fn check_display_name(display_name: &str) -> Result<String, StoreError> {
 
 fn wheel_limit() -> StoreError {
     StoreError::new(
-        ResultCode::Conflict,
         ErrorKind::WheelLimit,
         None,
         "The wheel configuration limit has been reached.",
@@ -508,7 +452,6 @@ impl ProfileStore {
                     Ok(())
                 }
                 Err(error) => Err(StoreError::new(
-                    ResultCode::StorageError,
                     kind,
                     None,
                     format!(
@@ -826,7 +769,6 @@ impl ProfileStore {
     ) -> Result<bool, StoreError> {
         if wheel.0.is_nil() {
             return Err(StoreError::new(
-                ResultCode::InvalidArgument,
                 ErrorKind::MalformedRequest,
                 Some(F_WHEEL),
                 "A wheel configuration identifier is required.",
@@ -876,7 +818,7 @@ impl ProfileStore {
     fn validate_against(
         document: &Document,
         request: &UpsertProfileRequest,
-    ) -> (Vec<ValidationIssue>, Option<CheckedProfile>) {
+    ) -> (Vec<StoreError>, Option<CheckedProfile>) {
         let mut issues = Vec::new();
         let wheel = find_wheel(document, request.wheel_configuration_id);
         if wheel.is_none() {
@@ -939,7 +881,11 @@ impl ProfileStore {
     /// An empty report means the request would be saved.
     pub fn validate_profile(&self, request: &UpsertProfileRequest) -> ValidationReport {
         ValidationReport {
-            issues: Self::validate_against(&self.snapshot(), request).0,
+            issues: Self::validate_against(&self.snapshot(), request)
+                .0
+                .into_iter()
+                .map(ValidationIssue::from)
+                .collect(),
         }
     }
 
@@ -954,7 +900,7 @@ impl ProfileStore {
         self.mutate(|document| {
             let (issues, checked) = Self::validate_against(document, request);
             let checked = match (issues.into_iter().next(), checked) {
-                (Some(first), _) => return Err(first.into()),
+                (Some(first), _) => return Err(first),
                 (None, Some(checked)) => checked,
                 (None, None) => return Err(StoreError::internal("validation produced no result")),
             };
@@ -1009,7 +955,6 @@ impl ProfileStore {
                 .position(|p| p.id == request.profile_id)
                 .ok_or_else(|| {
                     StoreError::new(
-                        ResultCode::NotFound,
                         ErrorKind::ProfileNotFound,
                         Some(F_PROFILE_ID),
                         "The profile does not exist.",
@@ -1034,7 +979,7 @@ impl ProfileStore {
             let mut issues = Vec::new();
             check_settings(wheel.model, &request.settings, &mut issues);
             if let Some(first) = issues.into_iter().next() {
-                return Err(first.into());
+                return Err(first);
             }
             wheel.default_settings = request.settings;
             Ok((to_profile_set(wheel), Commit::Save))
@@ -1146,7 +1091,6 @@ impl ProfileStore {
             let import = &request.document;
             if import.schema_version != ProfileExportDocument::SCHEMA_VERSION {
                 return Err(StoreError::new(
-                    ResultCode::InvalidArgument,
                     ErrorKind::ImportSchemaUnsupported,
                     Some("document.schemaVersion"),
                     format!(
@@ -1157,7 +1101,6 @@ impl ProfileStore {
             }
             if import.model != wheel.model {
                 return Err(StoreError::new(
-                    ResultCode::InvalidArgument,
                     ErrorKind::ImportModelMismatch,
                     Some("document.model"),
                     "The profiles were exported for a different wheel model.",
@@ -1165,7 +1108,6 @@ impl ProfileStore {
             }
             if import.profiles.len() > MAX_PROFILES_PER_WHEEL {
                 return Err(StoreError::new(
-                    ResultCode::InvalidArgument,
                     ErrorKind::ImportTooLarge,
                     Some("document.profiles"),
                     format!("An import can contain at most {MAX_PROFILES_PER_WHEEL} profiles."),
@@ -1189,12 +1131,12 @@ impl ProfileStore {
                     &profile.settings,
                     &mut issues,
                 );
-                let reject = |issue: ValidationIssue, path: String| ImportEntry {
+                let reject = |issue: StoreError, path: String| ImportEntry {
                     index: index as u32,
                     name: profile.name.clone(),
                     executable_path: path,
                     action: ImportAction::Reject,
-                    issue: Some(issue),
+                    issue: Some(issue.into()),
                 };
                 let Some(checked) = checked else {
                     rejected += 1;
@@ -1317,14 +1259,14 @@ impl ProfileStore {
         publisher: &str,
     ) -> Result<(), StoreError> {
         let normalized = normalize_executable_path(executable_path)
-            .map_err(|error| StoreError::from(path_issue(&error)))?;
+            .map_err(|error| path_issue(&error))?;
         let product_name = product_name.trim();
         if char_len(product_name) > MAX_PRODUCT_CHARS {
-            return Err(text_too_long(F_PRODUCT, MAX_PRODUCT_CHARS).into());
+            return Err(text_too_long(F_PRODUCT, MAX_PRODUCT_CHARS));
         }
         let publisher = publisher.trim();
         if char_len(publisher) > MAX_PRODUCT_CHARS {
-            return Err(text_too_long(F_PUBLISHER, MAX_PRODUCT_CHARS).into());
+            return Err(text_too_long(F_PUBLISHER, MAX_PRODUCT_CHARS));
         }
         let now = self.now();
         self.mutate(|document| {

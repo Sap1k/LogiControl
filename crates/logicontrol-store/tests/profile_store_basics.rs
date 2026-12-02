@@ -112,7 +112,7 @@ fn failed_wheel_removal_keeps_memory_and_disk_configuration() {
         .unwrap();
 
     let error = store.remove_wheel_configuration(wheel).unwrap_err();
-    assert_eq!(error.code, ResultCode::StorageError);
+    assert_eq!(error.code(), ResultCode::StorageError);
     assert_eq!(error.kind, ErrorKind::StoreWriteFailed);
     assert_eq!(store.wheel_configurations().len(), 1);
     assert_eq!(std::fs::read(&path).unwrap(), before);
@@ -144,14 +144,14 @@ fn wheel_removal_rejects_providers_malformed_requests_and_connected_wheels() {
         store
             .ensure_wheel(nil, WheelModel::G27, "G27")
             .unwrap_err()
-            .code,
+            .code(),
         ResultCode::InvalidArgument
     );
     assert_eq!(
         store
             .remove_wheel_configuration(wheel_id(2))
             .unwrap_err()
-            .code,
+            .code(),
         ResultCode::NotFound
     );
     assert_eq!(store.wheel_configurations().len(), 1);

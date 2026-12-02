@@ -142,7 +142,7 @@ impl Failure {
 impl From<StoreError> for Failure {
     fn from(error: StoreError) -> Self {
         Self {
-            code: error.code,
+            code: error.code(),
             kind: error.kind,
             field: error.field.unwrap_or("").to_owned(),
             message: error.message,
@@ -163,12 +163,11 @@ mod tests {
     #[test]
     fn store_errors_map_straight_through() {
         let failure = Failure::from(StoreError::new(
-            ResultCode::InvalidArgument,
             ErrorKind::DuplicateExecutable,
             Some("executablePath"),
             "dup",
         ));
-        assert_eq!(failure.code, ResultCode::InvalidArgument);
+        assert_eq!(failure.code, ResultCode::Conflict);
         assert_eq!(failure.kind, ErrorKind::DuplicateExecutable);
         assert_eq!(failure.field, "executablePath");
         assert_eq!(failure.body().kind, ErrorKind::DuplicateExecutable);

@@ -187,7 +187,7 @@ fn unpreservable_corrupt_file_refuses_to_open() {
         .open(&path)
         .unwrap();
     let error = ProfileStore::open(dir.path(), Harness::new().options()).unwrap_err();
-    assert_eq!(error.code, ResultCode::StorageError);
+    assert_eq!(error.code(), ResultCode::StorageError);
     assert!(path.exists());
 }
 
@@ -224,7 +224,7 @@ fn replace_failure_leaves_memory_and_disk_unchanged() {
         ))
         .unwrap_err();
     assert_eq!(
-        (error.code, error.kind),
+        (error.code(), error.kind),
         (ResultCode::StorageError, ErrorKind::StoreWriteFailed)
     );
     assert_eq!(store.profiles(wheel).unwrap(), before_memory);
@@ -380,16 +380,16 @@ fn every_validation_kind_is_reported_with_its_field() {
     assert_eq!(
         error,
         StoreError::new(
-            ResultCode::InvalidArgument,
             ErrorKind::NameRequired,
             Some("name"),
             "A profile name is required."
         )
     );
+    assert_eq!(error.code(), ResultCode::InvalidArgument);
     let mut r = ok.clone();
     r.wheel_configuration_id = wheel_id(42);
     assert_eq!(
-        store.upsert_profile(&r).unwrap_err().code,
+        store.upsert_profile(&r).unwrap_err().code(),
         ResultCode::NotFound
     );
 }
@@ -434,7 +434,7 @@ fn duplicate_executable_is_detected_case_insensitively() {
     );
     let error = store.upsert_profile(&duplicate).unwrap_err();
     assert_eq!(
-        (error.code, error.kind),
+        (error.code(), error.kind),
         (ResultCode::Conflict, ErrorKind::DuplicateExecutable)
     );
     // Updating the profile itself with a re-cased path is fine.
@@ -524,7 +524,7 @@ fn upsert_timestamps_ordering_and_delete() {
         })
         .unwrap_err();
     assert_eq!(
-        (again.code, again.kind),
+        (again.code(), again.kind),
         (ResultCode::NotFound, ErrorKind::ProfileNotFound)
     );
     assert!(store.resolve_for_executable(wheel, r"C:\b.exe").is_none());
@@ -947,7 +947,7 @@ fn profile_limit_at_256() {
     );
     let error = store.upsert_profile(&over).unwrap_err();
     assert_eq!(
-        (error.code, error.kind, error.field),
+        (error.code(), error.kind, error.field),
         (ResultCode::Conflict, ErrorKind::ProfileLimit, None)
     );
     // A full store still loads.
@@ -975,7 +975,7 @@ fn wheel_limit_at_64() {
         .resolve_wheel(WheelModel::G27, 999, "G27", &["container:new".into()])
         .unwrap_err();
     assert_eq!(
-        (error.code, error.kind),
+        (error.code(), error.kind),
         (ResultCode::Conflict, ErrorKind::WheelLimit)
     );
     assert_eq!(

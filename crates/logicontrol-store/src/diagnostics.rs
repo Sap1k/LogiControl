@@ -12,7 +12,7 @@ use crate::text::truncate_chars;
 use crate::{StoreError, WallClock};
 use logicontrol_common::{DiagnosticSink, Severity};
 use logicontrol_protocol::control::{DiagnosticEntry, DiagnosticEventPage};
-use logicontrol_protocol::ipc::{ErrorKind, ResultCode};
+use logicontrol_protocol::ipc::ErrorKind;
 use std::collections::VecDeque;
 use std::fs::{File, OpenOptions};
 use std::io::{Read, Seek, SeekFrom, Write};
@@ -361,7 +361,6 @@ impl DiagnosticBuffer {
     ) -> Result<DiagnosticEventPage, StoreError> {
         if !(1..=CAPACITY as u32).contains(&count) {
             return Err(StoreError::new(
-                ResultCode::InvalidArgument,
                 ErrorKind::MalformedRequest,
                 Some("count"),
                 "The page size must be between 1 and 256.",

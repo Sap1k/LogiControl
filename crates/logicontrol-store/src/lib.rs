@@ -37,6 +37,7 @@ pub use store::{
 pub use version_info::{NullVersionInfo, VersionInfo, VersionInfoSource, Win32VersionInfo};
 
 pub use logicontrol_common::DiagnosticSink;
+use logicontrol_protocol::control::ValidationIssue;
 use logicontrol_protocol::ipc::{ErrorKind, ResultCode};
 use time::OffsetDateTime;
 use uuid::Uuid;
@@ -74,9 +75,11 @@ impl IdGenerator for RandomIds {
 }
 
 /// A store failure, shaped so the service can copy it into an IPC error body.
-#[derive(Clone, Debug, Eq, PartialEq)]
+/// The same value describes one validation issue (see
+/// [`ProfileStore::validate_profile`]); its result code follows from its kind.
+#[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
+#[error("{code} ({kind:?}): {message}", code = self.code())]
 pub struct StoreError {
-    pub code: ResultCode,
     pub kind: ErrorKind,
     /// camelCase request field path, when one field is at fault.
     pub field: Option<&'static str>,
@@ -85,14 +88,9 @@ pub struct StoreError {
 }
 
 impl StoreError {
-    pub fn new(
-        code: ResultCode,
-        kind: ErrorKind,
-        field: Option<&'static str>,
-        message: impl Into<String>,
-    ) -> Self {
+    /// A failure of `kind`, blamed on `field` when one field is at fault.
+    pub fn new(kind: ErrorKind, field: Option<&'static str>, message: impl Into<String>) -> Self {
         Self {
-            code,
             kind,
             field,
             message: message.into(),
@@ -100,19 +98,36 @@ impl StoreError {
     }
 
     pub(crate) fn internal(message: impl Into<String>) -> Self {
-        Self::new(
-            ResultCode::InternalError,
-            ErrorKind::Internal,
-            None,
-            message,
-        )
+        Self::new(ErrorKind::Internal, None, message)
+    }
+
+    /// The IPC result code of this failure, derived from its kind: missing
+    /// wheels and profiles are `NotFound`, duplicates and limits `Conflict`,
+    /// file failures `StorageError`, `Internal` is `InternalError`, and every
+    /// other kind (a rejected request value) is `InvalidArgument`.
+    pub const fn code(&self) -> ResultCode {
+        match self.kind {
+            ErrorKind::WheelNotFound | ErrorKind::ProfileNotFound => ResultCode::NotFound,
+            ErrorKind::DuplicateExecutable | ErrorKind::ProfileLimit | ErrorKind::WheelLimit => {
+                ResultCode::Conflict
+            }
+            ErrorKind::StoreWriteFailed
+            | ErrorKind::StoreCorrupt
+            | ErrorKind::StoreSchemaUnsupported => ResultCode::StorageError,
+            ErrorKind::Internal => ResultCode::InternalError,
+            _ => ResultCode::InvalidArgument,
+        }
     }
 }
 
-impl std::fmt::Display for StoreError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{} ({:?}): {}", self.code, self.kind, self.message)
+impl From<StoreError> for ValidationIssue {
+    /// The issue as reported by `ValidateProfile` and import entries: a
+    /// missing field becomes the empty path.
+    fn from(error: StoreError) -> Self {
+        ValidationIssue {
+            field: error.field.unwrap_or_default().to_owned(),
+            kind: error.kind,
+            message: error.message,
+        }
     }
 }
-
-impl std::error::Error for StoreError {}
