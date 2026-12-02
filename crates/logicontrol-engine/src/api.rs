@@ -131,4 +131,9 @@ pub trait Mixer: Send {
     fn observe_steering_position(&mut self, now: Micros, raw_position: i32) {
         let _ = (now, raw_position);
     }
+
+    /// The steering position is no longer known (input reader stopped,
+    /// device detached): forgets it, releasing an engaged range lock. The
+    /// default does nothing.
+    fn clear_steering_position(&mut self) {}
 }

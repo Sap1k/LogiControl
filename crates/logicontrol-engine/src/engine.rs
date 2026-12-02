@@ -934,6 +934,11 @@ impl crate::api::Mixer for EffectEngine {
     fn observe_steering_position(&mut self, _now: Micros, raw_position: i32) {
         let _ = EffectEngine::observe_steering_position(self, raw_position);
     }
+
+    /// Releases the standalone engine's range lock.
+    fn clear_steering_position(&mut self) {
+        self.range_lock = RangeLockState::Released;
+    }
 }
 
 fn evaluate_ramp(common: &EffectCommon, start: i32, end: i32, local: i64) -> i64 {

@@ -320,3 +320,27 @@ fn engine_mixer_observe_delegates() {
     Mixer::observe_steering_position(&mut engine, us(0), MAXIMUM_RAW_STEERING_POSITION);
     assert_eq!(engine.render(us(0)).software_force, -2_000);
 }
+
+#[test]
+fn mixer_clear_releases_either_end() {
+    for raw in [0, MAXIMUM_RAW_STEERING_POSITION] {
+        let mut engine = logicontrol_engine::EffectEngine::new();
+        engine.set_runtime_settings(settings(2_000)).unwrap();
+        Mixer::observe_steering_position(&mut engine, us(0), raw);
+        assert_ne!(engine.render(us(0)).software_force, 0, "engaged at {raw}");
+        Mixer::clear_steering_position(&mut engine);
+        assert_eq!(
+            engine.render(us(0)).software_force,
+            0,
+            "released from {raw}"
+        );
+        assert!(!Mixer::has_active_effects(&engine));
+
+        let mut coordinator = enabled();
+        coordinator.observe_steering_position(us(0), raw).unwrap();
+        assert_ne!(coordinator.range_lock_state(), RangeLockState::Released);
+        Mixer::clear_steering_position(&mut coordinator);
+        assert_eq!(coordinator.range_lock_state(), RangeLockState::Released);
+        assert_eq!(force(&mut coordinator, 0), 0);
+    }
+}

@@ -1127,6 +1127,11 @@ impl Mixer for Coordinator {
     fn observe_steering_position(&mut self, now: Micros, raw_position: i32) {
         let _ = Coordinator::observe_steering_position(self, now, raw_position);
     }
+
+    /// Delegates to [`Coordinator::clear_steering_position`].
+    fn clear_steering_position(&mut self) {
+        Coordinator::clear_steering_position(self);
+    }
 }
 
 /// The definition an upsert of `definition` with `mask` stores: a new effect
