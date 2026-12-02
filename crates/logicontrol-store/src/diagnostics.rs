@@ -11,7 +11,7 @@ use crate::document::to_stored_precision;
 use crate::fields::field;
 use crate::text::truncate_chars;
 use crate::{StoreError, WallClock};
-use logicontrol_common::{DiagnosticSink, Severity};
+use logicontrol_common::{DiagnosticSink, Severity, Worker, ignore_poison, lock};
 use logicontrol_protocol::control::{DiagnosticEntry, DiagnosticEventPage};
 use logicontrol_protocol::ipc::ErrorKind;
 use std::collections::VecDeque;
@@ -19,9 +19,8 @@ use std::fs::{File, OpenOptions};
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::mpsc::{self, Receiver, RecvTimeoutError, SyncSender, TrySendError};
-use std::sync::{Arc, Mutex, MutexGuard};
-use std::thread::JoinHandle;
+use std::sync::mpsc::{self, Receiver, SyncSender};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 /// Entries kept in memory.
@@ -38,6 +37,8 @@ pub const MAX_MESSAGE_CHARS: usize = 512;
 pub const LOG_FILE_NAME: &str = "broker.log";
 /// Default number of log lines waiting for the writer thread.
 pub const DEFAULT_QUEUE_CAPACITY: usize = 1024;
+/// How long Drop waits for the writer to drain the queue.
+const WRITER_GRACE: Duration = Duration::from_secs(2);
 
 /// Construction options for [`DiagnosticBuffer`].
 #[derive(Clone)]
@@ -74,12 +75,20 @@ struct Shared {
     io_gate: Mutex<()>,
 }
 
+/// The writer thread and the queue feeding it.
+struct Log {
+    sender: SyncSender<Message>,
+    /// Only Drop takes this lock; it is there because Worker is not Sync.
+    writer: Mutex<Worker>,
+}
+
 /// In-memory diagnostic ring (256 entries) plus the rotating `broker.log`.
 pub struct DiagnosticBuffer {
     shared: Arc<Shared>,
     clock: Arc<dyn WallClock>,
-    sender: Mutex<Option<SyncSender<Message>>>,
-    writer: Mutex<Option<(JoinHandle<()>, Receiver<()>)>>,
+    /// `None` without a log directory, when the writer could not start, and
+    /// during `Drop`.
+    log: Option<Log>,
 }
 
 impl std::fmt::Debug for DiagnosticBuffer {
@@ -89,10 +98,6 @@ impl std::fmt::Debug for DiagnosticBuffer {
             .field("io_errors", &self.io_errors())
             .finish_non_exhaustive()
     }
-}
-
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(|e| e.into_inner())
 }
 
 /// One log line: the entry as compact JSON (its serde form), then a newline.
@@ -223,12 +228,9 @@ impl LogWriter {
     }
 }
 
-fn writer_loop(
-    shared: Arc<Shared>,
-    directory: PathBuf,
-    receiver: Receiver<Message>,
-    done: mpsc::Sender<()>,
-) {
+/// The writer thread's body: writes queued lines in batches until every
+/// sender is gone and the queue is drained.
+fn writer_loop(shared: Arc<Shared>, directory: PathBuf, receiver: Receiver<Message>) {
     let mut writer = LogWriter {
         directory,
         file: None,
@@ -261,7 +263,6 @@ fn writer_loop(
         }
         writer.file = None;
     }
-    let _ = done.send(());
 }
 
 impl DiagnosticBuffer {
@@ -281,29 +282,28 @@ impl DiagnosticBuffer {
             #[cfg(feature = "testing")]
             io_gate: Mutex::new(()),
         });
-        let (sender, writer) = match options.log_directory {
-            Some(directory) => {
-                let (sender, receiver) = mpsc::sync_channel(options.queue_capacity.max(1));
-                let (done_tx, done_rx) = mpsc::channel();
-                let thread_shared = Arc::clone(&shared);
-                match std::thread::Builder::new()
-                    .name("logicontrol-diagnostic-log".into())
-                    .spawn(move || writer_loop(thread_shared, directory, receiver, done_tx))
-                {
-                    Ok(handle) => (Some(sender), Some((handle, done_rx))),
-                    Err(_) => {
-                        shared.io_errors.fetch_add(1, Ordering::Relaxed);
-                        (None, None)
-                    }
+        let log = options.log_directory.and_then(|directory| {
+            let (sender, receiver) = mpsc::sync_channel(options.queue_capacity.max(1));
+            let thread_shared = Arc::clone(&shared);
+            // The writer ignores cancellation: it stops when the sender is
+            // dropped and the queue is drained.
+            match Worker::spawn("logicontrol-diagnostic-log", move |_| {
+                writer_loop(thread_shared, directory, receiver)
+            }) {
+                Ok(writer) => Some(Log {
+                    sender,
+                    writer: Mutex::new(writer),
+                }),
+                Err(_) => {
+                    shared.io_errors.fetch_add(1, Ordering::Relaxed);
+                    None
                 }
             }
-            None => (None, None),
-        };
+        });
         Self {
             shared,
             clock: options.clock,
-            sender: Mutex::new(sender),
-            writer: Mutex::new(writer),
+            log,
         }
     }
 
@@ -315,11 +315,7 @@ impl DiagnosticBuffer {
             area: truncate_chars(area, MAX_AREA_CHARS).to_owned(),
             message: truncate_chars(message, MAX_MESSAGE_CHARS).to_owned(),
         };
-        let line = if self.has_log() {
-            log_line(&entry)
-        } else {
-            None
-        };
+        let line = self.log.as_ref().and_then(|_| log_line(&entry));
         {
             let mut ring = lock(&self.shared.ring);
             if ring.len() == CAPACITY {
@@ -332,19 +328,12 @@ impl DiagnosticBuffer {
         }
     }
 
-    fn has_log(&self) -> bool {
-        lock(&self.sender).is_some()
-    }
-
+    /// Queues a line without waiting; a full or closed queue drops it.
     fn enqueue(&self, message: Message) {
-        let sender = lock(&self.sender).clone();
-        if let Some(sender) = sender {
-            match sender.try_send(message) {
-                Ok(()) => {}
-                Err(TrySendError::Full(_)) | Err(TrySendError::Disconnected(_)) => {
-                    self.shared.dropped.fetch_add(1, Ordering::Relaxed);
-                }
-            }
+        if let Some(log) = &self.log
+            && log.sender.try_send(message).is_err()
+        {
+            self.shared.dropped.fetch_add(1, Ordering::Relaxed);
         }
     }
 
@@ -398,13 +387,12 @@ impl DiagnosticBuffer {
     /// believe the log is complete when it is not. Shutdown that must not wait
     /// on a stalled disk relies on `Drop`, which waits at most 2 s.
     pub fn flush(&self) -> bool {
-        let sender = lock(&self.sender).clone();
-        let Some(sender) = sender else {
+        let Some(log) = &self.log else {
             return false;
         };
         let (ack_tx, ack_rx) = mpsc::channel();
         // Blocking send: flush may wait for queue space, `record` never does.
-        if sender.send(Message::Flush(ack_tx)).is_err() {
+        if log.sender.send(Message::Flush(ack_tx)).is_err() {
             return false;
         }
         ack_rx.recv().is_ok()
@@ -423,7 +411,7 @@ impl DiagnosticBuffer {
     /// Stalls the writer thread while the guard lives: the writer finishes its
     /// current batch, then waits before the next one.
     #[cfg(feature = "testing")]
-    pub fn stall_writer_for_tests(&self) -> MutexGuard<'_, ()> {
+    pub fn stall_writer_for_tests(&self) -> std::sync::MutexGuard<'_, ()> {
         lock(&self.shared.io_gate)
     }
 }
@@ -438,14 +426,11 @@ impl Drop for DiagnosticBuffer {
     /// Closes the queue and waits up to 2 s for queued lines to be written; a
     /// stalled disk does not hang shutdown (the thread is then detached).
     fn drop(&mut self) {
-        lock(&self.sender).take();
-        if let Some((handle, done)) = lock(&self.writer).take() {
-            match done.recv_timeout(Duration::from_secs(2)) {
-                Ok(()) | Err(RecvTimeoutError::Disconnected) => {
-                    let _ = handle.join();
-                }
-                Err(RecvTimeoutError::Timeout) => {}
-            }
+        if let Some(Log { sender, writer }) = self.log.take() {
+            drop(sender);
+            // A panicked writer has nothing left to report; a detached one
+            // finishes (or not) on its own.
+            let _ = ignore_poison(writer.into_inner()).stop(WRITER_GRACE);
         }
     }
 }
