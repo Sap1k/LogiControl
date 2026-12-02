@@ -12,7 +12,9 @@ mod common;
 use common::*;
 use logicontrol_protocol::catalog::{self, SteeringRangeStrategy, UsbPresentationMode};
 use logicontrol_protocol::encoder::{ClassicWheelProtocol, FirmwareSlot, FirmwareSlotOperation};
-use logicontrol_protocol::model::{LogitechCommand, WheelModel};
+use logicontrol_protocol::model::{
+    ConditionKind, ConditionParameters, LogitechCommand, WheelModel,
+};
 use serde_json::Value;
 
 const EXPECTED_VECTORS: usize = 2118;
@@ -73,6 +75,14 @@ fn mode_name(mode: UsbPresentationMode) -> (&'static str, i64) {
         UsbPresentationMode::G27 => ("g27", 4),
     }
 }
+
+/// `ClassicWheelProtocol::spring`, `damper` or `friction`.
+type ConditionWriter = fn(
+    &ClassicWheelProtocol,
+    FirmwareSlot,
+    FirmwareSlotOperation,
+    &ConditionParameters,
+) -> LogitechCommand;
 
 /// What a vector maps to. `Ok(None)` means the entry is outside this crate's API.
 type Outcome = Result<Option<Vec<String>>, String>;
@@ -238,30 +248,26 @@ fn evaluate(entry: &Value) -> Outcome {
             .ok_or_else(|| "slot out of range".to_owned())
     };
 
-    // Raw spring/damper/friction writers.
+    // Raw spring/damper/friction writers. Their legacy arguments map onto
+    // `ConditionParameters`: centre = offset, left = negative, right = positive.
     if has("method") {
-        let args = (
-            slot()?,
-            operation(&inputs["operation"]),
-            i32_of(&inputs["center"]),
-            i32_of(&inputs["dead_band"]),
-            i32_of(&inputs["left_coefficient"]),
-            i32_of(&inputs["right_coefficient"]),
-            i32_of(&inputs["left_saturation"]),
-            i32_of(&inputs["right_saturation"]),
-        );
-        let command = match inputs["method"].as_str().unwrap() {
-            "write_spring" => p.spring(
-                args.0, args.1, args.2, args.3, args.4, args.5, args.6, args.7,
-            ),
-            "write_damper" => p.damper(
-                args.0, args.1, args.2, args.3, args.4, args.5, args.6, args.7,
-            ),
-            "write_friction" => p.friction(
-                args.0, args.1, args.2, args.3, args.4, args.5, args.6, args.7,
-            ),
-            other => panic!("unknown method {other}"),
+        let (kind, write): (ConditionKind, ConditionWriter) =
+            match inputs["method"].as_str().unwrap() {
+                "write_spring" => (ConditionKind::Spring, ClassicWheelProtocol::spring),
+                "write_damper" => (ConditionKind::Damper, ClassicWheelProtocol::damper),
+                "write_friction" => (ConditionKind::Friction, ClassicWheelProtocol::friction),
+                other => panic!("unknown method {other}"),
+            };
+        let parameters = ConditionParameters {
+            kind,
+            offset: i32_of(&inputs["center"]),
+            dead_band: i32_of(&inputs["dead_band"]),
+            negative_coefficient: i32_of(&inputs["left_coefficient"]),
+            positive_coefficient: i32_of(&inputs["right_coefficient"]),
+            negative_saturation: i32_of(&inputs["left_saturation"]),
+            positive_saturation: i32_of(&inputs["right_saturation"]),
         };
+        let command = write(&p, slot()?, operation(&inputs["operation"]), &parameters);
         return Ok(Some(reports(&p, &[command])));
     }
 

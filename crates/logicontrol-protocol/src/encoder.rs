@@ -87,39 +87,20 @@ pub struct RangeUnsupported {
 
 /// One or two commands, sent in order. Avoids allocation on the output path.
 #[derive(Copy, Clone, Eq, PartialEq, Hash, Debug)]
-pub struct CommandSequence {
-    commands: [LogitechCommand; 2],
-    len: u8,
+pub enum CommandSequence {
+    /// A single command.
+    One([LogitechCommand; 1]),
+    /// Two commands, first to last.
+    Two([LogitechCommand; 2]),
 }
 
 impl CommandSequence {
-    const fn one(command: LogitechCommand) -> Self {
-        Self {
-            commands: [command, LogitechCommand([0; LogitechCommand::LENGTH])],
-            len: 1,
+    /// The commands in send order (one or two, never empty).
+    pub const fn as_slice(&self) -> &[LogitechCommand] {
+        match self {
+            Self::One(commands) => commands,
+            Self::Two(commands) => commands,
         }
-    }
-
-    const fn two(first: LogitechCommand, second: LogitechCommand) -> Self {
-        Self {
-            commands: [first, second],
-            len: 2,
-        }
-    }
-
-    /// The commands in send order (never empty).
-    pub fn as_slice(&self) -> &[LogitechCommand] {
-        &self.commands[..usize::from(self.len)]
-    }
-
-    /// Number of commands, 1 or 2.
-    pub const fn len(&self) -> usize {
-        self.len as usize
-    }
-
-    /// Always false; present for API symmetry with slices.
-    pub const fn is_empty(&self) -> bool {
-        self.len == 0
     }
 }
 
@@ -238,7 +219,7 @@ impl ClassicWheelProtocol {
         match self.profile.steering_range {
             SteeringRangeStrategy::ExtendedCommand81 => {
                 // Truncating byte casts, as the legacy `(byte)degrees` / `(byte)(degrees >> 8)`.
-                Ok(CommandSequence::one(command([
+                Ok(CommandSequence::One([command([
                     0xF8,
                     0x81,
                     degrees as u8,
@@ -246,34 +227,37 @@ impl ClassicWheelProtocol {
                     0,
                     0,
                     0,
-                ])))
+                ])]))
             }
             SteeringRangeStrategy::DrivingForceProDiscrete => {
                 let (_, coarse) = DRIVING_FORCE_PRO_RANGE_COMMANDS
                     .into_iter()
                     .find(|(supported, _)| *supported == degrees)
                     .ok_or(RangeUnsupported { degrees })?;
-                Ok(CommandSequence::two(
+                Ok(CommandSequence::Two([
                     command([0xF8, coarse, 0, 0, 0, 0, 0]),
                     command([0x81, 0x0B, 0, 0, 0, 0, 0]),
-                ))
+                ]))
             }
         }
     }
 
-    /// Spring (`0B`). "Left" is the negative side, "right" the positive side.
-    #[allow(clippy::too_many_arguments)]
+    /// Spring (`0B`). `offset` is the centre and `dead_band` the width around
+    /// it; the negative coefficient and saturation are the left side, the
+    /// positive ones the right side. `parameters.kind` is not consulted.
     pub fn spring(
         &self,
         slot: FirmwareSlot,
         operation: FirmwareSlotOperation,
-        center: i32,
-        dead_band: i32,
-        left_coefficient: i32,
-        right_coefficient: i32,
-        left_saturation: i32,
-        right_saturation: i32,
+        parameters: &ConditionParameters,
     ) -> LogitechCommand {
+        let ConditionParameters {
+            offset: center,
+            dead_band,
+            negative_coefficient: left_coefficient,
+            positive_coefficient: right_coefficient,
+            ..
+        } = *parameters;
         // C# `int` arithmetic is unchecked: `center -/+ deadBand / 2` wraps.
         let half = dead_band / 2;
         let mut d1 = scale_condition_position(center.wrapping_sub(half));
@@ -301,104 +285,72 @@ impl ClassicWheelProtocol {
             (d2 >> 3) as u8,
             (k2 << 4) | k1,
             (((d2 & 7) << 5) | ((d1 & 7) << 1) | (s2 << 4) | s1) as u8,
-            scale_saturation(left_saturation.max(right_saturation)),
+            scale_saturation(max_saturation(parameters)),
         ])
     }
 
-    /// Damper (`0C`). `center` and `dead_band` are ignored by the firmware command.
-    #[allow(clippy::too_many_arguments)]
+    /// Damper (`0C`). The firmware command has no centre or dead band, so
+    /// `offset` and `dead_band` are ignored; negative is left, positive right.
+    /// `parameters.kind` is not consulted.
     pub fn damper(
         &self,
         slot: FirmwareSlot,
         operation: FirmwareSlotOperation,
-        center: i32,
-        dead_band: i32,
-        left_coefficient: i32,
-        right_coefficient: i32,
-        left_saturation: i32,
-        right_saturation: i32,
+        parameters: &ConditionParameters,
     ) -> LogitechCommand {
-        let _ = (center, dead_band);
+        let left = parameters.negative_coefficient;
+        let right = parameters.positive_coefficient;
         command([
             slot.command_byte(operation),
             0x0C,
-            scale_coefficient(left_coefficient, 4),
-            u8::from(left_coefficient < 0),
-            scale_coefficient(right_coefficient, 4),
-            u8::from(right_coefficient < 0),
-            scale_saturation(left_saturation.max(right_saturation)),
+            scale_coefficient(left, 4),
+            u8::from(left < 0),
+            scale_coefficient(right, 4),
+            u8::from(right < 0),
+            scale_saturation(max_saturation(parameters)),
         ])
     }
 
-    /// Native friction (`0E`). `center` and `dead_band` are ignored by the firmware command.
-    #[allow(clippy::too_many_arguments)]
+    /// Native friction (`0E`). The firmware command has no centre or dead
+    /// band, so `offset` and `dead_band` are ignored; negative is left,
+    /// positive right. `parameters.kind` is not consulted.
     pub fn friction(
         &self,
         slot: FirmwareSlot,
         operation: FirmwareSlotOperation,
-        center: i32,
-        dead_band: i32,
-        left_coefficient: i32,
-        right_coefficient: i32,
-        left_saturation: i32,
-        right_saturation: i32,
+        parameters: &ConditionParameters,
     ) -> LogitechCommand {
-        let _ = (center, dead_band);
+        let left = parameters.negative_coefficient;
+        let right = parameters.positive_coefficient;
         command([
             slot.command_byte(operation),
             0x0E,
-            scale_coefficient(left_coefficient, 8),
-            scale_coefficient(right_coefficient, 8),
-            scale_saturation(left_saturation.max(right_saturation)),
-            (if right_coefficient < 0 { 0x10 } else { 0 })
-                | (if left_coefficient < 0 { 0x01 } else { 0 }),
+            scale_coefficient(left, 8),
+            scale_coefficient(right, 8),
+            scale_saturation(max_saturation(parameters)),
+            (if right < 0 { 0x10 } else { 0 }) | (if left < 0 { 0x01 } else { 0 }),
             0,
         ])
     }
 
-    /// Encodes a prepared condition: negative parameters map to "left", positive
-    /// to "right". Damper and inertia use the damper command; friction uses the
-    /// native friction command when the profile supports it and the damper
-    /// command otherwise.
+    /// Encodes a prepared condition by its kind: negative parameters map to
+    /// "left", positive to "right". Damper and inertia use the damper command;
+    /// friction uses the native friction command when the profile supports it
+    /// and the damper command otherwise.
     pub fn condition(
         &self,
         slot: FirmwareSlot,
         operation: FirmwareSlotOperation,
         parameters: &ConditionParameters,
     ) -> LogitechCommand {
-        let p = parameters;
-        match p.kind {
-            ConditionKind::Spring => self.spring(
-                slot,
-                operation,
-                p.offset,
-                p.dead_band,
-                p.negative_coefficient,
-                p.positive_coefficient,
-                p.negative_saturation,
-                p.positive_saturation,
-            ),
-            ConditionKind::Friction if self.profile.supports_native_friction => self.friction(
-                slot,
-                operation,
-                p.offset,
-                p.dead_band,
-                p.negative_coefficient,
-                p.positive_coefficient,
-                p.negative_saturation,
-                p.positive_saturation,
-            ),
-            ConditionKind::Damper | ConditionKind::Inertia | ConditionKind::Friction => self
-                .damper(
-                    slot,
-                    operation,
-                    p.offset,
-                    p.dead_band,
-                    p.negative_coefficient,
-                    p.positive_coefficient,
-                    p.negative_saturation,
-                    p.positive_saturation,
-                ),
+        match parameters.kind {
+            ConditionKind::Spring => self.spring(slot, operation, parameters),
+            ConditionKind::Friction if self.profile.supports_native_friction => {
+                self.friction(slot, operation, parameters)
+            }
+            ConditionKind::Damper | ConditionKind::Inertia | ConditionKind::Friction => {
+                self.damper(slot, operation, parameters)
+            }
         }
     }
 
@@ -474,6 +426,13 @@ fn scale_coefficient(value: i32, bits: u32) -> u8 {
 fn scale_saturation(saturation: i32) -> u8 {
     let bounded = i64::from(saturation).clamp(0, 10_000);
     ((bounded * 65_535 / 10_000) >> 8) as u8
+}
+
+/// The larger of the two saturations; the firmware has one per command.
+fn max_saturation(parameters: &ConditionParameters) -> i32 {
+    parameters
+        .negative_saturation
+        .max(parameters.positive_saturation)
 }
 
 fn clamp_byte(value: u32) -> u8 {

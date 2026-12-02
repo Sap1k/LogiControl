@@ -173,7 +173,7 @@ fn hid_pump_preserves_barrier_order() {
     {
         let pump = wheel.pump();
         let range = wheel.protocol.range(540).unwrap();
-        assert_eq!(range.len(), 1);
+        assert_eq!(range.as_slice().len(), 1);
         pump.publish_barrier(range.as_slice()[0]);
         pump.publish_barrier(wheel.protocol.stop_all());
         pump.flush(LONG).unwrap();

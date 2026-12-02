@@ -187,8 +187,8 @@ fn protocol_range_validation_and_encoding_agree_with_wheel_definition() {
             match protocol.range(degrees) {
                 Ok(sequence) => {
                     assert!(supported);
-                    assert!(!sequence.is_empty());
-                    assert_eq!(sequence.len(), sequence.as_slice().len());
+                    assert!(!sequence.as_slice().is_empty());
+                    assert_eq!((&sequence).into_iter().count(), sequence.as_slice().len());
                 }
                 Err(error) => {
                     assert!(!supported);

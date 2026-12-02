@@ -440,9 +440,19 @@ proptest! {
             let slot = FirmwareSlot::new(slot).unwrap();
             let op = FirmwareSlotOperation::Update;
             let _ = protocol.constant(slot, op, a);
-            let _ = protocol.spring(slot, op, a, b, c, d, e, f);
-            let _ = protocol.damper(slot, op, a, b, c, d, e, f);
-            let _ = protocol.friction(slot, op, a, b, c, d, e, f);
+            // Every raw field, independent of `params`' value ranges.
+            let raw = ConditionParameters {
+                kind: ConditionKind::Spring,
+                offset: a,
+                dead_band: b,
+                negative_coefficient: c,
+                positive_coefficient: d,
+                negative_saturation: e,
+                positive_saturation: f,
+            };
+            let _ = protocol.spring(slot, op, &raw);
+            let _ = protocol.damper(slot, op, &raw);
+            let _ = protocol.friction(slot, op, &raw);
             let _ = protocol.condition(slot, op, &params);
             let _ = protocol.autocenter_parameters(a);
             let _ = protocol.range(degrees);
