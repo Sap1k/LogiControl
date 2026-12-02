@@ -15,11 +15,11 @@
 
 use super::{WAIT, eventually, set_instance_env, unique_instance};
 use logicontrol_client::{ControlApi, PipeControlClient};
-use logicontrol_common::{Clock, ConfigurationId, ManualClock, Micros};
+use logicontrol_common::{Clock, ConfigurationId, ManualClock, Micros, MonotonicClock};
 use logicontrol_hid::testing::{FakeHid, OutputPath, OutputRecord};
 use logicontrol_ipc::InstanceName;
 use logicontrol_protocol::control::Overview;
-use logicontrol_runtime::{ManualTimer, ManualTimerControl, QpcClock};
+use logicontrol_runtime::{ManualTimer, ManualTimerControl};
 use logicontrol_service::{
     HostConfig, HostHandle, HostHid, HostOptions, RuntimeTiming, StaticSystemInfo, SteeringSink,
     host,
@@ -172,8 +172,8 @@ impl Builder {
             notifications: Arc::new(self.hid.notifications.clone()),
         };
         let (shared_clock, timing): (Arc<dyn Clock>, RuntimeTiming) = if self.real_time {
-            let qpc: Arc<dyn Clock> = Arc::new(QpcClock::new().expect("QPC clock"));
-            (qpc, RuntimeTiming::Production)
+            let monotonic: Arc<dyn Clock> = Arc::new(MonotonicClock::new());
+            (monotonic, RuntimeTiming::Production)
         } else {
             let manual: Arc<dyn Clock> = Arc::new(clock.clone());
             (

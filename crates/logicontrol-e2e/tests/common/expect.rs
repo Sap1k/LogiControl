@@ -12,9 +12,10 @@
 //!   changes the engine must produce.
 
 use logicontrol_common::{Micros, SessionId};
-use logicontrol_engine::{ConditionChangeKind, ConditionSlotChange, Coordinator, Mixer};
+use logicontrol_engine::{ConditionSlotChange, Coordinator, Mixer};
 use logicontrol_hid::report::format_command;
 use logicontrol_protocol::catalog::definition;
+use logicontrol_protocol::ipc::StartFlags;
 use logicontrol_protocol::{
     ClassicWheelProtocol, EffectDefinition, EffectUpdateMask, FirmwareSlot, FirmwareSlotOperation,
     LogitechCommand, RuntimeSettings, WheelModel,
@@ -85,19 +86,13 @@ impl Wheel {
     /// The report the output stage sends for a firmware condition change.
     pub fn condition(&self, change: &ConditionSlotChange) -> Vec<u8> {
         let slot = FirmwareSlot::new(change.slot + 1).expect("condition slot");
-        match (change.change, change.parameters) {
-            (ConditionChangeKind::Stop, _) | (_, None) => {
-                self.report(self.protocol.slot_stop(slot))
-            }
-            (ConditionChangeKind::Start, Some(parameters)) => self.report(self.protocol.condition(
+        match change.change.parameters() {
+            Some(parameters) => self.report(self.protocol.condition(
                 slot,
-                FirmwareSlotOperation::Start,
+                change.change.operation(),
                 &parameters,
             )),
-            (ConditionChangeKind::Update, Some(parameters)) => self.report(
-                self.protocol
-                    .condition(slot, FirmwareSlotOperation::Update, &parameters),
-            ),
+            None => self.report(self.protocol.slot_stop(slot)),
         }
     }
 
@@ -304,9 +299,9 @@ impl Mirror {
 
     pub fn with_settings(now: Micros, settings: RuntimeSettings) -> Self {
         let mut coordinator = Coordinator::default();
-        coordinator.set_device_ready(now, true);
+        coordinator.set_device_ready(true);
         coordinator
-            .set_runtime_settings(now, settings)
+            .set_runtime_settings(settings)
             .expect("valid settings");
         let session = coordinator.open_session(now, None).expect("session");
         Self {
@@ -327,7 +322,6 @@ impl Mirror {
                 existing,
                 EffectUpdateMask::ALL,
                 definition,
-                false,
             )
             .expect("mirror upsert");
         self.handles.insert(game_handle, handle);
@@ -343,8 +337,10 @@ impl Mirror {
     /// `StartEffect` as the DLL sends it (restart always set).
     pub fn start(&mut self, now: Micros, game_handle: u32, iterations: u32, solo: bool) {
         let handle = self.handle(game_handle);
+        let mut flags = StartFlags::RESTART;
+        flags.set(StartFlags::SOLO, solo);
         self.coordinator
-            .start_effect(now, self.session, handle, iterations, solo, true)
+            .start_effect(now, self.session, handle, iterations, flags)
             .expect("mirror start");
     }
 

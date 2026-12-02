@@ -5,7 +5,7 @@
 mod common;
 
 use common::*;
-use logicontrol_engine::{ConditionChangeKind, ConditionSlotChange};
+use logicontrol_engine::{ConditionChange, ConditionSlotChange};
 use logicontrol_hid::testing::{FakeTransport, GateMode, OutputPath};
 use logicontrol_hid::{HidDeviceInfo, HidError, HidTransport};
 use logicontrol_protocol::{FirmwareSlot, WheelModel};
@@ -191,10 +191,9 @@ fn barriers_and_condition_changes_share_one_fifo() {
     pump.publish_barrier(wheel.protocol.disable_autocenter());
     assert!(gate.wait_entered(LONG));
     let stop_slot = |slot| ConditionSlotChange {
-        change: ConditionChangeKind::Stop,
+        change: ConditionChange::Stop,
         slot,
         handle: 1,
-        parameters: None,
     };
     pump.publish_condition_change(&stop_slot(0));
     pump.publish_barrier(wheel.protocol.enable_autocenter());
@@ -466,6 +465,32 @@ fn full_queue_faults_safe_instead_of_dropping_a_barrier() {
     // The in-flight report completed, nothing queued was written, StopAll followed.
     let order: Vec<u8> = wheel.writes().iter().map(|w| w[0]).collect();
     assert_eq!(order, vec![0xF5, 0xF3]);
+    assert_eq!(wheel.control.drop_count(), 1);
+}
+
+#[test]
+fn shutdown_wins_over_a_pending_queue_overflow() {
+    let wheel = fake_wheel(WheelModel::DrivingForceGT);
+    let gate = wheel.control.gate_write(1, GateMode::HonorCancel);
+    let mut options = pump_options();
+    options.queue_capacity = 4;
+    options.write_timeout = Duration::from_millis(5);
+    let pump = wheel.pump_with(options);
+    pump.publish_barrier(wheel.protocol.disable_autocenter());
+    assert!(gate.wait_entered(LONG));
+    let tickets: Vec<_> = (0..6)
+        .map(|_| pump.publish_barrier(wheel.protocol.enable_autocenter()))
+        .collect();
+    // The writer is stuck in the first write, so the overflow is still
+    // pending when shutdown arrives; shutdown cancels the write and wins.
+    pump.shutdown();
+    assert_eq!(pump.fault(), None, "a shutdown is not a fault");
+    assert!(!pump.is_faulted());
+    for ticket in tickets {
+        assert_eq!(pump.wait_for_barrier(ticket, LONG), Err(FlushError::Closed));
+    }
+    assert_eq!(wheel.control.cancel_count(), 1);
+    assert_eq!(wheel.attempts(), vec![(0xF5, false), (0xF3, true)]);
     assert_eq!(wheel.control.drop_count(), 1);
 }
 

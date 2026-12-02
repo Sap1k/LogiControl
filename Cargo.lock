@@ -2832,6 +2832,7 @@ dependencies = [
  "logicontrol-engine",
  "logicontrol-hid",
  "logicontrol-protocol",
+ "logicontrol-runtime",
  "windows",
 ]
 

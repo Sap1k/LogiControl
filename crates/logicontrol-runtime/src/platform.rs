@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! Win32 pieces of the runtime: the performance counter, the high-resolution
-//! waitable timer, and thread priority (MMCSS). Nothing here touches HID.
+//! Win32 pieces of the runtime: the high-resolution waitable timer and thread
+//! priority (MMCSS). Nothing here touches HID.
 
 use crate::core::DEADLINE_GUARD;
 use crate::timer::{TickTimer, TimerWaker, WaitOutcome};
@@ -9,7 +9,6 @@ use logicontrol_common::{Clock, Micros};
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 use std::sync::Arc;
 use windows::Win32::Foundation::{HANDLE, WAIT_OBJECT_0};
-use windows::Win32::System::Performance::{QueryPerformanceCounter, QueryPerformanceFrequency};
 use windows::Win32::System::Threading::{
     AVRT_PRIORITY_CRITICAL, AvRevertMmThreadCharacteristics, AvSetMmThreadCharacteristicsW,
     AvSetMmThreadPriority, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, CancelWaitableTimer,
@@ -18,22 +17,6 @@ use windows::Win32::System::Threading::{
     TIMER_ALL_ACCESS, WaitForMultipleObjects, WaitForSingleObject,
 };
 use windows::core::w;
-
-/// `QueryPerformanceFrequency`, ticks per second.
-pub(crate) fn qpc_frequency() -> Option<i64> {
-    let mut frequency = 0i64;
-    // SAFETY: the out-pointer refers to a live, writable local.
-    unsafe { QueryPerformanceFrequency(&mut frequency) }.ok()?;
-    Some(frequency)
-}
-
-/// `QueryPerformanceCounter`, in ticks.
-pub(crate) fn qpc_counter() -> Option<i64> {
-    let mut counter = 0i64;
-    // SAFETY: the out-pointer refers to a live, writable local.
-    unsafe { QueryPerformanceCounter(&mut counter) }.ok()?;
-    Some(counter)
-}
 
 /// Takes ownership of a handle returned by a `Create*` call. `std`'s
 /// [`OwnedHandle`] closes it on drop and is `Send + Sync`.
@@ -93,9 +76,9 @@ impl TickTimer for Win32TickTimer {
             let _ = unsafe { WaitForSingleObject(raw(&self.event), INFINITE) };
             return WaitOutcome::Woken;
         };
-        let remaining = deadline.0.saturating_sub(self.clock.now().0);
-        if remaining > 0 {
-            let due_micros = (remaining - DEADLINE_GUARD.0).max(1);
+        let remaining = deadline - self.clock.now();
+        if remaining > Micros::ZERO {
+            let due_micros = (remaining - DEADLINE_GUARD).as_micros().max(1);
             // Negative = relative, in 100 ns units.
             let due = due_micros.saturating_mul(-10);
             // SAFETY: valid timer handle; `due` outlives the call; no APC routine.
@@ -147,23 +130,18 @@ fn set_current_thread_priority(priority: THREAD_PRIORITY) -> windows::core::Resu
 }
 
 /// Raises the calling thread to `THREAD_PRIORITY_HIGHEST` and joins the MMCSS
-/// "Games" task at critical priority (legacy runtime thread setup). MMCSS
-/// failure is not fatal; its error text is returned for a one-time report.
-pub(crate) fn raise_runtime_priority() -> (Option<MmcssRegistration>, Option<String>) {
+/// "Games" task at critical priority (legacy runtime thread setup). The
+/// thread priority is raised either way; an MMCSS failure is not fatal and
+/// its error text is returned for a one-time report.
+pub(crate) fn raise_runtime_priority() -> Result<MmcssRegistration, String> {
     let _ = set_current_thread_priority(THREAD_PRIORITY_HIGHEST);
     let mut task_index = 0u32;
     // SAFETY: static wide string; the out-pointer refers to a live local.
-    match unsafe { AvSetMmThreadCharacteristicsW(w!("Games"), &mut task_index) } {
-        Ok(handle) => {
-            // SAFETY: `handle` is the registration just returned for this thread.
-            let _ = unsafe { AvSetMmThreadPriority(handle, AVRT_PRIORITY_CRITICAL) };
-            (Some(MmcssRegistration(handle)), None)
-        }
-        Err(error) => (
-            None,
-            Some(format!("AvSetMmThreadCharacteristicsW failed: {error}")),
-        ),
-    }
+    let handle = unsafe { AvSetMmThreadCharacteristicsW(w!("Games"), &mut task_index) }
+        .map_err(|error| format!("AvSetMmThreadCharacteristicsW failed: {error}"))?;
+    // SAFETY: `handle` is the registration just returned for this thread.
+    let _ = unsafe { AvSetMmThreadPriority(handle, AVRT_PRIORITY_CRITICAL) };
+    Ok(MmcssRegistration(handle))
 }
 
 /// Raises the calling thread to `THREAD_PRIORITY_ABOVE_NORMAL` (HID writer).

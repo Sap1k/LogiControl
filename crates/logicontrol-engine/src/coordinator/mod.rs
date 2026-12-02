@@ -4,9 +4,10 @@
 //! owner heartbeat lease, Emergency Stop, the low-force force test and the
 //! global range lock.
 //!
-//! Rewritten from the legacy `BrokerSessionCoordinator.cs`. The runtime thread
-//! is the only caller, so every method takes `&mut self` and `now`; nothing
-//! here reads a clock, blocks, or performs I/O.
+//! The runtime thread is the only caller, so every method takes `&mut self`
+//! and time-dependent ones take `now`; nothing here reads a clock, blocks, or
+//! performs I/O. The legacy implementation was `BrokerSessionCoordinator.cs`;
+//! its traces are replayed in `tests/legacy_traces.rs`.
 //!
 //! # Lease
 //!
@@ -39,78 +40,28 @@
 //! [`Mixer::take_stop_all_barrier`]) never allocates. It may *free* memory:
 //! a session whose lease expires is dropped.
 
+mod control;
+mod merge;
+mod policy;
+
+pub use merge::merge;
+pub use policy::{FixedSettingsPolicy, SettingsPolicy};
+
 use crate::api::{ConditionSlotChange, CoordinatorEvent, Mixer, MixerSnapshot};
 use crate::condition_queue::ConditionQueue;
-use crate::engine::{
-    EffectEngine, MAXIMUM_RAW_STEERING_POSITION, compose_output, next_range_lock_state,
-    range_lock_boundary_force,
-};
+use crate::engine::{EffectEngine, compose_output};
+use crate::range_lock::RangeLockState;
+use crate::timeline::WrappingMicros;
 use logicontrol_common::{Micros, SessionId};
-use logicontrol_protocol::ipc::{ResultCode, limits};
+use logicontrol_protocol::ipc::{ResultCode, StartFlags, limits};
 use logicontrol_protocol::validate::validate_runtime_settings;
 use logicontrol_protocol::{
-    EffectCommon, EffectDefinition, EffectParameters, EffectPlaybackState, EffectUpdateMask,
-    ForceTestDirection, ProviderDeviceCommand, ProviderDeviceState, RuntimeSettings,
+    EffectDefinition, EffectPlaybackState, EffectUpdateMask, ForceTestDirection,
+    ProviderDeviceCommand, ProviderDeviceState, RuntimeSettings,
 };
+use merge::effective_definition;
 use std::collections::VecDeque;
 use std::num::NonZeroU64;
-
-/// Profile selection hooks called synchronously while wheel ownership changes.
-///
-/// These replace the legacy `RuntimeSettingsResolver` / `RuntimeSettingsApplier`
-/// callbacks and are called at the same points:
-///
-/// - When a session claims the wheel (its first `start_effect` while the
-///   wheel is unowned), before the effect starts:
-///   [`SettingsPolicy::settings_for_owner`] with that session's executable path,
-///   then, if it returned settings, [`SettingsPolicy::admit`]. A rejected or
-///   invalid profile makes the start fail with `InvalidArgument`. If the start
-///   then fails for another reason, the previous settings are restored and no
-///   [`CoordinatorEvent::ProfileSettingsApplied`] is emitted: a failed claim
-///   leaves the runtime settings exactly as they were.
-/// - When ownership is released (the owner becomes idle, stops all, closes,
-///   loses its lease, Emergency Stop, device removal):
-///   [`SettingsPolicy::settings_when_unowned`], then [`SettingsPolicy::admit`];
-///   failures are ignored.
-///
-/// Implementations run on the 500 Hz runtime thread inside the mix loop: they
-/// must be fast and must not block, perform I/O, or wait on locks held by
-/// other threads. Prepare the answers ahead of time (for example a snapshot of
-/// the profile store refreshed by the service). React to the applied settings
-/// outside the mix loop via [`CoordinatorEvent::ProfileSettingsApplied`].
-pub trait SettingsPolicy: Send {
-    /// Settings for a session that is claiming the wheel. `None` path means the
-    /// executable is unknown (the legacy resolver then returned the wheel
-    /// default). Return `None` to keep the current settings.
-    fn settings_for_owner(&mut self, executable_path: Option<&str>) -> Option<RuntimeSettings>;
-
-    /// Settings for the unowned wheel (normally the wheel default). Return
-    /// `None` to keep the current settings.
-    fn settings_when_unowned(&mut self) -> Option<RuntimeSettings>;
-
-    /// Final check before resolved settings are applied, for example whether
-    /// the selected wheel supports `range_degrees`. The coordinator has already
-    /// checked the protocol-wide bounds. The default accepts everything.
-    fn admit(&mut self, settings: &RuntimeSettings) -> Result<(), ResultCode> {
-        let _ = settings;
-        Ok(())
-    }
-}
-
-/// A [`SettingsPolicy`] without profiles: settings change only through
-/// [`Coordinator::set_runtime_settings`] (the legacy coordinator with no resolver).
-#[derive(Copy, Clone, Debug, Default)]
-pub struct FixedSettingsPolicy;
-
-impl SettingsPolicy for FixedSettingsPolicy {
-    fn settings_for_owner(&mut self, _executable_path: Option<&str>) -> Option<RuntimeSettings> {
-        None
-    }
-
-    fn settings_when_unowned(&mut self) -> Option<RuntimeSettings> {
-        None
-    }
-}
 
 /// Broker-wide state for the control plane.
 #[derive(Copy, Clone, Eq, PartialEq, Hash, Debug)]
@@ -137,8 +88,8 @@ struct SessionSlot(usize);
 struct Session {
     id: SessionId,
     engine: EffectEngine,
-    /// When the session was last heard from (microseconds).
-    last_heard: i64,
+    /// When the session was last heard from.
+    last_heard: Micros,
     executable_path: Option<String>,
 }
 
@@ -146,15 +97,14 @@ struct Session {
 #[derive(Copy, Clone, Debug, Default)]
 struct RangeLock {
     enabled: bool,
-    /// -1 low raw end engaged, 0 released, 1 high raw end engaged.
-    state: i32,
-    /// When the last position was observed (microseconds).
-    observed_at: i64,
+    state: RangeLockState,
+    /// When the last position was observed.
+    observed_at: Micros,
 }
 
 impl RangeLock {
     fn release(&mut self) {
-        self.state = 0;
+        self.state = RangeLockState::Released;
     }
 }
 
@@ -162,8 +112,8 @@ impl RangeLock {
 struct ForceTest {
     owner: SessionId,
     direction: ForceTestDirection,
-    started_at: i64,
-    renewed_at: i64,
+    started_at: Micros,
+    renewed_at: Micros,
 }
 
 /// Coordinates provider sessions, wheel ownership and safety state, and
@@ -182,7 +132,6 @@ pub struct Coordinator {
     device_ready: bool,
     force_test: Option<ForceTest>,
     events: VecDeque<CoordinatorEvent>,
-    dropped_events: u64,
     policy: Box<dyn SettingsPolicy>,
 }
 
@@ -225,7 +174,7 @@ impl Coordinator {
     /// while it moves; a lock without fresh samples is in an unknown state).
     pub const RANGE_LOCK_STALE_AFTER: Micros = Micros::from_millis(100);
     /// Pending events kept for [`Mixer::drain_events`]; older ones are dropped
-    /// (and counted) when the host does not drain.
+    /// when the host does not drain.
     pub const EVENT_QUEUE_CAPACITY: usize = 256;
 
     /// Creates a coordinator with default runtime settings, no sessions, no
@@ -245,7 +194,6 @@ impl Coordinator {
             device_ready: false,
             force_test: None,
             events: VecDeque::with_capacity(Self::EVENT_QUEUE_CAPACITY),
-            dropped_events: 0,
             policy,
         }
     }
@@ -268,11 +216,6 @@ impl Coordinator {
         self.emergency_stop_latched
     }
 
-    /// Last value given to [`Self::set_device_ready`] (false after [`Self::device_removed`]).
-    pub fn is_device_ready(&self) -> bool {
-        self.device_ready
-    }
-
     /// True while the force test is running (until stop, lease expiry or a safety transition).
     pub fn is_force_test_active(&self) -> bool {
         self.force_test.is_some()
@@ -281,11 +224,6 @@ impl Coordinator {
     /// Open provider sessions (see [`GlobalStatus::session_count`]).
     pub fn session_count(&self) -> u32 {
         self.sessions.iter().flatten().count() as u32
-    }
-
-    /// Events dropped because the host did not drain them in time.
-    pub fn dropped_event_count(&self) -> u64 {
-        self.dropped_events
     }
 
     /// Broker-wide status for the control plane.
@@ -350,7 +288,7 @@ impl Coordinator {
         self.sessions[index] = Some(Session {
             id,
             engine,
-            last_heard: now.as_micros(),
+            last_heard: now,
             executable_path: executable_path.map(str::to_owned),
         });
         Ok(id)
@@ -384,9 +322,8 @@ impl Coordinator {
 
     // ----------------------------------------------------------------- effects
 
-    /// Validates (`validate_only`) or stores an effect (ValidateEffect /
-    /// UpsertEffect). Returns the effect's handle (`handle` itself when
-    /// validating or updating).
+    /// Stores an effect (UpsertEffect). Returns the effect's handle (`handle`
+    /// itself when updating).
     ///
     /// `handle == 0` creates an effect and requires `mask == ALL`. Otherwise
     /// the masked fields of `definition` are merged into the stored effect
@@ -400,29 +337,36 @@ impl Coordinator {
         handle: u32,
         mask: EffectUpdateMask,
         definition: &EffectDefinition,
-        validate_only: bool,
     ) -> Result<u32, ResultCode> {
         let slot = self.live_session(now, session)?;
         let engine = &mut self.session_mut(slot).engine;
-        let effective = if handle == 0 {
-            if mask != EffectUpdateMask::ALL {
-                return Err(ResultCode::InvalidArgument);
-            }
-            definition.clone()
-        } else {
-            let existing = engine.definition(handle).ok_or(ResultCode::NotFound)?;
-            merge(existing, definition, mask).ok_or(ResultCode::InvalidArgument)?
-        };
+        let effective = effective_definition(engine, handle, mask, definition)?;
+        engine.upsert(handle, effective)
+    }
 
-        engine.upsert(handle, effective, validate_only)
+    /// Checks what [`Self::upsert_effect`] with the same arguments would
+    /// store, without storing it (ValidateEffect). Renews the lease.
+    /// Errors: `SessionLost`, `InvalidArgument`, `NotFound`.
+    pub fn validate_effect(
+        &mut self,
+        now: Micros,
+        session: SessionId,
+        handle: u32,
+        mask: EffectUpdateMask,
+        definition: &EffectDefinition,
+    ) -> Result<(), ResultCode> {
+        let slot = self.live_session(now, session)?;
+        let engine = &self.session(slot).engine;
+        engine.validate(&effective_definition(engine, handle, mask, definition)?)
     }
 
     /// Starts an effect (StartEffect). The first session to start an effect
     /// while the wheel is unowned claims it (see [`SettingsPolicy`]).
     ///
-    /// Errors, in order of checking: `EmergencyStopLatched`, `SessionLost`,
-    /// `InvalidArgument` (`iterations == 0`, or the claimed profile was
-    /// rejected), `OtherApplicationHasPriority`, then the engine's `NotFound`,
+    /// `flags` as for [`EffectEngine::start`]. Errors, in order of checking:
+    /// `EmergencyStopLatched`, `SessionLost`, `InvalidArgument`
+    /// (`iterations == 0`, or the claimed profile was rejected),
+    /// `OtherApplicationHasPriority`, then the engine's `NotFound`,
     /// `DeviceFull` and `InternalError`. A failed claim leaves ownership and
     /// runtime settings exactly as they were.
     pub fn start_effect(
@@ -431,8 +375,7 @@ impl Coordinator {
         session: SessionId,
         handle: u32,
         iterations: u32,
-        solo: bool,
-        restart: bool,
+        flags: StartFlags,
     ) -> Result<(), ResultCode> {
         if self.emergency_stop_latched {
             return Err(ResultCode::EmergencyStopLatched);
@@ -448,7 +391,7 @@ impl Coordinator {
                 return self
                     .session_mut(slot)
                     .engine
-                    .start(now, handle, iterations, solo, restart);
+                    .start(now, handle, iterations, flags);
             }
             Some(_) => return Err(ResultCode::OtherApplicationHasPriority),
             None => {}
@@ -472,7 +415,7 @@ impl Coordinator {
         let result = self
             .session_mut(slot)
             .engine
-            .start(now, handle, iterations, solo, restart);
+            .start(now, handle, iterations, flags);
         match result {
             Ok(()) => {
                 if let Some(settings) = profile {
@@ -595,9 +538,9 @@ impl Coordinator {
         let engine = &mut self.session_mut(slot).engine;
         match command {
             ProviderDeviceCommand::Pause => engine.pause(now),
-            ProviderDeviceCommand::Continue => engine.continue_playback(now)?,
-            ProviderDeviceCommand::ActuatorsOn => engine.set_actuators_enabled(true)?,
-            ProviderDeviceCommand::ActuatorsOff => engine.set_actuators_enabled(false)?,
+            ProviderDeviceCommand::Continue => engine.continue_playback(now),
+            ProviderDeviceCommand::ActuatorsOn => engine.set_actuators_enabled(true),
+            ProviderDeviceCommand::ActuatorsOff => engine.set_actuators_enabled(false),
             ProviderDeviceCommand::StopAll | ProviderDeviceCommand::Reset => {
                 if command == ProviderDeviceCommand::StopAll {
                     engine.stop_all();
@@ -631,306 +574,7 @@ impl Coordinator {
         })
     }
 
-    // ------------------------------------------------------------ control plane
-
-    /// Current runtime settings.
-    pub fn runtime_settings(&self) -> RuntimeSettings {
-        self.runtime_settings
-    }
-
-    /// Replaces the runtime settings of the coordinator and every session
-    /// (SetRuntimeSettings). Checks only the protocol-wide bounds; the service
-    /// checks wheel-specific support first. A range of 900 degrees or more
-    /// clears the range lock. Error: `InvalidArgument`.
-    pub fn set_runtime_settings(
-        &mut self,
-        now: Micros,
-        settings: RuntimeSettings,
-    ) -> Result<(), ResultCode> {
-        let _ = now;
-        validate_runtime_settings(&settings).map_err(|_| ResultCode::InvalidArgument)?;
-        self.apply_settings(settings);
-        Ok(())
-    }
-
-    /// Feeds the raw steering position observed at `now` to the global range
-    /// lock (soft stop). See [`Self::set_range_lock_enabled`] for the rules.
-    ///
-    /// Errors: `InvalidArgument` when `raw_position` is outside
-    /// `0..=MAXIMUM_RAW_STEERING_POSITION` (nothing changes). While the range
-    /// lock is disabled a valid position is accepted and ignored.
-    pub fn observe_steering_position(
-        &mut self,
-        now: Micros,
-        raw_position: i32,
-    ) -> Result<(), ResultCode> {
-        if !(0..=MAXIMUM_RAW_STEERING_POSITION).contains(&raw_position) {
-            return Err(ResultCode::InvalidArgument);
-        }
-
-        if self.range_lock.enabled {
-            self.range_lock.state = next_range_lock_state(
-                self.range_lock.state,
-                self.runtime_settings.range_degrees,
-                raw_position,
-            );
-            self.range_lock.observed_at = now.as_micros();
-        }
-        Ok(())
-    }
-
-    /// Turns the range lock (soft stop) on or off. It is off by default, and
-    /// while off observed positions are ignored and no boundary force is ever
-    /// produced. Turning it off while engaged releases it immediately.
-    ///
-    /// While on, the lock follows the raw steering position on the
-    /// `0..=16_383` axis with hysteresis, only while `range_degrees < 900`:
-    ///
-    /// | state | engages at | releases at | `software_force` |
-    /// |---|---|---|---|
-    /// | low end (−1) | raw ≤ [`RANGE_LOCK_ENGAGE_LOW`](crate::RANGE_LOCK_ENGAGE_LOW) (256) | raw ≥ [`RANGE_LOCK_RELEASE_LOW`](crate::RANGE_LOCK_RELEASE_LOW) (1024) | `+boundary_force` |
-    /// | high end (+1) | raw ≥ [`RANGE_LOCK_ENGAGE_HIGH`](crate::RANGE_LOCK_ENGAGE_HIGH) (16127) | raw ≤ [`RANGE_LOCK_RELEASE_HIGH`](crate::RANGE_LOCK_RELEASE_HIGH) (15359) | `−boundary_force` |
-    ///
-    /// While engaged the boundary force replaces the owner's software mix
-    /// (clamped to ±10 000; `boundary_force` is `0..=10_000`). Sign
-    /// convention: the force always pushes the wheel back towards centre.
-    /// The steering axis increases to the right and a positive force turns
-    /// the wheel to the right (see [`MixerSnapshot::software_force`]), so the
-    /// low raw end (wheel turned fully left) produces a positive force and the
-    /// high end a negative one. The legacy code had the opposite sign, which
-    /// opposed rotation only under its reversed constant-force encoding
-    /// (hardware observation, 2026-11-29). The corrected end-stop direction is
-    /// covered by automated tests only; **unverified on hardware.**
-    ///
-    /// The boundary force applies with or without an owner and while the owner
-    /// has paused playback (it is a safety end-stop, not a game effect). It is
-    /// never applied while the owner has disabled its actuators. It is released
-    /// by Emergency Stop, [`Mixer::stop_all`], [`Self::device_removed`],
-    /// [`Self::clear_steering_position`], a range of 900 degrees or more, and
-    /// when no position has been observed for more than
-    /// [`Self::RANGE_LOCK_STALE_AFTER`] (checked on render). A
-    /// `boundary_force` of zero engages the lock without producing force.
-    pub fn set_range_lock_enabled(&mut self, now: Micros, enabled: bool) {
-        let _ = now;
-        self.range_lock.enabled = enabled;
-        if !enabled {
-            self.range_lock.release();
-        }
-    }
-
-    /// Whether the range lock is turned on (see [`Self::set_range_lock_enabled`]).
-    pub fn is_range_lock_enabled(&self) -> bool {
-        self.range_lock.enabled
-    }
-
-    /// Current range-lock engagement: `-1` (low raw end), `0` (released) or `1` (high raw end).
-    pub fn range_lock_state(&self) -> i32 {
-        self.range_lock.state
-    }
-
-    /// The steering position is no longer known (device detached, input
-    /// reader stopped): releases the range lock immediately.
-    pub fn clear_steering_position(&mut self, now: Micros) {
-        let _ = now;
-        self.range_lock.release();
-    }
-
-    /// Tells the coordinator whether a ready wheel is attached. Starts false.
-    /// Becoming not ready ends a running force test (StopAll barrier).
-    pub fn set_device_ready(&mut self, now: Micros, ready: bool) {
-        let _ = now;
-        self.device_ready = ready;
-        if !ready {
-            self.end_force_test(true);
-        }
-    }
-
-    /// Starts, renews or stops the low-force hold-to-run force test (SetForceTest).
-    ///
-    /// The test ramps linearly to [`Self::FORCE_TEST_MAGNITUDE`] over
-    /// [`Self::FORCE_TEST_RAMP`] and stops when not renewed for more than
-    /// [`Self::FORCE_TEST_LEASE`]. Renewing in the same direction keeps the
-    /// ramp; changing direction requests a StopAll barrier and restarts it.
-    /// Errors: `OtherApplicationHasPriority` (another control session holds the test),
-    /// `EmergencyStopLatched`, `Conflict` (a provider session is open),
-    /// `DeviceNotReady`. `Stop` is accepted while latched or without a device.
-    pub fn set_force_test(
-        &mut self,
-        now: Micros,
-        control_session: SessionId,
-        direction: ForceTestDirection,
-    ) -> Result<(), ResultCode> {
-        let held_by_other = self
-            .force_test
-            .is_some_and(|test| test.owner != control_session);
-        if direction == ForceTestDirection::Stop {
-            if held_by_other {
-                return Err(ResultCode::OtherApplicationHasPriority);
-            }
-
-            self.end_force_test(false);
-            return Ok(());
-        }
-
-        if self.emergency_stop_latched {
-            return Err(ResultCode::EmergencyStopLatched);
-        }
-
-        if self.sessions.iter().any(Option::is_some) {
-            return Err(ResultCode::Conflict);
-        }
-
-        if !self.device_ready {
-            return Err(ResultCode::DeviceNotReady);
-        }
-
-        if held_by_other {
-            return Err(ResultCode::OtherApplicationHasPriority);
-        }
-
-        let now = now.as_micros();
-        let started_at = match self.force_test {
-            Some(test) if test.direction == direction => test.started_at,
-            Some(_) => {
-                self.stop_all_barrier_pending = true;
-                now
-            }
-            None => now,
-        };
-        self.force_test = Some(ForceTest {
-            owner: control_session,
-            direction,
-            started_at,
-            renewed_at: now,
-        });
-        Ok(())
-    }
-
-    /// A control connection went away: ends its force test (StopAll barrier).
-    pub fn release_control_session(&mut self, now: Micros, control_session: SessionId) {
-        let _ = now;
-        if self
-            .force_test
-            .is_some_and(|test| test.owner == control_session)
-        {
-            self.end_force_test(true);
-        }
-    }
-
-    /// Latches Emergency Stop (control role only): output is inhibited, the
-    /// range lock is released and the force test cleared, the owner's effects stop, a
-    /// StopAll barrier is requested and ownership is released. Provider
-    /// `open_session` and `start_effect` are refused until
-    /// [`Self::reset_emergency_stop`].
-    pub fn emergency_stop(&mut self, now: Micros) {
-        let _ = now;
-        let was_latched = self.emergency_stop_latched;
-        self.emergency_stop_latched = true;
-        self.stop_owner();
-
-        if !was_latched {
-            self.push_event(CoordinatorEvent::EmergencyStopChanged { latched: true });
-        }
-    }
-
-    /// Clears the Emergency Stop latch. Restarts nothing.
-    pub fn reset_emergency_stop(&mut self, now: Micros) {
-        let _ = now;
-        if self.emergency_stop_latched {
-            self.emergency_stop_latched = false;
-            self.push_event(CoordinatorEvent::EmergencyStopChanged { latched: false });
-        }
-    }
-
-    /// The wheel went away: ends the force test, resets every session's effects
-    /// (all handles become stale), releases ownership, clears the range lock,
-    /// marks the device not ready and requests a StopAll barrier. Sessions stay open.
-    pub fn device_removed(&mut self, now: Micros) {
-        let _ = now;
-        self.end_force_test(true);
-        self.stop_all_barrier_pending = true;
-        for session in self.sessions.iter_mut().flatten() {
-            session.engine.reset();
-        }
-
-        if let Some(owner) = self.owner {
-            self.release_owner(owner);
-        }
-
-        self.range_lock.release();
-        self.device_ready = false;
-    }
-
     // ---------------------------------------------------------------- internals
-
-    fn render_inner(&mut self, now: Micros) -> MixerSnapshot {
-        self.expire_owner_lease(now);
-        self.expire_force_test_lease(now);
-        self.expire_range_lock(now);
-        if self.emergency_stop_latched {
-            return MixerSnapshot {
-                timestamp: now,
-                ..MixerSnapshot::default()
-            };
-        }
-
-        if let Some(test) = self.force_test {
-            let elapsed = now.as_micros().wrapping_sub(test.started_at).max(0);
-            // Legacy: `elapsed * 3000` wrapped for absurd spans; saturate instead
-            // so the magnitude can never exceed the constant.
-            let magnitude = elapsed
-                .saturating_mul(i64::from(Self::FORCE_TEST_MAGNITUDE))
-                .checked_div(Self::FORCE_TEST_RAMP.as_micros())
-                .unwrap_or(0)
-                .min(i64::from(Self::FORCE_TEST_MAGNITUDE)) as i32;
-            let force = if test.direction == ForceTestDirection::Left {
-                -magnitude
-            } else {
-                magnitude
-            };
-            return MixerSnapshot {
-                timestamp: now,
-                software_force: force,
-                active_effect_count: 1,
-                condition_slot_mask: 0,
-                unclamped_peak: i64::from(force.unsigned_abs()),
-                clipped_ticks: 0,
-                rendered_ticks: 0,
-            };
-        }
-
-        let boundary = self.boundary_force();
-        let Some(owner) = self.owner else {
-            return MixerSnapshot {
-                timestamp: now,
-                software_force: boundary.unwrap_or(0),
-                ..MixerSnapshot::default()
-            };
-        };
-
-        let engine = &mut self.session_mut(owner).engine;
-        let mut snapshot = engine.render(now);
-        // The engine composed its own output (without a range lock of its own
-        // in coordinator use); apply the global boundary with the same rule.
-        snapshot.software_force = compose_output(
-            snapshot.software_force,
-            boundary,
-            engine.is_paused(),
-            engine.actuators_enabled(),
-        );
-
-        self.release_if_idle(owner);
-        snapshot
-    }
-
-    fn pop_inner(&mut self) -> Option<ConditionSlotChange> {
-        if let Some(change) = self.released.pop() {
-            return Some(change);
-        }
-
-        let owner = self.owner?;
-        self.session_mut(owner).engine.pop_condition_change()
-    }
 
     /// Ends the force test, releases the range lock, stops the owner's
     /// effects, requests a StopAll barrier and releases ownership.
@@ -949,7 +593,7 @@ impl Coordinator {
             return;
         };
         let session = self.session_mut(owner);
-        if now.as_micros().wrapping_sub(session.last_heard) <= Self::OWNER_LEASE.as_micros() {
+        if now.wrapping_sub(session.last_heard) <= Self::OWNER_LEASE {
             return;
         }
 
@@ -963,18 +607,18 @@ impl Coordinator {
 
     /// Releases an engaged range lock whose last observation is stale.
     fn expire_range_lock(&mut self, now: Micros) {
-        if self.range_lock.state != 0
-            && now.as_micros().wrapping_sub(self.range_lock.observed_at)
-                > Self::RANGE_LOCK_STALE_AFTER.as_micros()
+        if self.range_lock.state != RangeLockState::Released
+            && now.wrapping_sub(self.range_lock.observed_at) > Self::RANGE_LOCK_STALE_AFTER
         {
             self.range_lock.release();
         }
     }
 
     fn expire_force_test_lease(&mut self, now: Micros) {
-        if self.force_test.is_some_and(|test| {
-            now.as_micros().wrapping_sub(test.renewed_at) > Self::FORCE_TEST_LEASE.as_micros()
-        }) {
+        if self
+            .force_test
+            .is_some_and(|test| now.wrapping_sub(test.renewed_at) > Self::FORCE_TEST_LEASE)
+        {
             self.end_force_test(true);
         }
     }
@@ -991,7 +635,9 @@ impl Coordinator {
 
     /// The global range-lock boundary force, while engaged.
     fn boundary_force(&self) -> Option<i32> {
-        range_lock_boundary_force(self.range_lock.state, self.runtime_settings.boundary_force)
+        self.range_lock
+            .state
+            .boundary_force(self.runtime_settings.boundary_force)
     }
 
     /// See [`Mixer::has_active_effects`].
@@ -1069,7 +715,6 @@ impl Coordinator {
     fn push_event(&mut self, event: CoordinatorEvent) {
         if self.events.len() >= Self::EVENT_QUEUE_CAPACITY {
             self.events.pop_front();
-            self.dropped_events = self.dropped_events.saturating_add(1);
         }
         self.events.push_back(event);
     }
@@ -1084,7 +729,7 @@ impl Coordinator {
     /// Finds a live session and renews its lease.
     fn live_session(&mut self, now: Micros, id: SessionId) -> Result<SessionSlot, ResultCode> {
         let slot = self.find_session(id).ok_or(ResultCode::SessionLost)?;
-        self.session_mut(slot).last_heard = now.as_micros();
+        self.session_mut(slot).last_heard = now;
         Ok(slot)
     }
 
@@ -1104,12 +749,79 @@ impl Coordinator {
 }
 
 impl Mixer for Coordinator {
+    /// Expires the owner lease, the force test lease and a stale range lock,
+    /// then renders: nothing while Emergency Stop is latched, the force test
+    /// while it runs, otherwise the owner's mix with the range lock's
+    /// boundary force applied (the boundary force alone without an owner).
+    /// Releases an owner whose effects have all ended.
     fn render(&mut self, now: Micros) -> MixerSnapshot {
-        self.render_inner(now)
+        self.expire_owner_lease(now);
+        self.expire_force_test_lease(now);
+        self.expire_range_lock(now);
+        if self.emergency_stop_latched {
+            return MixerSnapshot {
+                timestamp: now,
+                ..MixerSnapshot::default()
+            };
+        }
+
+        if let Some(test) = self.force_test {
+            let elapsed = now.wrapping_sub(test.started_at).as_micros().max(0);
+            // Legacy: `elapsed * 3000` wrapped for absurd spans; saturate instead
+            // so the magnitude can never exceed the constant.
+            let magnitude = elapsed
+                .saturating_mul(i64::from(Self::FORCE_TEST_MAGNITUDE))
+                .checked_div(Self::FORCE_TEST_RAMP.as_micros())
+                .unwrap_or(0)
+                .min(i64::from(Self::FORCE_TEST_MAGNITUDE)) as i32;
+            let force = if test.direction == ForceTestDirection::Left {
+                -magnitude
+            } else {
+                magnitude
+            };
+            return MixerSnapshot {
+                timestamp: now,
+                software_force: force,
+                active_effect_count: 1,
+                condition_slot_mask: 0,
+                unclamped_peak: i64::from(force.unsigned_abs()),
+                clipped_ticks: 0,
+                rendered_ticks: 0,
+            };
+        }
+
+        let boundary = self.boundary_force();
+        let Some(owner) = self.owner else {
+            return MixerSnapshot {
+                timestamp: now,
+                software_force: boundary.unwrap_or(0),
+                ..MixerSnapshot::default()
+            };
+        };
+
+        let engine = &mut self.session_mut(owner).engine;
+        let mut snapshot = engine.render(now);
+        // The engine composed its own output (without a range lock of its own
+        // in coordinator use); apply the global boundary with the same rule.
+        snapshot.software_force = compose_output(
+            snapshot.software_force,
+            boundary,
+            engine.is_paused(),
+            engine.actuators_enabled(),
+        );
+
+        self.release_if_idle(owner);
+        snapshot
     }
 
+    /// Changes left behind by released owners first, then the owner's.
     fn pop_condition_change(&mut self) -> Option<ConditionSlotChange> {
-        self.pop_inner()
+        if let Some(change) = self.released.pop() {
+            return Some(change);
+        }
+
+        let owner = self.owner?;
+        self.session_mut(owner).engine.pop_condition_change()
     }
 
     fn take_stop_all_barrier(&mut self) -> bool {
@@ -1119,8 +831,7 @@ impl Mixer for Coordinator {
     /// Ends the force test, stops the owner's effects, requests a StopAll
     /// barrier and releases ownership (shutdown, output fault, internal
     /// failure). Non-owners never have active effects.
-    fn stop_all(&mut self, now: Micros) {
-        let _ = now;
+    fn stop_all(&mut self) {
         self.stop_owner();
     }
 
@@ -1151,72 +862,9 @@ impl Mixer for Coordinator {
     fn observe_steering_position(&mut self, now: Micros, raw_position: i32) {
         let _ = Coordinator::observe_steering_position(self, now, raw_position);
     }
-}
 
-/// Merges the masked fields of `update` into `existing` (legacy `TryMerge`).
-///
-/// Returns `None` when the kinds differ, the axis would change, or the merged
-/// definition is invalid.
-pub fn merge(
-    existing: &EffectDefinition,
-    update: &EffectDefinition,
-    mask: EffectUpdateMask,
-) -> Option<EffectDefinition> {
-    if existing.kind() != update.kind() {
-        return None;
+    /// Delegates to [`Coordinator::clear_steering_position`].
+    fn clear_steering_position(&mut self) {
+        Coordinator::clear_steering_position(self);
     }
-
-    let old = &existing.common;
-    let incoming = &update.common;
-    let axis = if mask.contains(EffectUpdateMask::AXIS) {
-        incoming.axis
-    } else {
-        old.axis
-    };
-    if axis != old.axis {
-        return None;
-    }
-
-    let pick = |bit: EffectUpdateMask| mask.contains(bit);
-    let common = EffectCommon {
-        duration_us: if pick(EffectUpdateMask::DURATION) {
-            incoming.duration_us
-        } else {
-            old.duration_us
-        },
-        start_delay_us: if pick(EffectUpdateMask::START_DELAY) {
-            incoming.start_delay_us
-        } else {
-            old.start_delay_us
-        },
-        sample_period_us: if pick(EffectUpdateMask::SAMPLE_PERIOD) {
-            incoming.sample_period_us
-        } else {
-            old.sample_period_us
-        },
-        gain: if pick(EffectUpdateMask::GAIN) {
-            incoming.gain
-        } else {
-            old.gain
-        },
-        direction: if pick(EffectUpdateMask::DIRECTION) {
-            incoming.direction
-        } else {
-            old.direction
-        },
-        envelope: if pick(EffectUpdateMask::ENVELOPE) {
-            incoming.envelope
-        } else {
-            old.envelope
-        },
-        axis,
-    };
-    let parameters: EffectParameters = if pick(EffectUpdateMask::TYPE_SPECIFIC) {
-        update.parameters.clone()
-    } else {
-        existing.parameters.clone()
-    };
-    let merged = EffectDefinition { common, parameters };
-    logicontrol_protocol::validate::validate_effect(&merged).ok()?;
-    Some(merged)
 }

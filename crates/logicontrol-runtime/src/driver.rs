@@ -14,14 +14,14 @@ use crate::sink::{FlushError, OutputSink};
 use crate::steering::SteeringInput;
 use crate::telemetry::{RuntimeTelemetry, RuntimeTelemetryRecorder};
 use crate::timer::{TickTimer, TimerWaker};
-use logicontrol_common::{Clock, Micros};
+use logicontrol_common::{Clock, Micros, MonotonicClock, ignore_poison, lock, panic_text};
 use logicontrol_engine::Mixer;
 use logicontrol_protocol::ClassicWheelProtocol;
 use std::collections::VecDeque;
 use std::fmt;
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
-use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::thread::{JoinHandle, ThreadId};
 use std::time::{Duration, Instant};
 
@@ -125,28 +125,44 @@ pub enum ShutdownOutcome {
     NotJoined,
 }
 
-const RUNNING: u8 = 0;
-const STOPPING: u8 = 1;
-const STOPPED: u8 = 2;
-const FAULTED: u8 = 3;
-
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(|e| e.into_inner())
+/// Where the runtime thread is in its life.
+#[derive(Debug)]
+enum Lifecycle {
+    /// Accepting commands.
+    Running,
+    /// Shutdown was requested: commands already queued still run, new ones
+    /// are refused.
+    Stopping,
+    /// The thread exited after a normal shutdown. The outcome is
+    /// `StopAllWritten`, `NoOutput` or `StopAllNotConfirmed`.
+    Stopped(ShutdownOutcome),
+    /// The thread failed internally (a panic) and stopped; the panic message.
+    Faulted(String),
 }
 
+impl Lifecycle {
+    /// The error for a call the runtime can no longer serve.
+    fn not_running_error(&self) -> RuntimeError {
+        match self {
+            Self::Faulted(reason) => RuntimeError::Faulted {
+                reason: reason.clone(),
+            },
+            _ => RuntimeError::Stopped,
+        }
+    }
+}
+
+/// The pending commands and the lifecycle, under one lock.
 struct Mailbox<M> {
     queue: VecDeque<(Micros, Command<M>)>,
-    shutdown: bool,
+    lifecycle: Lifecycle,
 }
 
 struct Shared<M> {
     mailbox: Mutex<Mailbox<M>>,
     waker: TimerWaker,
-    state: AtomicU8,
-    fault_reason: Mutex<Option<String>>,
-    /// Signalled (with ault_reason) when the thread reaches STOPPED or FAULTED.
+    /// Signalled (with `mailbox`) when the lifecycle reaches `Stopped` or `Faulted`.
     terminated: Condvar,
-    shutdown_outcome: Mutex<Option<ShutdownOutcome>>,
     telemetry: Arc<RuntimeTelemetryRecorder>,
     events: Arc<EventQueue>,
     last_output: Mutex<Option<Arc<dyn OutputSink>>>,
@@ -159,36 +175,33 @@ struct Shared<M> {
 
 impl<M> Shared<M> {
     fn not_running_error(&self) -> RuntimeError {
-        if self.state.load(Ordering::SeqCst) == FAULTED {
-            RuntimeError::Faulted {
-                reason: lock(&self.fault_reason).clone().unwrap_or_default(),
-            }
-        } else {
-            RuntimeError::Stopped
-        }
+        lock(&self.mailbox).lifecycle.not_running_error()
+    }
+
+    fn is_running(&self) -> bool {
+        matches!(lock(&self.mailbox).lifecycle, Lifecycle::Running)
     }
 
     /// The error for a command the runtime dropped. The command's guard is
     /// dropped while the thread unwinds, slightly before the thread records
     /// why; wait (bounded) for that record.
     fn abandoned_error(&self) -> RuntimeError {
-        let reason = lock(&self.fault_reason);
-        let _ = self
-            .terminated
-            .wait_timeout_while(reason, TERMINATION_WAIT, |_| {
-                matches!(self.state.load(Ordering::SeqCst), RUNNING | STOPPING)
-            })
-            .unwrap_or_else(|e| e.into_inner());
-        self.not_running_error()
+        let mailbox = lock(&self.mailbox);
+        let (mailbox, _) = ignore_poison(self.terminated.wait_timeout_while(
+            mailbox,
+            TERMINATION_WAIT,
+            |mailbox| matches!(mailbox.lifecycle, Lifecycle::Running | Lifecycle::Stopping),
+        ));
+        mailbox.lifecycle.not_running_error()
     }
 
-    fn set_terminal(&self, state: u8, reason: Option<String>) {
-        let mut stored = lock(&self.fault_reason);
-        if reason.is_some() {
-            *stored = reason;
-        }
-        self.state.store(state, Ordering::SeqCst);
+    /// Records the terminal lifecycle and takes the commands that will never
+    /// run (dropping them fails their callers).
+    fn terminate(&self, lifecycle: Lifecycle) -> VecDeque<(Micros, Command<M>)> {
+        let mut mailbox = lock(&self.mailbox);
+        mailbox.lifecycle = lifecycle;
         self.terminated.notify_all();
+        std::mem::take(&mut mailbox.queue)
     }
 
     fn on_runtime_thread(&self) -> bool {
@@ -200,10 +213,9 @@ impl<M> Shared<M> {
     fn request_shutdown(&self) {
         {
             let mut mailbox = lock(&self.mailbox);
-            mailbox.shutdown = true;
-            let _ =
-                self.state
-                    .compare_exchange(RUNNING, STOPPING, Ordering::SeqCst, Ordering::SeqCst);
+            if matches!(mailbox.lifecycle, Lifecycle::Running) {
+                mailbox.lifecycle = Lifecycle::Stopping;
+            }
         }
         (self.waker)();
     }
@@ -267,12 +279,9 @@ impl<R> Drop for ReplyGuard<R> {
 impl<R> Reply<R> {
     fn wait(&self, timeout: Duration) -> Result<R, Option<RuntimeError>> {
         let state = lock(&self.state);
-        let (mut state, _) = self
-            .changed
-            .wait_timeout_while(state, timeout, |s| {
-                matches!(s, ReplyState::Pending | ReplyState::Running)
-            })
-            .unwrap_or_else(|e| e.into_inner());
+        let (mut state, _) = ignore_poison(self.changed.wait_timeout_while(state, timeout, |s| {
+            matches!(s, ReplyState::Pending | ReplyState::Running)
+        }));
         match std::mem::replace(&mut *state, ReplyState::Abandoned) {
             ReplyState::Done(value) => Ok(value),
             ReplyState::Pending => {
@@ -304,12 +313,13 @@ impl<M: Mixer + 'static> HandleInner<M> {
         if let Some(worker) = worker {
             let _ = worker.join();
         }
-        if let Some(outcome) = lock(&self.shared.shutdown_outcome).clone() {
-            return outcome;
-        }
-        match self.shared.not_running_error() {
-            RuntimeError::Faulted { reason } => ShutdownOutcome::Faulted { reason },
-            _ => ShutdownOutcome::NoOutput,
+        match &lock(&self.shared.mailbox).lifecycle {
+            Lifecycle::Stopped(outcome) => outcome.clone(),
+            Lifecycle::Faulted(reason) => ShutdownOutcome::Faulted {
+                reason: reason.clone(),
+            },
+            // The thread ended without recording an outcome.
+            Lifecycle::Running | Lifecycle::Stopping => ShutdownOutcome::NoOutput,
         }
     }
 }
@@ -338,7 +348,7 @@ impl<M: Mixer + 'static> Clone for RuntimeHandle<M> {
 impl<M: Mixer + 'static> fmt::Debug for RuntimeHandle<M> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("RuntimeHandle")
-            .field("state", &self.inner.shared.state.load(Ordering::SeqCst))
+            .field("lifecycle", &lock(&self.inner.shared.mailbox).lifecycle)
             .finish_non_exhaustive()
     }
 }
@@ -356,13 +366,10 @@ pub fn start<M: Mixer + 'static>(
     let shared = Arc::new(Shared {
         mailbox: Mutex::new(Mailbox {
             queue: VecDeque::with_capacity(64),
-            shutdown: false,
+            lifecycle: Lifecycle::Running,
         }),
         waker: timer.waker(),
-        state: AtomicU8::new(RUNNING),
-        fault_reason: Mutex::new(None),
         terminated: Condvar::new(),
-        shutdown_outcome: Mutex::new(None),
         telemetry: core.telemetry_recorder(),
         events: Arc::new(EventQueue::new(options.event_capacity)),
         last_output: Mutex::new(None),
@@ -385,14 +392,13 @@ pub fn start<M: Mixer + 'static>(
     })
 }
 
-/// Starts the runtime with the production clock (`QueryPerformanceCounter`)
-/// and the high-resolution waitable timer.
+/// Starts the runtime with the production clock ([`MonotonicClock`]) and the
+/// high-resolution waitable timer.
 pub fn start_default<M: Mixer + 'static>(
     mixer: M,
     options: RuntimeOptions,
 ) -> Result<RuntimeHandle<M>, RuntimeError> {
-    let clock: Arc<dyn Clock> =
-        Arc::new(crate::clock::QpcClock::new().map_err(|e| RuntimeError::Start(e.to_string()))?);
+    let clock: Arc<dyn Clock> = Arc::new(MonotonicClock::new());
     let timer = crate::platform::Win32TickTimer::new(Arc::clone(&clock))
         .map_err(|e| RuntimeError::Start(format!("CreateWaitableTimerExW failed: {e}")))?;
     start(mixer, clock, Box::new(timer), options)
@@ -408,8 +414,8 @@ impl<M: Mixer + 'static> RuntimeHandle<M> {
         let enqueued_at = shared.clock.now();
         {
             let mut mailbox = lock(&shared.mailbox);
-            if mailbox.shutdown || shared.state.load(Ordering::SeqCst) != RUNNING {
-                return Err(shared.not_running_error());
+            if !matches!(mailbox.lifecycle, Lifecycle::Running) {
+                return Err(mailbox.lifecycle.not_running_error());
             }
             mailbox.queue.push_back((enqueued_at, command));
         }
@@ -428,7 +434,7 @@ impl<M: Mixer + 'static> RuntimeHandle<M> {
         if shared.on_runtime_thread() {
             return Err(RuntimeError::OnRuntimeThread);
         }
-        if shared.state.load(Ordering::SeqCst) != RUNNING {
+        if !shared.is_running() {
             return Err(shared.not_running_error());
         }
         let reply = Arc::new(Reply {
@@ -548,12 +554,15 @@ impl<M: Mixer + 'static> RuntimeHandle<M> {
 
     /// True until shutdown is requested or the runtime faults.
     pub fn is_running(&self) -> bool {
-        self.shared().state.load(Ordering::SeqCst) == RUNNING
+        self.shared().is_running()
     }
 
     /// The internal-failure reason, once faulted.
     pub fn fault_reason(&self) -> Option<String> {
-        lock(&self.shared().fault_reason).clone()
+        match &lock(&self.shared().mailbox).lifecycle {
+            Lifecycle::Faulted(reason) => Some(reason.clone()),
+            _ => None,
+        }
     }
 
     /// Normal shutdown: commands already queued run, then on the runtime
@@ -563,16 +572,6 @@ impl<M: Mixer + 'static> RuntimeHandle<M> {
     /// written, then exits. This call joins the thread. Idempotent.
     pub fn shutdown(&self) -> ShutdownOutcome {
         self.inner.shutdown()
-    }
-}
-
-fn panic_text(payload: &(dyn std::any::Any + Send)) -> String {
-    if let Some(text) = payload.downcast_ref::<&str>() {
-        (*text).to_owned()
-    } else if let Some(text) = payload.downcast_ref::<String>() {
-        text.clone()
-    } else {
-        "non-string panic payload".to_owned()
     }
 }
 
@@ -598,19 +597,20 @@ fn runtime_main<M: Mixer + 'static>(
     options: RuntimeOptions,
 ) {
     let _ = shared.thread_id.set(std::thread::current().id());
-    let (mmcss, priority_error) = if options.raise_priority {
+    let mmcss = if options.raise_priority {
         crate::platform::raise_runtime_priority()
+            .map_err(|detail| {
+                shared
+                    .events
+                    .push(RuntimeEvent::PriorityUnavailable { detail });
+            })
+            .ok()
     } else {
-        (None, None)
+        None
     };
     shared
         .mmcss_active
         .store(mmcss.is_some(), Ordering::Relaxed);
-    if let Some(detail) = priority_error {
-        shared
-            .events
-            .push(RuntimeEvent::PriorityUnavailable { detail });
-    }
 
     let mut seen_generation = core.output_generation();
     let mut local: VecDeque<(Micros, Command<M>)> = VecDeque::with_capacity(64);
@@ -619,7 +619,7 @@ fn runtime_main<M: Mixer + 'static>(
             let shutdown = {
                 let mut mailbox = lock(&shared.mailbox);
                 std::mem::swap(&mut mailbox.queue, &mut local);
-                mailbox.shutdown
+                matches!(mailbox.lifecycle, Lifecycle::Stopping)
             };
             for (enqueued_at, command) in local.drain(..) {
                 core.submit(enqueued_at, command);
@@ -651,36 +651,23 @@ fn runtime_main<M: Mixer + 'static>(
                     }
                 }
             };
-            *lock(&shared.shutdown_outcome) = Some(outcome);
-            let abandoned = {
-                let mut mailbox = lock(&shared.mailbox);
-                shared.set_terminal(STOPPED, None);
-                std::mem::take(&mut mailbox.queue)
-            };
+            let abandoned = shared.terminate(Lifecycle::Stopped(outcome));
             drop(abandoned);
             drop(core);
             shared.events.push(RuntimeEvent::Stopped);
         }
         Err(payload) => {
             let reason = panic_text(payload.as_ref());
-            let abandoned = {
-                let mut mailbox = lock(&shared.mailbox);
-                shared.set_terminal(FAULTED, Some(reason.clone()));
-                std::mem::take(&mut mailbox.queue)
-            };
+            let abandoned = shared.terminate(Lifecycle::Faulted(reason.clone()));
             shared.telemetry.record_runtime_fault();
             // Output first: it does not depend on the (possibly broken) mixer.
             let detached = catch_unwind(AssertUnwindSafe(|| core.fail_safe()))
                 .ok()
                 .flatten();
-            let now = shared.clock.now();
-            let _ = catch_unwind(AssertUnwindSafe(|| core.mixer_mut().stop_all(now)));
+            let _ = catch_unwind(AssertUnwindSafe(|| core.mixer_mut().stop_all()));
             if let Some(DetachedOutput { sink, stop_all }) = detached {
                 let _ = sink.wait_for_barrier(stop_all, FAIL_SAFE_FLUSH_TIMEOUT);
             }
-            *lock(&shared.shutdown_outcome) = Some(ShutdownOutcome::Faulted {
-                reason: reason.clone(),
-            });
             drop(abandoned);
             // Dropping the core fails its pending commands; a panicking drop
             // of the mixer must not escape the thread silently either.

@@ -12,8 +12,10 @@ mod common;
 
 use common::*;
 use logicontrol_common::SessionId;
-use logicontrol_engine::{ConditionChangeKind, Coordinator, Mixer};
+use logicontrol_engine::{Coordinator, Mixer};
+use logicontrol_protocol::FirmwareSlotOperation;
 use logicontrol_protocol::ipc::ResultCode;
+use logicontrol_protocol::ipc::StartFlags;
 use logicontrol_protocol::{
     EffectCommon, EffectParameters, EffectUpdateMask, ForceTestDirection, ProviderDeviceCommand,
     RuntimeSettings,
@@ -21,14 +23,14 @@ use logicontrol_protocol::{
 
 fn ready() -> Coordinator {
     let mut coordinator = Coordinator::default();
-    coordinator.set_device_ready(us(0), true);
+    coordinator.set_device_ready(true);
     coordinator
 }
 
-fn kinds(coordinator: &mut Coordinator) -> Vec<ConditionChangeKind> {
+fn kinds(coordinator: &mut Coordinator) -> Vec<FirmwareSlotOperation> {
     drain_changes(coordinator)
         .into_iter()
-        .map(|change| change.change)
+        .map(|change| change.change.operation())
         .collect()
 }
 
@@ -41,19 +43,19 @@ fn first_starting_session_owns_wheel_until_it_becomes_idle() {
     let second_handle = download_constant(&mut coordinator, second);
 
     assert_eq!(
-        coordinator.start_effect(us(0), first, first_handle, 1, false, true),
+        coordinator.start_effect(us(0), first, first_handle, 1, StartFlags::RESTART),
         Ok(())
     );
     assert_eq!(coordinator.owner_session(), Some(first));
     assert_eq!(
-        coordinator.start_effect(us(0), second, second_handle, 1, false, true),
+        coordinator.start_effect(us(0), second, second_handle, 1, StartFlags::RESTART),
         Err(ResultCode::OtherApplicationHasPriority)
     );
 
     assert_eq!(coordinator.stop_effect(us(0), first, first_handle), Ok(()));
     assert_eq!(coordinator.owner_session(), None);
     assert_eq!(
-        coordinator.start_effect(us(0), second, second_handle, 1, false, true),
+        coordinator.start_effect(us(0), second, second_handle, 1, StartFlags::RESTART),
         Ok(())
     );
     assert_eq!(coordinator.owner_session(), Some(second));
@@ -72,17 +74,17 @@ fn delayed_effect_claims_and_retains_ownership() {
         1_000,
     );
     let handle = coordinator
-        .upsert_effect(us(0), first, 0, EffectUpdateMask::ALL, &delayed, false)
+        .upsert_effect(us(0), first, 0, EffectUpdateMask::ALL, &delayed)
         .unwrap();
     let second_handle = download_constant(&mut coordinator, second);
 
     assert_eq!(
-        coordinator.start_effect(us(0), first, handle, 1, false, true),
+        coordinator.start_effect(us(0), first, handle, 1, StartFlags::RESTART),
         Ok(())
     );
     assert!(coordinator.has_active_effects());
     assert_eq!(
-        coordinator.start_effect(us(0), second, second_handle, 1, false, true),
+        coordinator.start_effect(us(0), second, second_handle, 1, StartFlags::RESTART),
         Err(ResultCode::OtherApplicationHasPriority)
     );
 }
@@ -92,10 +94,10 @@ fn owner_lease_expiry_stops_force_destroys_state_and_releases_slots() {
     let mut coordinator = Coordinator::default();
     let session = coordinator.open_session(us(0), None).unwrap();
     let handle = coordinator
-        .upsert_effect(us(0), session, 0, EffectUpdateMask::ALL, &spring(), false)
+        .upsert_effect(us(0), session, 0, EffectUpdateMask::ALL, &spring())
         .unwrap();
     coordinator
-        .start_effect(us(0), session, handle, 1, false, true)
+        .start_effect(us(0), session, handle, 1, StartFlags::RESTART)
         .unwrap();
     assert_eq!(coordinator.owner_session(), Some(session));
 
@@ -104,7 +106,7 @@ fn owner_lease_expiry_stops_force_destroys_state_and_releases_slots() {
     assert_eq!(coordinator.owner_session(), None);
     // The Start was never drained, so only the Stop remains (the condition
     // queue coalesces per slot; legacy delivered Start then Stop).
-    assert_eq!(kinds(&mut coordinator), vec![ConditionChangeKind::Stop]);
+    assert_eq!(kinds(&mut coordinator), vec![FirmwareSlotOperation::Stop]);
     assert_eq!(
         coordinator.effect_status(session, handle),
         Err(ResultCode::SessionLost)
@@ -117,7 +119,7 @@ fn heartbeat_extends_owner_lease() {
     let session = coordinator.open_session(us(0), None).unwrap();
     let handle = download_constant(&mut coordinator, session);
     coordinator
-        .start_effect(us(0), session, handle, 1, false, true)
+        .start_effect(us(0), session, handle, 1, StartFlags::RESTART)
         .unwrap();
 
     assert_eq!(coordinator.heartbeat(us(100_000), session), Ok(()));
@@ -139,7 +141,7 @@ fn partial_update_is_merged_by_broker_and_validate_only_does_not_allocate() {
         1_000,
     );
     let handle = coordinator
-        .upsert_effect(us(0), session, 0, EffectUpdateMask::ALL, &initial, false)
+        .upsert_effect(us(0), session, 0, EffectUpdateMask::ALL, &initial)
         .unwrap();
     let update = constant(
         EffectCommon {
@@ -149,14 +151,7 @@ fn partial_update_is_merged_by_broker_and_validate_only_does_not_allocate() {
         9_000,
     );
     assert_eq!(
-        coordinator.upsert_effect(
-            us(0),
-            session,
-            handle,
-            EffectUpdateMask::GAIN,
-            &update,
-            false
-        ),
+        coordinator.upsert_effect(us(0), session, handle, EffectUpdateMask::GAIN, &update),
         Ok(handle)
     );
     let queried = coordinator.effect_definition(session, handle).unwrap();
@@ -168,8 +163,8 @@ fn partial_update_is_merged_by_broker_and_validate_only_does_not_allocate() {
     assert_eq!(queried.common.gain, 7_000);
 
     assert_eq!(
-        coordinator.upsert_effect(us(0), session, 0, EffectUpdateMask::ALL, &update, true),
-        Ok(0)
+        coordinator.validate_effect(us(0), session, 0, EffectUpdateMask::ALL, &update),
+        Ok(())
     );
     assert_eq!(
         coordinator.effect_status(session, 0),
@@ -189,7 +184,7 @@ fn changing_bound_axis_is_rejected_but_omitting_axis_preserves_it() {
         1_000,
     );
     let handle = coordinator
-        .upsert_effect(us(0), session, 0, EffectUpdateMask::ALL, &initial, false)
+        .upsert_effect(us(0), session, 0, EffectUpdateMask::ALL, &initial)
         .unwrap();
     let mut different_axis = initial.clone();
     different_axis.common.axis = 18;
@@ -201,8 +196,7 @@ fn changing_bound_axis_is_rejected_but_omitting_axis_preserves_it() {
             session,
             handle,
             EffectUpdateMask::AXIS,
-            &different_axis,
-            false
+            &different_axis
         ),
         Err(ResultCode::InvalidArgument)
     );
@@ -212,8 +206,7 @@ fn changing_bound_axis_is_rejected_but_omitting_axis_preserves_it() {
             session,
             handle,
             EffectUpdateMask::GAIN,
-            &different_axis,
-            false
+            &different_axis
         ),
         Ok(handle)
     );
@@ -228,15 +221,15 @@ fn device_removal_invalidates_all_handles_and_releases_ownership_and_condition_s
     let owner = coordinator.open_session(us(0), None).unwrap();
     let observer = coordinator.open_session(us(0), None).unwrap();
     let condition_handle = coordinator
-        .upsert_effect(us(0), owner, 0, EffectUpdateMask::ALL, &spring(), false)
+        .upsert_effect(us(0), owner, 0, EffectUpdateMask::ALL, &spring())
         .unwrap();
     let observer_handle = download_constant(&mut coordinator, observer);
     assert_eq!(
-        coordinator.start_effect(us(0), owner, condition_handle, 1, false, true),
+        coordinator.start_effect(us(0), owner, condition_handle, 1, StartFlags::RESTART),
         Ok(())
     );
 
-    coordinator.device_removed(us(0));
+    coordinator.device_removed();
 
     assert_eq!(coordinator.owner_session(), None);
     assert!(!coordinator.has_active_effects());
@@ -250,7 +243,7 @@ fn device_removal_invalidates_all_handles_and_releases_ownership_and_condition_s
     );
     // The Start was never drained, so only the Stop remains (the condition
     // queue coalesces per slot; legacy delivered Start then Stop).
-    assert_eq!(kinds(&mut coordinator), vec![ConditionChangeKind::Stop]);
+    assert_eq!(kinds(&mut coordinator), vec![FirmwareSlotOperation::Stop]);
 }
 
 #[test]
@@ -261,7 +254,7 @@ fn runtime_settings_apply_to_active_inactive_and_new_sessions() {
     let first_handle = download_constant(&mut coordinator, first);
     let second_handle = download_constant(&mut coordinator, second);
     coordinator
-        .start_effect(us(0), first, first_handle, 1, false, true)
+        .start_effect(us(0), first, first_handle, 1, StartFlags::RESTART)
         .unwrap();
     assert_eq!(coordinator.render(us(0)).software_force, 1_000);
 
@@ -269,18 +262,15 @@ fn runtime_settings_apply_to_active_inactive_and_new_sessions() {
         master_gain: 5_000,
         ..RuntimeSettings::DEFAULT
     };
-    assert_eq!(coordinator.set_runtime_settings(us(0), settings), Ok(()));
+    assert_eq!(coordinator.set_runtime_settings(settings), Ok(()));
     assert_eq!(coordinator.runtime_settings(), settings);
     assert_eq!(coordinator.render(us(0)).software_force, 500);
 
     assert_eq!(
-        coordinator.set_runtime_settings(
-            us(0),
-            RuntimeSettings {
-                master_gain: -1,
-                ..settings
-            }
-        ),
+        coordinator.set_runtime_settings(RuntimeSettings {
+            master_gain: -1,
+            ..settings
+        }),
         Err(ResultCode::InvalidArgument)
     );
     assert_eq!(coordinator.runtime_settings(), settings);
@@ -288,7 +278,7 @@ fn runtime_settings_apply_to_active_inactive_and_new_sessions() {
 
     coordinator.stop_effect(us(0), first, first_handle).unwrap();
     coordinator
-        .start_effect(us(0), second, second_handle, 1, false, true)
+        .start_effect(us(0), second, second_handle, 1, StartFlags::RESTART)
         .unwrap();
     assert_eq!(coordinator.render(us(0)).software_force, 500);
     coordinator
@@ -298,7 +288,7 @@ fn runtime_settings_apply_to_active_inactive_and_new_sessions() {
     let third = coordinator.open_session(us(0), None).unwrap();
     let third_handle = download_constant(&mut coordinator, third);
     coordinator
-        .start_effect(us(0), third, third_handle, 1, false, true)
+        .start_effect(us(0), third, third_handle, 1, StartFlags::RESTART)
         .unwrap();
     assert_eq!(coordinator.render(us(0)).software_force, 500);
 }
@@ -362,9 +352,9 @@ fn provider_arrival_preempts_force_test_and_different_control_cannot_take_it_ove
 #[test]
 fn force_test_stops_for_all_broker_safety_transitions_and_direction_changes() {
     let stops: [fn(&mut Coordinator); 3] = [
-        |coordinator| Mixer::stop_all(coordinator, us(0)),
-        |coordinator| coordinator.device_removed(us(0)),
-        |coordinator| coordinator.emergency_stop(us(0)),
+        |coordinator| Mixer::stop_all(coordinator),
+        |coordinator| coordinator.device_removed(),
+        |coordinator| coordinator.emergency_stop(),
     ];
     for stop in stops {
         let mut coordinator = ready();
@@ -397,12 +387,12 @@ fn emergency_stop_latches_until_explicit_reset_and_rejects_force_producers() {
     let session = coordinator.open_session(us(0), None).unwrap();
     let handle = download_constant(&mut coordinator, session);
 
-    coordinator.emergency_stop(us(0));
+    coordinator.emergency_stop();
 
     assert!(coordinator.is_emergency_stop_latched());
     assert!(coordinator.is_output_inhibited());
     assert_eq!(
-        coordinator.start_effect(us(0), session, handle, 1, false, true),
+        coordinator.start_effect(us(0), session, handle, 1, StartFlags::RESTART),
         Err(ResultCode::EmergencyStopLatched)
     );
     assert_eq!(
@@ -418,10 +408,10 @@ fn emergency_stop_latches_until_explicit_reset_and_rejects_force_producers() {
         Err(ResultCode::EmergencyStopLatched)
     );
 
-    coordinator.reset_emergency_stop(us(0));
+    coordinator.reset_emergency_stop();
     assert!(!coordinator.is_emergency_stop_latched());
     assert_eq!(
-        coordinator.start_effect(us(0), session, handle, 1, false, true),
+        coordinator.start_effect(us(0), session, handle, 1, StartFlags::RESTART),
         Ok(())
     );
 }

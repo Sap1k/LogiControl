@@ -6,10 +6,10 @@ mod common;
 
 use common::*;
 use logicontrol_common::{Micros, SessionId};
-use logicontrol_engine::{
-    ConditionChangeKind, Coordinator, CoordinatorEvent, EffectEngine, Mixer, SettingsPolicy,
-};
+use logicontrol_engine::{Coordinator, CoordinatorEvent, EffectEngine, Mixer, SettingsPolicy};
+use logicontrol_protocol::FirmwareSlotOperation;
 use logicontrol_protocol::ipc::ResultCode;
+use logicontrol_protocol::ipc::StartFlags;
 use logicontrol_protocol::{
     ConditionKind, EffectCommon, EffectPlaybackState, EffectUpdateMask, ForceTestDirection,
     ProviderDeviceCommand, RuntimeSettings, Waveform,
@@ -17,7 +17,7 @@ use logicontrol_protocol::{
 
 fn ready() -> Coordinator {
     let mut coordinator = Coordinator::default();
-    coordinator.set_device_ready(us(0), true);
+    coordinator.set_device_ready(true);
     coordinator
 }
 
@@ -29,10 +29,10 @@ fn events(coordinator: &mut Coordinator) -> Vec<CoordinatorEvent> {
 
 fn start_spring(coordinator: &mut Coordinator, session: SessionId) -> u32 {
     let handle = coordinator
-        .upsert_effect(us(0), session, 0, EffectUpdateMask::ALL, &spring(), false)
+        .upsert_effect(us(0), session, 0, EffectUpdateMask::ALL, &spring())
         .unwrap();
     coordinator
-        .start_effect(us(0), session, handle, 1, false, true)
+        .start_effect(us(0), session, handle, 1, StartFlags::RESTART)
         .unwrap();
     handle
 }
@@ -42,7 +42,7 @@ fn software_force_is_clamped_after_all_gains() {
     let mut engine = EffectEngine::new();
     for _ in 0..16 {
         let handle = download(&mut engine, constant(common(INFINITE), 10_000));
-        engine.start(us(0), handle, 1, false, true).unwrap();
+        engine.start(us(0), handle, 1, StartFlags::RESTART).unwrap();
     }
     let snapshot = engine.render(us(0));
     assert_eq!(snapshot.software_force, 10_000);
@@ -64,7 +64,7 @@ fn software_force_is_clamped_after_all_gains() {
             ..common(INFINITE)
         };
         let handle = download(&mut engine, constant(effect_common, 10_000));
-        engine.start(us(0), handle, 1, false, true).unwrap();
+        engine.start(us(0), handle, 1, StartFlags::RESTART).unwrap();
     }
     let snapshot = engine.render(us(0));
     assert_eq!(snapshot.software_force, -10_000);
@@ -79,7 +79,7 @@ fn lease_expiry_resets_owner_requests_barrier_and_releases_ownership() {
         .unwrap();
     let handle = download_constant(&mut coordinator, owner);
     coordinator
-        .start_effect(us(0), owner, handle, 1, false, true)
+        .start_effect(us(0), owner, handle, 1, StartFlags::RESTART)
         .unwrap();
     assert!(!coordinator.take_stop_all_barrier());
     let _ = events(&mut coordinator);
@@ -114,19 +114,19 @@ fn emergency_stop_inhibits_output_stops_everything_and_refuses_until_reset() {
     let session = coordinator.open_session(us(0), None).unwrap();
     let constant_handle = download_constant(&mut coordinator, session);
     coordinator
-        .start_effect(us(0), session, constant_handle, 1, false, true)
+        .start_effect(us(0), session, constant_handle, 1, StartFlags::RESTART)
         .unwrap();
     let spring_handle = start_spring(&mut coordinator, session);
     let _ = coordinator.render(us(0));
     let _ = drain_changes(&mut coordinator);
     let _ = events(&mut coordinator);
 
-    coordinator.emergency_stop(us(1));
+    coordinator.emergency_stop();
     assert!(coordinator.is_output_inhibited());
     assert!(coordinator.take_stop_all_barrier());
     let changes = drain_changes(&mut coordinator);
     assert_eq!(changes.len(), 1);
-    assert_eq!(changes[0].change, ConditionChangeKind::Stop);
+    assert_eq!(changes[0].change.operation(), FirmwareSlotOperation::Stop);
     assert_eq!(changes[0].handle, spring_handle);
     assert_eq!(
         coordinator.effect_status(session, constant_handle),
@@ -138,7 +138,7 @@ fn emergency_stop_inhibits_output_stops_everything_and_refuses_until_reset() {
         Err(ResultCode::EmergencyStopLatched)
     );
     assert_eq!(
-        coordinator.start_effect(us(2), session, constant_handle, 1, false, true),
+        coordinator.start_effect(us(2), session, constant_handle, 1, StartFlags::RESTART),
         Err(ResultCode::EmergencyStopLatched)
     );
     assert_eq!(
@@ -158,7 +158,7 @@ fn emergency_stop_inhibits_output_stops_everything_and_refuses_until_reset() {
         ]
     );
 
-    coordinator.reset_emergency_stop(us(3));
+    coordinator.reset_emergency_stop();
     assert!(!coordinator.is_output_inhibited());
     assert_eq!(
         coordinator.render(us(3)).software_force,
@@ -179,7 +179,7 @@ fn no_provider_command_can_latch_emergency_stop() {
     let session = coordinator.open_session(us(0), None).unwrap();
     let handle = download_constant(&mut coordinator, session);
     coordinator
-        .start_effect(us(0), session, handle, 1, false, true)
+        .start_effect(us(0), session, handle, 1, StartFlags::RESTART)
         .unwrap();
     for value in 0..=u8::MAX {
         if let Ok(command) = ProviderDeviceCommand::try_from(value) {
@@ -210,7 +210,7 @@ fn force_test_is_refused_with_provider_open_latched_or_without_device() {
     );
 
     let mut latched = ready();
-    latched.emergency_stop(us(0));
+    latched.emergency_stop();
     assert_eq!(
         latched.set_force_test(us(0), control, ForceTestDirection::Right),
         Err(ResultCode::EmergencyStopLatched)
@@ -230,16 +230,16 @@ fn force_test_ends_with_barrier_on_every_end_condition() {
         ("open session", |c| {
             c.open_session(us(10), None).unwrap();
         }),
-        ("emergency stop", |c| c.emergency_stop(us(10))),
-        ("device removed", |c| c.device_removed(us(10))),
-        ("device not ready", |c| c.set_device_ready(us(10), false)),
+        ("emergency stop", |c| c.emergency_stop()),
+        ("device removed", |c| c.device_removed()),
+        ("device not ready", |c| c.set_device_ready(false)),
         ("lease expiry", |c| {
             let _ = c.render(us(350_001));
         }),
         ("control session gone", |c| {
-            c.release_control_session(us(10), SessionId::new(7).unwrap())
+            c.release_control_session(SessionId::new(7).unwrap())
         }),
-        ("runtime stop all", |c| Mixer::stop_all(c, us(10))),
+        ("runtime stop all", |c| Mixer::stop_all(c)),
     ];
     for (name, end) in enders {
         let mut coordinator = ready();
@@ -263,7 +263,7 @@ fn force_test_ends_with_barrier_on_every_end_condition() {
     coordinator
         .set_force_test(us(0), control, ForceTestDirection::Left)
         .unwrap();
-    coordinator.release_control_session(us(1), SessionId::new(8).unwrap());
+    coordinator.release_control_session(SessionId::new(8).unwrap());
     assert!(coordinator.is_force_test_active());
     assert!(!coordinator.take_stop_all_barrier());
 }
@@ -303,7 +303,7 @@ fn close_session_resets_effects_and_requests_barrier_only_for_the_owner() {
     assert_eq!(coordinator.owner_session(), None);
     let changes = drain_changes(&mut coordinator);
     assert_eq!(changes.len(), 1);
-    assert_eq!(changes[0].change, ConditionChangeKind::Stop);
+    assert_eq!(changes[0].change.operation(), FirmwareSlotOperation::Stop);
     assert_eq!(changes[0].handle, spring_handle);
     assert_eq!(coordinator.session_count(), 0);
     assert_eq!(
@@ -325,7 +325,7 @@ fn closing_a_released_session_still_delivers_its_pending_condition_stops() {
     let next = coordinator.open_session(us(1), None).unwrap();
     let changes = drain_changes(&mut coordinator);
     assert_eq!(changes.len(), 1);
-    assert_eq!(changes[0].change, ConditionChangeKind::Stop);
+    assert_eq!(changes[0].change.operation(), FirmwareSlotOperation::Stop);
     assert_eq!(changes[0].handle, handle);
     assert_eq!(coordinator.session_count(), 1);
     assert!(coordinator.heartbeat(us(2), next).is_ok());
@@ -340,7 +340,7 @@ fn condition_queue_never_refuses_and_keeps_only_meaningful_changes() {
     let mut handles = Vec::new();
     for _ in 0..3 {
         let handle = download(&mut engine, spring());
-        engine.start(us(0), handle, 1, false, true).unwrap();
+        engine.start(us(0), handle, 1, StartFlags::RESTART).unwrap();
         handles.push(handle);
     }
     for gain in (0..10_000).rev() {
@@ -351,15 +351,15 @@ fn condition_queue_never_refuses_and_keeps_only_meaningful_changes() {
         engine.set_runtime_settings(RuntimeSettings::DEFAULT),
         Ok(())
     );
-    assert_eq!(engine.upsert(handles[0], spring(), false), Ok(handles[0]));
+    assert_eq!(engine.upsert(handles[0], spring()), Ok(handles[0]));
 
     // Three Starts, each carrying the latest parameters (game gain 0).
     let changes: Vec<_> = std::iter::from_fn(|| engine.pop_condition_change()).collect();
     assert_eq!(changes.len(), 3);
     for (slot, change) in changes.iter().enumerate() {
-        assert_eq!(change.change, ConditionChangeKind::Start);
+        assert_eq!(change.change.operation(), FirmwareSlotOperation::Start);
         assert_eq!(usize::from(change.slot), slot);
-        assert_eq!(change.parameters.unwrap().positive_coefficient, 0);
+        assert_eq!(change.change.parameters().unwrap().positive_coefficient, 0);
     }
 
     // Force-reducing operations: Stops are always delivered.
@@ -372,7 +372,7 @@ fn condition_queue_never_refuses_and_keeps_only_meaningful_changes() {
     assert!(
         changes
             .iter()
-            .all(|c| c.change == ConditionChangeKind::Stop)
+            .all(|c| c.change.operation() == FirmwareSlotOperation::Stop)
     );
 }
 
@@ -390,23 +390,23 @@ fn coordinator_settings_change_is_never_refused() {
         master_gain: 1_234,
         ..RuntimeSettings::DEFAULT
     };
-    assert_eq!(coordinator.set_runtime_settings(us(0), changed), Ok(()));
+    assert_eq!(coordinator.set_runtime_settings(changed), Ok(()));
     assert_eq!(coordinator.runtime_settings(), changed);
     let changes = drain_changes(&mut coordinator);
     assert_eq!(changes.len(), 3);
     assert!(
         changes
             .iter()
-            .all(|c| c.change == ConditionChangeKind::Start)
+            .all(|c| c.change.operation() == FirmwareSlotOperation::Start)
     );
     // Safety paths still work and deliver a Stop for every running slot.
-    coordinator.emergency_stop(us(0));
+    coordinator.emergency_stop();
     let changes = drain_changes(&mut coordinator);
     assert_eq!(changes.len(), 3);
     assert!(
         changes
             .iter()
-            .all(|c| c.change == ConditionChangeKind::Stop)
+            .all(|c| c.change.operation() == FirmwareSlotOperation::Stop)
     );
     assert!(coordinator.take_stop_all_barrier());
 }
@@ -420,43 +420,43 @@ fn many_ownership_cycles_without_draining_never_overflow() {
     let a = coordinator.open_session(us(0), None).unwrap();
     let b = coordinator.open_session(us(0), None).unwrap();
     let ha = coordinator
-        .upsert_effect(us(0), a, 0, EffectUpdateMask::ALL, &spring(), false)
+        .upsert_effect(us(0), a, 0, EffectUpdateMask::ALL, &spring())
         .unwrap();
     let hb = coordinator
-        .upsert_effect(us(0), b, 0, EffectUpdateMask::ALL, &spring(), false)
+        .upsert_effect(us(0), b, 0, EffectUpdateMask::ALL, &spring())
         .unwrap();
     for _ in 0..30 {
         coordinator
-            .start_effect(us(0), a, ha, 1, false, true)
+            .start_effect(us(0), a, ha, 1, StartFlags::RESTART)
             .unwrap();
         coordinator.stop_effect(us(0), a, ha).unwrap();
         coordinator
-            .start_effect(us(0), b, hb, 1, false, true)
+            .start_effect(us(0), b, hb, 1, StartFlags::RESTART)
             .unwrap();
         coordinator.stop_effect(us(0), b, hb).unwrap();
     }
     let changes = drain_changes(&mut coordinator);
     assert_eq!(changes.len(), 1);
-    assert_eq!(changes[0].change, ConditionChangeKind::Stop);
+    assert_eq!(changes[0].change.operation(), FirmwareSlotOperation::Stop);
     assert_eq!(changes[0].slot, 0);
 
     // With a final Start pending, the Stop precedes it.
     coordinator
-        .start_effect(us(0), a, ha, 1, false, true)
+        .start_effect(us(0), a, ha, 1, StartFlags::RESTART)
         .unwrap();
     coordinator.stop_effect(us(0), a, ha).unwrap();
     coordinator
-        .start_effect(us(0), b, hb, 1, false, true)
+        .start_effect(us(0), b, hb, 1, StartFlags::RESTART)
         .unwrap();
     let changes: Vec<_> = drain_changes(&mut coordinator)
         .into_iter()
-        .map(|c| (c.change, c.handle))
+        .map(|c| (c.change.operation(), c.handle))
         .collect();
     assert_eq!(
         changes,
         vec![
-            (ConditionChangeKind::Stop, ha),
-            (ConditionChangeKind::Start, hb)
+            (FirmwareSlotOperation::Stop, ha),
+            (FirmwareSlotOperation::Start, hb)
         ]
     );
 }
@@ -467,7 +467,12 @@ fn start_time_overflow_is_an_error_not_a_panic() {
     delayed.common.start_delay_us = 10;
     let handle = download(&mut engine, delayed);
     assert_eq!(
-        engine.start(Micros(i64::MAX - 5), handle, 1, true, true),
+        engine.start(
+            Micros(i64::MAX - 5),
+            handle,
+            1,
+            StartFlags::SOLO | StartFlags::RESTART
+        ),
         Err(ResultCode::InternalError)
     );
     assert_eq!(engine.state(handle), Some(EffectPlaybackState::Downloaded));
@@ -500,7 +505,7 @@ fn rejected_profile_refuses_the_claim_without_changing_settings() {
     let session = coordinator.open_session(us(0), None).unwrap();
     let handle = download_constant(&mut coordinator, session);
     assert_eq!(
-        coordinator.start_effect(us(0), session, handle, 1, false, true),
+        coordinator.start_effect(us(0), session, handle, 1, StartFlags::RESTART),
         Err(ResultCode::InvalidArgument)
     );
     assert_eq!(coordinator.owner_session(), None);
@@ -527,7 +532,7 @@ fn profile_settings_and_ownership_are_reported_as_events() {
     let session = coordinator.open_session(us(0), Some("C:\\a.exe")).unwrap();
     let handle = download_constant(&mut coordinator, session);
     coordinator
-        .start_effect(us(0), session, handle, 1, false, true)
+        .start_effect(us(0), session, handle, 1, StartFlags::RESTART)
         .unwrap();
     assert_eq!(coordinator.render(us(0)).software_force, 400);
     coordinator.stop_effect(us(0), session, handle).unwrap();
@@ -580,7 +585,7 @@ fn iterations_zero_is_invalid_through_the_coordinator() {
     let session = coordinator.open_session(us(0), None).unwrap();
     let handle = download_constant(&mut coordinator, session);
     assert_eq!(
-        coordinator.start_effect(us(0), session, handle, 0, false, true),
+        coordinator.start_effect(us(0), session, handle, 0, StartFlags::RESTART),
         Err(ResultCode::InvalidArgument)
     );
     assert_eq!(coordinator.owner_session(), None);
@@ -607,8 +612,13 @@ fn condition_preparation_uses_the_class_gain_for_each_kind() {
             ..common(INFINITE)
         };
         let handle = download(&mut engine, condition(effect_common, kind, 10_000, -10_000));
-        engine.start(us(0), handle, 1, false, true).unwrap();
-        let parameters = engine.pop_condition_change().unwrap().parameters.unwrap();
+        engine.start(us(0), handle, 1, StartFlags::RESTART).unwrap();
+        let parameters = engine
+            .pop_condition_change()
+            .unwrap()
+            .change
+            .parameters()
+            .unwrap();
         assert_eq!(parameters.kind, kind);
         // The direction scales by its magnitude only: the coefficients keep
         // their own signs (the first implementation flipped them here).
@@ -637,7 +647,7 @@ fn periodic_gain_applies_to_periodic_and_custom_only() {
         let mut engine = EffectEngine::new();
         engine.set_runtime_settings(settings).unwrap();
         let handle = download(&mut engine, definition);
-        engine.start(us(0), handle, 1, false, true).unwrap();
+        engine.start(us(0), handle, 1, StartFlags::RESTART).unwrap();
         assert_eq!(engine.render(us(0)).software_force, expected);
     }
 }

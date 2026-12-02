@@ -1,33 +1,55 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! Frozen engine contract: what the 500 Hz runtime needs from a mixer.
+//! What the 500 Hz runtime needs from a mixer: the [`Mixer`] trait and the
+//! values that cross it.
 //!
 //! The engine never reads a clock. Every time-dependent call takes `now`.
-//! Items may be added here, but existing signatures must not change.
 
 use logicontrol_common::{Micros, SessionId};
-use logicontrol_protocol::{ConditionParameters, RuntimeSettings};
+use logicontrol_protocol::{ConditionParameters, FirmwareSlotOperation, RuntimeSettings};
 
-/// What happened to a firmware condition slot.
+/// What happens to a firmware condition slot.
+///
+/// The parameters of `Start` and `Update` are already scaled by direction,
+/// effect gain, game gain, master gain and the per-class gain; the output
+/// stage encodes them without further scaling.
 #[derive(Copy, Clone, Eq, PartialEq, Hash, Debug)]
-pub enum ConditionChangeKind {
-    Start,
-    Update,
+pub enum ConditionChange {
+    /// Start the slot with these parameters.
+    Start(ConditionParameters),
+    /// Replace the parameters of the running slot.
+    Update(ConditionParameters),
+    /// Stop the slot.
     Stop,
 }
 
+impl ConditionChange {
+    /// The firmware slot operation this change is sent as.
+    pub fn operation(&self) -> FirmwareSlotOperation {
+        match self {
+            Self::Start(_) => FirmwareSlotOperation::Start,
+            Self::Update(_) => FirmwareSlotOperation::Update,
+            Self::Stop => FirmwareSlotOperation::Stop,
+        }
+    }
+
+    /// The parameters of a `Start` or `Update`; `None` for `Stop`.
+    pub fn parameters(&self) -> Option<ConditionParameters> {
+        match self {
+            Self::Start(parameters) | Self::Update(parameters) => Some(*parameters),
+            Self::Stop => None,
+        }
+    }
+}
+
 /// A change to one of the wheel's three firmware condition slots (wire slots 1..=3).
-///
-/// `parameters` are already scaled by direction, effect gain, game gain, master
-/// gain and the per-class gain; the output stage encodes them without further scaling.
 #[derive(Copy, Clone, Eq, PartialEq, Hash, Debug)]
 pub struct ConditionSlotChange {
-    pub change: ConditionChangeKind,
+    pub change: ConditionChange,
     /// Zero-based condition slot index, `0..3`. The firmware slot is `slot + 1`.
     pub slot: u8,
+    /// Handle of the effect that owns the slot.
     pub handle: u32,
-    /// Present for `Start` and `Update`; `None` for `Stop`.
-    pub parameters: Option<ConditionParameters>,
 }
 
 /// The mixer's output for one tick.
@@ -87,7 +109,7 @@ pub trait Mixer: Send {
     fn take_stop_all_barrier(&mut self) -> bool;
 
     /// Stops every effect of every session and requests a StopAll barrier.
-    fn stop_all(&mut self, now: Micros);
+    fn stop_all(&mut self);
 
     fn runtime_settings(&self) -> RuntimeSettings;
 
@@ -109,4 +131,9 @@ pub trait Mixer: Send {
     fn observe_steering_position(&mut self, now: Micros, raw_position: i32) {
         let _ = (now, raw_position);
     }
+
+    /// The steering position is no longer known (input reader stopped,
+    /// device detached): forgets it, releasing an engaged range lock. The
+    /// default does nothing.
+    fn clear_steering_position(&mut self) {}
 }

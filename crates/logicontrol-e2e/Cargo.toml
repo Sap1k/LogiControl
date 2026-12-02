@@ -19,7 +19,7 @@ logicontrol-service = { workspace = true }
 logicontrol-client = { workspace = true }
 logicontrol-ipc = { workspace = true }
 logicontrol-engine = { workspace = true }
-logicontrol-runtime = { workspace = true }
+logicontrol-runtime = { workspace = true, features = ["testing"] }
 logicontrol-store = { workspace = true }
 # The provider DLL under test. Depending on it makes cargo build its `cdylib`
 # for the same target and profile before these tests are compiled (the

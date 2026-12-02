@@ -13,7 +13,7 @@ use common::*;
 use logicontrol_common::{Clock, ManualClock, Micros};
 use logicontrol_engine::{
     Coordinator, MAXIMUM_RAW_STEERING_POSITION, RANGE_LOCK_ENGAGE_HIGH, RANGE_LOCK_ENGAGE_LOW,
-    RANGE_LOCK_RELEASE_HIGH, RANGE_LOCK_RELEASE_LOW,
+    RANGE_LOCK_RELEASE_HIGH, RANGE_LOCK_RELEASE_LOW, RangeLockState,
 };
 use logicontrol_protocol::{FirmwareSlot, FirmwareSlotOperation, RuntimeSettings, WheelModel};
 use logicontrol_runtime::testing::RecordingSink;
@@ -36,16 +36,13 @@ const MIDDLE: i32 = 8_192;
 fn coordinator(range_lock: bool) -> Coordinator {
     let mut coordinator = Coordinator::default();
     coordinator
-        .set_runtime_settings(
-            Micros::ZERO,
-            RuntimeSettings {
-                range_degrees: 540,
-                boundary_force: BOUNDARY,
-                ..RuntimeSettings::DEFAULT
-            },
-        )
+        .set_runtime_settings(RuntimeSettings {
+            range_degrees: 540,
+            boundary_force: BOUNDARY,
+            ..RuntimeSettings::DEFAULT
+        })
         .expect("valid settings");
-    coordinator.set_range_lock_enabled(Micros::ZERO, range_lock);
+    coordinator.set_range_lock_enabled(range_lock);
     coordinator
 }
 
@@ -118,7 +115,10 @@ fn a_published_sample_reaches_the_mixer_on_the_next_step_and_only_the_latest() {
     assert_eq!(rig.samples(), 0, "nothing is delivered before a step");
     assert_eq!(rig.step_now().kind, StepKind::Idle);
     assert_eq!(rig.samples(), 1);
-    assert_eq!(rig.core.mixer().range_lock_state(), 0);
+    assert_eq!(
+        rig.core.mixer().range_lock_state(),
+        RangeLockState::Released
+    );
 
     // Three publications between two steps: only the newest is delivered.
     rig.input.publish(0);
@@ -126,7 +126,10 @@ fn a_published_sample_reaches_the_mixer_on_the_next_step_and_only_the_latest() {
     rig.input.publish(MAXIMUM_RAW_STEERING_POSITION);
     let report = rig.step_now();
     assert_eq!(rig.samples(), 2);
-    assert_eq!(rig.core.mixer().range_lock_state(), 1);
+    assert_eq!(
+        rig.core.mixer().range_lock_state(),
+        RangeLockState::HighEndEngaged
+    );
     assert_eq!(report.kind, StepKind::Tick);
 
     // A step with nothing published delivers nothing.
@@ -244,12 +247,12 @@ fn when_samples_stop_the_runtime_ticks_until_the_lock_releases_then_writes_zero(
     loop {
         let report = rig.tick();
         ticks += 1;
-        let elapsed = rig.clock.now().0 - engaged_at.0;
-        if elapsed <= Coordinator::RANGE_LOCK_STALE_AFTER.0 {
-            assert_eq!(Rig::force(&report), HIGH_END_PUSH, "fresh at {elapsed} us");
+        let elapsed = rig.clock.now() - engaged_at;
+        if elapsed <= Coordinator::RANGE_LOCK_STALE_AFTER {
+            assert_eq!(Rig::force(&report), HIGH_END_PUSH, "fresh at {elapsed}");
             assert!(report.next_deadline.is_some());
         } else {
-            assert_eq!(Rig::force(&report), 0, "stale at {elapsed} us");
+            assert_eq!(Rig::force(&report), 0, "stale at {elapsed}");
             assert_eq!(report.next_deadline, None);
             break;
         }
@@ -260,7 +263,10 @@ fn when_samples_stop_the_runtime_ticks_until_the_lock_releases_then_writes_zero(
         Coordinator::RANGE_LOCK_STALE_AFTER.0 / PERIOD.0 + 1
     );
     assert_eq!(rig.last_force(), Some(0));
-    assert_eq!(rig.core.mixer().range_lock_state(), 0);
+    assert_eq!(
+        rig.core.mixer().range_lock_state(),
+        RangeLockState::Released
+    );
     assert_eq!(rig.step_now().kind, StepKind::Idle);
 }
 
@@ -277,7 +283,10 @@ fn clear_releases_an_engaged_lock_by_the_next_tick() {
     assert_eq!(rig.wakes(), wakes + 1, "clear always wakes the runtime");
     // The woken step (before the tick is due) makes the mixer forget.
     assert_eq!(rig.step_now().kind, StepKind::Idle);
-    assert_eq!(rig.core.mixer().range_lock_state(), 0);
+    assert_eq!(
+        rig.core.mixer().range_lock_state(),
+        RangeLockState::Released
+    );
     let report = rig.tick();
     assert_eq!(Rig::force(&report), 0, "zero within one tick period");
     assert_eq!(rig.last_force(), Some(0));
@@ -334,7 +343,10 @@ fn with_the_range_lock_disabled_samples_change_nothing() {
     assert_eq!(rig.step_now().kind, StepKind::Idle);
 
     assert_eq!(rig.core.next_deadline(), None);
-    assert_eq!(rig.core.mixer().range_lock_state(), 0);
+    assert_eq!(
+        rig.core.mixer().range_lock_state(),
+        RangeLockState::Released
+    );
     assert!(rig.sink.records().is_empty(), "no force, nothing published");
     assert_eq!(rig.core.telemetry().ticks, 0);
 }
@@ -345,12 +357,15 @@ fn emergency_stop_releases_the_lock_and_it_reengages_only_on_fresh_samples() {
     rig.input.publish(MAXIMUM_RAW_STEERING_POSITION);
     assert_eq!(Rig::force(&rig.step_now()), HIGH_END_PUSH);
 
-    command(&mut rig.core, &rig.clock, |core, now| {
-        core.mixer_mut().emergency_stop(now);
+    command(&mut rig.core, &rig.clock, |core, _| {
+        core.mixer_mut().emergency_stop();
     });
     assert_eq!(rig.last_force(), Some(0), "Emergency Stop writes zero");
     assert_eq!(rig.core.next_deadline(), None);
-    assert_eq!(rig.core.mixer().range_lock_state(), 0);
+    assert_eq!(
+        rig.core.mixer().range_lock_state(),
+        RangeLockState::Released
+    );
 
     // While latched the coordinator still tracks positions, but output stays
     // zero and the runtime stays idle.
@@ -363,12 +378,15 @@ fn emergency_stop_releases_the_lock_and_it_reengages_only_on_fresh_samples() {
 
     // The last sample goes stale before the reset: no boundary force on reset.
     rig.clock
-        .advance(Micros(Coordinator::RANGE_LOCK_STALE_AFTER.0 + 1));
-    command(&mut rig.core, &rig.clock, |core, now| {
-        core.mixer_mut().reset_emergency_stop(now);
+        .advance(Coordinator::RANGE_LOCK_STALE_AFTER + Micros(1));
+    command(&mut rig.core, &rig.clock, |core, _| {
+        core.mixer_mut().reset_emergency_stop();
     });
     assert_eq!(rig.sink.forces(), [0]);
-    assert_eq!(rig.core.mixer().range_lock_state(), 0);
+    assert_eq!(
+        rig.core.mixer().range_lock_state(),
+        RangeLockState::Released
+    );
     assert_eq!(rig.core.next_deadline(), None);
 
     // A sample after the reset engages it again.
@@ -385,7 +403,10 @@ fn stop_all_now_is_not_undone_by_a_pending_sample() {
     let now = rig.clock.now();
     rig.core.stop_all_now(now);
     assert_eq!(rig.last_force(), Some(0));
-    assert_eq!(rig.core.mixer().range_lock_state(), 0);
+    assert_eq!(
+        rig.core.mixer().range_lock_state(),
+        RangeLockState::Released
+    );
     // The pending sample is delivered by the next step, like any other.
     let report = rig.tick();
     assert_eq!(Rig::force(&report), HIGH_END_PUSH);
@@ -480,7 +501,10 @@ fn clear_on_the_runtime_thread_releases_within_one_tick() {
     assert_eq!(sink.forces().last(), Some(&0));
     assert!(
         !runtime
-            .invoke(|c, _| c.range_lock_state() != 0, LONG)
+            .invoke(
+                |c, _| c.range_lock_state() != RangeLockState::Released,
+                LONG
+            )
             .unwrap()
     );
     runtime.shutdown();

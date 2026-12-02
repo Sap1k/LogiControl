@@ -26,7 +26,7 @@
 //! in which they were first queued. The FIFO is allocated once with room for
 //! its maximum ([`ConditionQueue::CAPACITY`]) and never grows.
 
-use crate::api::{ConditionChangeKind, ConditionSlotChange};
+use crate::api::{ConditionChange, ConditionSlotChange};
 use crate::engine::CONDITION_SLOT_COUNT;
 use std::collections::VecDeque;
 
@@ -84,7 +84,7 @@ impl ConditionQueue {
             return;
         };
         match change.change {
-            ConditionChangeKind::Stop => {
+            ConditionChange::Stop => {
                 if pending.next.take().is_some() {
                     self.order.retain(|token| *token != Token::Next(slot));
                 }
@@ -93,24 +93,22 @@ impl ConditionQueue {
                     self.order.push_back(Token::Stop(slot));
                 }
             }
-            ConditionChangeKind::Start | ConditionChangeKind::Update => {
-                let kind = match (pending.next, change.change) {
-                    (
-                        Some(ConditionSlotChange {
-                            change: ConditionChangeKind::Start,
-                            ..
-                        }),
-                        _,
-                    ) => ConditionChangeKind::Start,
-                    (_, kind) => kind,
+            ConditionChange::Start(parameters) | ConditionChange::Update(parameters) => {
+                let unsent_start = pending
+                    .next
+                    .is_some_and(|next| matches!(next.change, ConditionChange::Start(_)));
+                let change = if unsent_start {
+                    ConditionSlotChange {
+                        change: ConditionChange::Start(parameters),
+                        ..change
+                    }
+                } else {
+                    change
                 };
                 if pending.next.is_none() {
                     self.order.push_back(Token::Next(slot));
                 }
-                pending.next = Some(ConditionSlotChange {
-                    change: kind,
-                    ..change
-                });
+                pending.next = Some(change);
             }
         }
         debug_assert!(self.order.len() <= Self::CAPACITY);
@@ -141,10 +139,11 @@ impl ConditionQueue {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use logicontrol_protocol::FirmwareSlotOperation::{self, Start, Stop, Update};
     use logicontrol_protocol::{ConditionKind, ConditionParameters};
 
-    fn params(coefficient: i32) -> Option<ConditionParameters> {
-        Some(ConditionParameters {
+    fn params(coefficient: i32) -> ConditionParameters {
+        ConditionParameters {
             kind: ConditionKind::Spring,
             offset: 0,
             positive_coefficient: coefficient,
@@ -152,25 +151,25 @@ mod tests {
             positive_saturation: 0,
             negative_saturation: 0,
             dead_band: 0,
-        })
+        }
     }
 
-    fn change(change: ConditionChangeKind, slot: u8, handle: u32, c: i32) -> ConditionSlotChange {
+    fn change(kind: FirmwareSlotOperation, slot: u8, handle: u32, c: i32) -> ConditionSlotChange {
+        let change = match kind {
+            Start => ConditionChange::Start(params(c)),
+            Update => ConditionChange::Update(params(c)),
+            Stop => ConditionChange::Stop,
+        };
         ConditionSlotChange {
             change,
             slot,
             handle,
-            parameters: (change != ConditionChangeKind::Stop)
-                .then(|| params(c))
-                .flatten(),
         }
     }
 
-    use ConditionChangeKind::{Start, Stop, Update};
-
-    fn drain(queue: &mut ConditionQueue) -> Vec<(ConditionChangeKind, u8, u32)> {
+    fn drain(queue: &mut ConditionQueue) -> Vec<(FirmwareSlotOperation, u8, u32)> {
         std::iter::from_fn(|| queue.pop())
-            .map(|c| (c.change, c.slot, c.handle))
+            .map(|c| (c.change.operation(), c.slot, c.handle))
             .collect()
     }
 
@@ -208,8 +207,10 @@ mod tests {
         queue.push(change(Update, 0, 1, 20));
         queue.push(change(Update, 0, 1, 30));
         let first = queue.pop().unwrap();
-        assert_eq!((first.change, first.slot), (Start, 0));
-        assert_eq!(first.parameters, params(30));
+        assert_eq!(
+            (first.change, first.slot),
+            (ConditionChange::Start(params(30)), 0)
+        );
         assert_eq!(drain(&mut queue), vec![(Start, 1, 2)]);
     }
 
@@ -220,7 +221,10 @@ mod tests {
             queue.push(change(Update, 2, 1, c));
         }
         assert_eq!(queue.len(), 1);
-        assert_eq!(queue.pop().unwrap().parameters, params(99));
+        assert_eq!(
+            queue.pop().unwrap().change,
+            ConditionChange::Update(params(99))
+        );
     }
 
     #[test]

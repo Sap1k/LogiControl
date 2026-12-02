@@ -13,6 +13,7 @@ use logicontrol_hid::report::format_command;
 use logicontrol_hid::testing::{FakeHid, OutputPath, OutputRecord};
 use logicontrol_ipc::{ClientConnection, ConnectError, InstanceName, PipeName, Response};
 use logicontrol_protocol::catalog::definition;
+use logicontrol_protocol::ipc::StartFlags;
 use logicontrol_protocol::ipc::hello::HelloRequest;
 use logicontrol_protocol::ipc::provider::{EffectRequest, ProviderRequest, StartEffectRequest};
 use logicontrol_protocol::ipc::{Arch, PROTOCOL_MINOR, ResultCode, Role};
@@ -318,20 +319,13 @@ pub fn is_stop_all(report: &[u8]) -> bool {
 pub fn expected_constant_start(magnitude: i32) -> Vec<u8> {
     let mut coordinator = Coordinator::default();
     let now = Micros(0);
-    coordinator.set_device_ready(now, true);
+    coordinator.set_device_ready(true);
     let session = coordinator.open_session(now, None).unwrap();
     let handle = coordinator
-        .upsert_effect(
-            now,
-            session,
-            0,
-            EffectUpdateMask::ALL,
-            &constant(magnitude),
-            false,
-        )
+        .upsert_effect(now, session, 0, EffectUpdateMask::ALL, &constant(magnitude))
         .unwrap();
     coordinator
-        .start_effect(now, session, handle, 1, false, false)
+        .start_effect(now, session, handle, 1, StartFlags::empty())
         .unwrap();
     let force = coordinator.render(now).software_force;
     assert_ne!(force, 0);

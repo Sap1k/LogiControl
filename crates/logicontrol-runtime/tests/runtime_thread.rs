@@ -9,6 +9,7 @@ use logicontrol_common::Micros;
 use logicontrol_engine::Coordinator;
 use logicontrol_hid::HidError;
 use logicontrol_hid::testing::GateMode;
+use logicontrol_protocol::ipc::StartFlags;
 use logicontrol_protocol::{EffectPlaybackState, FirmwareSlot, FirmwareSlotOperation, WheelModel};
 use logicontrol_runtime::testing::RecordingSink;
 use logicontrol_runtime::{
@@ -35,7 +36,7 @@ fn runtime_sustains_five_hundred_hertz_and_acknowledges_commands_immediately() {
         .unwrap();
     runtime
         .invoke(
-            move |c, now| c.start_effect(now, session, handle, 1, false, true),
+            move |c, now| c.start_effect(now, session, handle, 1, StartFlags::RESTART),
             LONG,
         )
         .unwrap()
@@ -364,6 +365,10 @@ fn mixer_panic_takes_the_fault_path() {
     pump.flush(LONG).unwrap();
     assert_eq!(wheel.writes().last().unwrap()[0], 0xF3);
     assert!(!runtime.is_running());
+    assert_eq!(
+        runtime.fault_reason().as_deref(),
+        Some("scripted mixer panic")
+    );
     let started = Instant::now();
     assert!(matches!(
         runtime.invoke(|_, _| (), LONG),
@@ -611,9 +616,7 @@ fn session_loss_and_device_removal_publish_stop_all() {
         .unwrap();
     pump.flush(LONG).unwrap();
     let before = wheel.writes().len();
-    runtime
-        .invoke(|c, now| c.device_removed(now), LONG)
-        .unwrap();
+    runtime.invoke(|c, _| c.device_removed(), LONG).unwrap();
     pump.flush(LONG).unwrap();
     assert_eq!(wheel.writes()[before][0], 0xF3);
     runtime.shutdown();

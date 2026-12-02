@@ -17,6 +17,7 @@ mod common;
 use common::*;
 use logicontrol_common::{Micros, SessionId};
 use logicontrol_engine::{Coordinator, MAXIMUM_RAW_STEERING_POSITION};
+use logicontrol_protocol::ipc::StartFlags;
 use logicontrol_protocol::{
     EffectCommon, EffectDefinition, EffectParameters, EffectUpdateMask, ForceTestDirection,
     RuntimeSettings, WheelModel,
@@ -53,7 +54,7 @@ fn force_test_left_is_above_centre_and_right_below() {
         runtime
             .invoke(
                 move |c, now| {
-                    c.set_device_ready(now, true);
+                    c.set_device_ready(true);
                     c.set_force_test(now, SessionId::new(7).unwrap(), direction)
                 },
                 LONG,
@@ -93,9 +94,9 @@ fn a_games_constant_force_with_positive_direction_is_below_centre() {
                         parameters: EffectParameters::Constant { magnitude: 3_000 },
                     };
                     let handle = c
-                        .upsert_effect(now, session, 0, EffectUpdateMask::ALL, &definition, false)
+                        .upsert_effect(now, session, 0, EffectUpdateMask::ALL, &definition)
                         .unwrap();
-                    c.start_effect(now, session, handle, 1, false, true)
+                    c.start_effect(now, session, handle, 1, StartFlags::RESTART)
                 },
                 LONG,
             )
@@ -121,16 +122,13 @@ fn the_soft_stop_pushes_back_towards_centre_and_releases_to_0x80() {
         let pump = wheel.pump();
         let mut coordinator = Coordinator::default();
         coordinator
-            .set_runtime_settings(
-                Micros::ZERO,
-                RuntimeSettings {
-                    range_degrees: 540,
-                    boundary_force: 3_000,
-                    ..RuntimeSettings::DEFAULT
-                },
-            )
+            .set_runtime_settings(RuntimeSettings {
+                range_degrees: 540,
+                boundary_force: 3_000,
+                ..RuntimeSettings::DEFAULT
+            })
             .unwrap();
-        coordinator.set_range_lock_enabled(Micros::ZERO, true);
+        coordinator.set_range_lock_enabled(true);
         let (runtime, timer) = start_manual(coordinator);
         let sink: Arc<dyn OutputSink> = pump.clone();
         runtime.attach_output(sink, wheel.protocol, LONG).unwrap();

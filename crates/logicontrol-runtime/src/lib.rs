@@ -9,8 +9,9 @@
 //!   touch the mixer only through [`RuntimeHandle::invoke`].
 //! - [`OutputSink`]: what the runtime publishes to; [`HidOutputPump`] is the
 //!   production sink over a [`logicontrol_hid::HidTransport`].
-//! - [`QpcClock`], [`Win32TickTimer`]: production time sources; tests use
-//!   `ManualClock` and [`ManualTimer`].
+//! - [`Win32TickTimer`]: the production tick timer, over
+//!   `logicontrol_common::MonotonicClock`; tests use `ManualClock` and
+//!   [`ManualTimer`].
 //!
 //! # Protocol for the device and service layers
 //!
@@ -20,7 +21,7 @@
 //! on the pump; publish the final autocenter barrier with
 //! [`HidOutputPump::publish_barrier_and_wait`] if the wheel must be confirmed ready.
 //!
-//! Detach: `invoke(|c, now| c.device_removed(now))`, then
+//! Detach: `invoke(|c, _| c.device_removed())`, then
 //! [`RuntimeHandle::detach_output`], then wait for the returned StopAll ticket
 //! and drop the pump.
 //!
@@ -36,7 +37,6 @@
 //! [`RuntimeError::Faulted`]; the device layer still owns its pump and should
 //! drop it (which writes a final StopAll).
 
-mod clock;
 mod core;
 mod driver;
 mod events;
@@ -45,10 +45,10 @@ mod pump;
 mod sink;
 mod steering;
 pub mod telemetry;
+#[cfg(feature = "testing")]
 pub mod testing;
 mod timer;
 
-pub use crate::clock::{ClockUnavailable, QpcClock, ScaleError, scale_timestamp_to_micros};
 pub use crate::core::{
     AttachError, CORE_EVENT_CAPACITY, Command, Completion, DEADLINE_GUARD, DetachedOutput,
     FREQUENCY_HZ, PERIOD, RuntimeCore, StepKind, StepReport,
@@ -70,4 +70,6 @@ pub use crate::sink::{
 };
 pub use crate::steering::{STEERING_WAKE_INTERVAL, SteeringInput};
 pub use crate::telemetry::{OutputTelemetry, RuntimeTelemetry};
-pub use crate::timer::{ManualTimer, ManualTimerControl, TickTimer, TimerWaker, WaitOutcome};
+#[cfg(feature = "testing")]
+pub use crate::testing::{ManualTimer, ManualTimerControl};
+pub use crate::timer::{TickTimer, TimerWaker, WaitOutcome};

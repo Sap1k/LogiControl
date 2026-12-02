@@ -26,7 +26,7 @@ use crate::sink::{
     is_slot_zero_reset,
 };
 use crate::telemetry::{OutputTelemetry, OutputTelemetryRecorder};
-use logicontrol_common::{Clock, Micros};
+use logicontrol_common::{Clock, Micros, ignore_poison, lock, panic_text};
 use logicontrol_engine::ConditionSlotChange;
 use logicontrol_hid::report::{MIN_COMMAND_REPORT_LEN, check_report_length, format_command};
 use logicontrol_hid::{HidError, HidTransport};
@@ -37,7 +37,7 @@ use std::collections::VecDeque;
 use std::fmt;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Condvar, Mutex, MutexGuard};
+use std::sync::{Arc, Condvar, Mutex};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
@@ -138,8 +138,45 @@ struct Pending {
     force_reset_version: Option<u64>,
 }
 
-#[derive(Default)]
+/// Where the pump is in its life. Publications are accepted only while
+/// [`Running`](Self::Running); every later state refuses them.
+#[derive(Debug)]
+enum Lifecycle {
+    /// Accepting publications; the writer works through them.
+    Running,
+    /// A barrier did not fit in the ordered FIFO. The writer turns this into a
+    /// [`OutputFaultReason::QueueOverflow`] fault unless shutdown wins first.
+    Overflowed,
+    /// [`HidOutputPump::shutdown`] was requested: the writer stops, writes a
+    /// final StopAll and drops the transport.
+    ShuttingDown,
+    /// Fault handling has begun (StopAll attempt, transport drop) but is not
+    /// yet observable as a fault: flushes keep waiting, nothing reports done.
+    Faulting,
+    /// The writer exited after a shutdown; the transport is dropped.
+    Finished,
+    /// The pump faulted; the StopAll was attempted and the transport dropped.
+    /// Entered in the same critical section that sets `PumpShared::faulted`.
+    Faulted {
+        fault: OutputFault,
+        /// The fault waker (if any) has returned: fault handling is complete.
+        handled: bool,
+    },
+}
+
+impl Lifecycle {
+    /// The writer has exited and nothing more will be written.
+    fn is_terminal(&self) -> bool {
+        matches!(self, Self::Finished | Self::Faulted { .. })
+    }
+
+    fn is_faulted(&self) -> bool {
+        matches!(self, Self::Faulted { .. })
+    }
+}
+
 struct PumpState {
+    lifecycle: Lifecycle,
     queue: VecDeque<Pending>,
     issued_ticket: u64,
     written_ticket: u64,
@@ -148,28 +185,16 @@ struct PumpState {
     desired_version: u64,
     submitted_version: u64,
     in_flight: bool,
-    /// False once shut down or faulted: publications are ignored.
-    accepting: bool,
-    shutdown: bool,
-    overflow: bool,
-    /// Fault handling has begun (StopAll attempt, transport drop) but is not
-    /// yet observable as a fault: flushes keep waiting, nothing reports done.
-    faulting: bool,
-    /// Set together with `fault`, `finished` and `PumpShared::faulted` in one
-    /// critical section, after the transport has been dropped.
-    faulted: bool,
-    /// The fault waker (if any) has returned: fault handling is complete.
-    fault_handled: bool,
-    finished: bool,
-    fault: Option<OutputFault>,
 }
 
 impl PumpState {
     /// True while anything published has not been written (or discarded) yet,
-    /// or fault handling is still in progress.
+    /// or fault handling has begun.
     fn busy(&self) -> bool {
-        self.faulting
-            || !self.queue.is_empty()
+        matches!(
+            self.lifecycle,
+            Lifecycle::Faulting | Lifecycle::Faulted { .. }
+        ) || !self.queue.is_empty()
             || self.in_flight
             || self.submitted_version != self.desired_version
     }
@@ -187,16 +212,12 @@ struct PumpShared {
     work: Condvar,
     /// Barrier waiters, flushers and `stop` wait here.
     progress: Condvar,
-    /// Lock-free mirror of `PumpState::faulted` for [`OutputSink::is_faulted`];
+    /// Lock-free mirror of [`Lifecycle::Faulted`] for [`OutputSink::is_faulted`];
     /// only ever stored while `state` is locked, before waiters are notified.
     faulted: AtomicBool,
     waker: Mutex<Option<FaultWaker>>,
     canceller: Box<dyn Fn() + Send + Sync>,
     telemetry: OutputTelemetryRecorder,
-}
-
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(|e| e.into_inner())
 }
 
 /// The coalescing HID output pump. See the module documentation.
@@ -265,9 +286,15 @@ impl HidOutputPump {
             capacity,
             clock: options.clock,
             state: Mutex::new(PumpState {
+                lifecycle: Lifecycle::Running,
                 queue: VecDeque::with_capacity(capacity),
-                accepting: true,
-                ..PumpState::default()
+                issued_ticket: 0,
+                written_ticket: 0,
+                desired_force: 0,
+                desired_published_at: Micros::ZERO,
+                desired_version: 0,
+                submitted_version: 0,
+                in_flight: false,
             }),
             work: Condvar::new(),
             progress: Condvar::new(),
@@ -312,7 +339,10 @@ impl HidOutputPump {
 
     /// The fault, once the pump has faulted.
     pub fn fault(&self) -> Option<OutputFault> {
-        lock(&self.shared.state).fault.clone()
+        match &lock(&self.shared.state).lifecycle {
+            Lifecycle::Faulted { fault, .. } => Some(fault.clone()),
+            _ => None,
+        }
     }
 
     /// Waits up to `timeout` for the pump to fault and fault handling to
@@ -321,12 +351,12 @@ impl HidOutputPump {
     /// any) has returned. This is the last fault signal the pump gives.
     pub fn wait_faulted(&self, timeout: Duration) -> bool {
         let state = lock(&self.shared.state);
-        let (state, _) = self
-            .shared
-            .progress
-            .wait_timeout_while(state, timeout, |s| !s.fault_handled)
-            .unwrap_or_else(|e| e.into_inner());
-        state.fault_handled
+        let (state, _) = ignore_poison(self.shared.progress.wait_timeout_while(
+            state,
+            timeout,
+            |s| !fault_handled(s),
+        ));
+        fault_handled(&state)
     }
 
     /// Publishes `command` as a barrier and waits until it is written.
@@ -343,15 +373,15 @@ impl HidOutputPump {
     /// force) has been written or discarded, the pump faults, or `timeout`.
     pub fn flush(&self, timeout: Duration) -> Result<(), FlushError> {
         let state = lock(&self.shared.state);
-        let (state, _) = self
-            .shared
-            .progress
-            .wait_timeout_while(state, timeout, |s| !s.faulted && !s.finished && s.busy())
-            .unwrap_or_else(|e| e.into_inner());
-        if state.faulted {
+        let (state, _) = ignore_poison(self.shared.progress.wait_timeout_while(
+            state,
+            timeout,
+            |s| !s.lifecycle.is_terminal() && s.busy(),
+        ));
+        if state.lifecycle.is_faulted() {
             Err(FlushError::Faulted)
         } else if state.busy() {
-            if state.finished {
+            if state.lifecycle.is_terminal() {
                 Err(FlushError::Closed)
             } else {
                 Err(FlushError::Timeout)
@@ -374,19 +404,20 @@ impl HidOutputPump {
     pub fn shutdown(&self) {
         {
             let mut state = lock(&self.shared.state);
-            state.shutdown = true;
-            state.accepting = false;
+            if matches!(state.lifecycle, Lifecycle::Running | Lifecycle::Overflowed) {
+                state.lifecycle = Lifecycle::ShuttingDown;
+            }
             self.shared.work.notify_all();
         }
         let grace = self.shared.write_timeout * 2 + Duration::from_millis(100);
         let finished = {
             let state = lock(&self.shared.state);
-            let (state, _) = self
-                .shared
-                .progress
-                .wait_timeout_while(state, grace, |s| !s.finished)
-                .unwrap_or_else(|e| e.into_inner());
-            state.finished
+            let (state, _) = ignore_poison(self.shared.progress.wait_timeout_while(
+                state,
+                grace,
+                |s| !s.lifecycle.is_terminal(),
+            ));
+            state.lifecycle.is_terminal()
         };
         if !finished {
             (self.shared.canceller)();
@@ -422,7 +453,7 @@ impl OutputSink for HidOutputPump {
         let shared = &self.shared;
         let now = shared.clock.now();
         let mut state = lock(&shared.state);
-        if !state.accepting {
+        if !matches!(state.lifecycle, Lifecycle::Running) {
             return;
         }
         state.desired_force = force.clamp(-MAX_FORCE, MAX_FORCE);
@@ -447,17 +478,17 @@ impl OutputSink for HidOutputPump {
         let mut state = lock(&shared.state);
         state.issued_ticket += 1;
         let ticket = state.issued_ticket;
-        if !state.accepting {
+        if !matches!(state.lifecycle, Lifecycle::Running) {
             // Never written; waiters see the fault or the shutdown.
             return BarrierTicket(ticket);
         }
         if state.queue.len() >= shared.capacity {
-            state.accepting = false;
-            state.overflow = true;
+            state.lifecycle = Lifecycle::Overflowed;
             shared.work.notify_one();
             return BarrierTicket(ticket);
         }
-        let force_reset_version = is_slot_zero_reset(&command).then_some(state.desired_version);
+        let force_reset_version =
+            is_slot_zero_reset(&shared.protocol, &command).then_some(state.desired_version);
         state.queue.push_back(Pending {
             command,
             published_at: now,
@@ -473,18 +504,16 @@ impl OutputSink for HidOutputPump {
 
     fn wait_for_barrier(&self, ticket: BarrierTicket, timeout: Duration) -> Result<(), FlushError> {
         let state = lock(&self.shared.state);
-        let (state, _) = self
-            .shared
-            .progress
-            .wait_timeout_while(state, timeout, |s| {
-                s.written_ticket < ticket.0 && !s.faulted && !s.finished
-            })
-            .unwrap_or_else(|e| e.into_inner());
+        let (state, _) = ignore_poison(self.shared.progress.wait_timeout_while(
+            state,
+            timeout,
+            |s| s.written_ticket < ticket.0 && !s.lifecycle.is_terminal(),
+        ));
         if state.written_ticket >= ticket.0 {
             Ok(())
-        } else if state.faulted {
+        } else if state.lifecycle.is_faulted() {
             Err(FlushError::Faulted)
-        } else if state.finished {
+        } else if state.lifecycle.is_terminal() {
             Err(FlushError::Closed)
         } else {
             Err(FlushError::Timeout)
@@ -514,16 +543,6 @@ impl OutputSink for HidOutputPump {
     }
 }
 
-fn panic_text(payload: &(dyn std::any::Any + Send)) -> String {
-    if let Some(text) = payload.downcast_ref::<&str>() {
-        (*text).to_owned()
-    } else if let Some(text) = payload.downcast_ref::<String>() {
-        text.clone()
-    } else {
-        "non-string panic payload".to_owned()
-    }
-}
-
 fn writer_main(
     shared: &PumpShared,
     mut transport: Option<Box<dyn HidTransport>>,
@@ -535,11 +554,7 @@ fn writer_main(
     let outcome = catch_unwind(AssertUnwindSafe(|| writer_loop(shared, &mut transport)));
     match outcome {
         Ok(Exit::Shutdown) => {
-            {
-                let mut state = lock(&shared.state);
-                state.accepting = false;
-                state.queue.clear();
-            }
+            lock(&shared.state).queue.clear();
             // Final StopAll: nothing the runtime published may outlive the pump.
             let _ = catch_unwind(AssertUnwindSafe(|| {
                 write(
@@ -551,7 +566,7 @@ fn writer_main(
             }));
             drop(transport);
             let mut state = lock(&shared.state);
-            state.finished = true;
+            state.lifecycle = Lifecycle::Finished;
             state.in_flight = false;
             shared.progress.notify_all();
         }
@@ -575,11 +590,7 @@ fn fault(
     mut transport: Option<Box<dyn HidTransport>>,
     reason: OutputFaultReason,
 ) {
-    {
-        let mut state = lock(&shared.state);
-        state.accepting = false;
-        state.faulting = true;
-    }
+    lock(&shared.state).lifecycle = Lifecycle::Faulting;
     shared.telemetry.record_failure();
     let stop_all_written = catch_unwind(AssertUnwindSafe(|| {
         write(
@@ -598,12 +609,13 @@ fn fault(
         state.desired_force = 0;
         state.submitted_version = state.desired_version;
         state.in_flight = false;
-        state.fault = Some(OutputFault {
-            reason,
-            stop_all_written,
-        });
-        state.faulted = true;
-        state.finished = true;
+        state.lifecycle = Lifecycle::Faulted {
+            fault: OutputFault {
+                reason,
+                stop_all_written,
+            },
+            handled: false,
+        };
         shared.faulted.store(true, Ordering::SeqCst);
         shared.progress.notify_all();
     }
@@ -613,8 +625,15 @@ fn fault(
         let _ = catch_unwind(AssertUnwindSafe(|| waker()));
     }
     let mut state = lock(&shared.state);
-    state.fault_handled = true;
+    if let Lifecycle::Faulted { handled, .. } = &mut state.lifecycle {
+        *handled = true;
+    }
     shared.progress.notify_all();
+}
+
+/// The fault waker (if any) has returned after a fault: fault handling is complete.
+fn fault_handled(state: &PumpState) -> bool {
+    matches!(state.lifecycle, Lifecycle::Faulted { handled: true, .. })
 }
 
 fn writer_loop(shared: &PumpShared, transport: &mut Option<Box<dyn HidTransport>>) -> Exit {
@@ -623,12 +642,13 @@ fn writer_loop(shared: &PumpShared, transport: &mut Option<Box<dyn HidTransport>
         let work = {
             let mut state = lock(&shared.state);
             loop {
-                if state.shutdown {
-                    return Exit::Shutdown;
-                }
-                if state.overflow {
-                    state.faulting = true;
-                    return Exit::Fault(OutputFaultReason::QueueOverflow);
+                match state.lifecycle {
+                    Lifecycle::ShuttingDown => return Exit::Shutdown,
+                    Lifecycle::Overflowed => {
+                        state.lifecycle = Lifecycle::Faulting;
+                        return Exit::Fault(OutputFaultReason::QueueOverflow);
+                    }
+                    _ => {}
                 }
                 if let Some(pending) = state.queue.pop_front() {
                     state.in_flight = true;
@@ -642,7 +662,7 @@ fn writer_loop(shared: &PumpShared, transport: &mut Option<Box<dyn HidTransport>
                         published_at: state.desired_published_at,
                     };
                 }
-                state = shared.work.wait(state).unwrap_or_else(|e| e.into_inner());
+                state = ignore_poison(shared.work.wait(state));
             }
         };
 
@@ -675,13 +695,13 @@ fn writer_loop(shared: &PumpShared, transport: &mut Option<Box<dyn HidTransport>
         let mut state = lock(&shared.state);
         state.in_flight = false;
         if let Err(error) = result {
-            if state.shutdown {
+            if matches!(state.lifecycle, Lifecycle::ShuttingDown) {
                 // A write cancelled by shutdown is not a device fault.
                 return Exit::Shutdown;
             }
             // In the critical section that clears `in_flight`, so a flush
             // never sees an idle pump between the failure and the fault.
-            state.faulting = true;
+            state.lifecycle = Lifecycle::Faulting;
             return Exit::Fault(OutputFaultReason::Write(error));
         }
         match work {
@@ -715,12 +735,12 @@ fn write(
     let submitted_at = shared.clock.now();
     shared
         .telemetry
-        .record_submission(submitted_at.0.saturating_sub(published_at.0).max(0));
+        .record_submission((submitted_at - published_at).as_micros().max(0));
     transport.write_output_report(&report, shared.write_timeout)?;
     let completed_at = shared.clock.now();
     shared.telemetry.record_completion(
-        completed_at.0.saturating_sub(published_at.0).max(0),
-        completed_at.0.saturating_sub(submitted_at.0).max(0),
+        (completed_at - published_at).as_micros().max(0),
+        (completed_at - submitted_at).as_micros().max(0),
     );
     Ok(())
 }

@@ -48,84 +48,25 @@
 //! can never overflow, and no operation is ever refused because of it. The
 //! legacy engine held 63 entries and threw when a 64th was added.
 
-use crate::api::{ConditionChangeKind, ConditionSlotChange, MixerSnapshot};
+mod waveform;
+
+use crate::api::{ConditionChange, ConditionSlotChange, MixerSnapshot};
 use crate::condition_queue::ConditionQueue;
-use crate::sine_table::{SINE_TABLE, SINE_TABLE_BITS};
+use crate::range_lock::{MAXIMUM_RAW_STEERING_POSITION, RangeLockState};
+use crate::timeline::WrappingMicros;
 use logicontrol_common::Micros;
-use logicontrol_protocol::ipc::ResultCode;
+use logicontrol_protocol::ipc::{ResultCode, StartFlags};
 use logicontrol_protocol::validate::{
     MAXIMUM_EFFECTS_PER_SESSION, validate_effect, validate_runtime_settings,
 };
 use logicontrol_protocol::{
     ConditionKind, ConditionParameters, EffectCommon, EffectDefinition, EffectParameters,
-    EffectPlaybackState, RuntimeSettings, Waveform,
+    EffectPlaybackState, RuntimeSettings,
 };
-
-/// Lowest raw steering position (on the `0..=16_383` axis) that engages the left range lock.
-pub const RANGE_LOCK_ENGAGE_LOW: i32 = 256;
-/// Raw position at or above which an engaged left range lock releases.
-pub const RANGE_LOCK_RELEASE_LOW: i32 = 1_024;
-/// Raw position at or above which the right range lock engages.
-pub const RANGE_LOCK_ENGAGE_HIGH: i32 = 16_127;
-/// Raw position at or below which an engaged right range lock releases.
-pub const RANGE_LOCK_RELEASE_HIGH: i32 = 15_359;
-/// Largest raw steering position.
-pub const MAXIMUM_RAW_STEERING_POSITION: i32 = 16_383;
+use waveform::{envelope_level, evaluate_custom, evaluate_periodic, evaluate_ramp, scale};
 
 /// Number of firmware condition slots (wire slots 1..=3).
 pub const CONDITION_SLOT_COUNT: usize = 3;
-
-/// `v * g / 10_000` in 64-bit arithmetic, truncating toward zero (legacy `Scale`).
-#[inline]
-pub(crate) fn scale(value: i64, gain: i32) -> i64 {
-    value.wrapping_mul(i64::from(gain)) / 10_000
-}
-
-/// Range-lock state machine shared by the engine and the coordinator.
-///
-/// Returns the new state (`-1`, `0` or `1`).
-pub(crate) fn next_range_lock_state(state: i32, range_degrees: i32, raw_position: i32) -> i32 {
-    if range_degrees >= 900 {
-        return 0;
-    }
-
-    if state == 0 {
-        if raw_position <= RANGE_LOCK_ENGAGE_LOW {
-            -1
-        } else if raw_position >= RANGE_LOCK_ENGAGE_HIGH {
-            1
-        } else {
-            0
-        }
-    } else if state < 0 && raw_position >= RANGE_LOCK_RELEASE_LOW
-        || state > 0 && raw_position <= RANGE_LOCK_RELEASE_HIGH
-    {
-        0
-    } else {
-        state
-    }
-}
-
-/// The range-lock end-stop force for `state` (`-1`, `0` or `1`, see
-/// [`next_range_lock_state`]), shared by the engine and the coordinator.
-/// `None` while released.
-///
-/// The force always pushes the wheel back towards centre. The steering axis
-/// increases to the right and a positive force turns the wheel to the right,
-/// so the low raw end (state `-1`, wheel turned fully left) produces
-/// `+boundary_force` and the high raw end (state `1`) produces
-/// `-boundary_force`, clamped to ±10 000. The legacy code had the opposite
-/// sign, which only opposed rotation under its reversed constant-force
-/// encoding (hardware observation, 2026-11-29).
-pub(crate) fn range_lock_boundary_force(state: i32, boundary_force: i32) -> Option<i32> {
-    (state != 0).then(|| {
-        state
-            .signum()
-            .saturating_neg()
-            .saturating_mul(boundary_force)
-            .clamp(-10_000, 10_000)
-    })
-}
 
 /// The one rule for what a session's mix sends to the wheel, shared by the
 /// engine and the coordinator.
@@ -167,7 +108,7 @@ enum Playback {
     Completed,
     Active {
         /// Start time on the effect timeline (start delay included).
-        start: i64,
+        start: Micros,
         /// At least 1.
         iterations: u32,
         phase: Phase,
@@ -219,14 +160,14 @@ pub struct EffectEngine {
     settings: RuntimeSettings,
     game_gain: i32,
     /// Real time at which playback was paused, while paused.
-    paused_at: Option<i64>,
+    paused_at: Option<Micros>,
     /// Total paused time: effect time is `now - time_offset` (wrapping).
-    time_offset: i64,
+    time_offset: Micros,
     actuators_enabled: bool,
     unclamped_peak: i64,
     clipped_ticks: u64,
     rendered_ticks: u64,
-    range_lock_state: i32,
+    range_lock: RangeLockState,
     stop_all_barrier_pending: bool,
 }
 
@@ -239,13 +180,6 @@ impl Default for EffectEngine {
 impl EffectEngine {
     /// Effect slots per session.
     pub const EFFECT_CAPACITY: usize = MAXIMUM_EFFECTS_PER_SESSION;
-    /// Retained for API compatibility; no longer used. The condition queue
-    /// coalesces per slot, holds at most six changes and never refuses an
-    /// operation.
-    pub const CONDITION_QUEUE_ADMISSION_LIMIT: usize = 63;
-    /// Retained for API compatibility; no longer used (see
-    /// [`Self::CONDITION_QUEUE_ADMISSION_LIMIT`]).
-    pub const CONDITION_QUEUE_RESERVE: usize = 17;
 
     /// Creates an engine with default runtime settings, game gain 10 000,
     /// actuators enabled and not paused.
@@ -258,12 +192,12 @@ impl EffectEngine {
             settings: RuntimeSettings::DEFAULT,
             game_gain: 10_000,
             paused_at: None,
-            time_offset: 0,
+            time_offset: Micros::ZERO,
             actuators_enabled: true,
             unclamped_peak: 0,
             clipped_ticks: 0,
             rendered_ticks: 0,
-            range_lock_state: 0,
+            range_lock: RangeLockState::Released,
             stop_all_barrier_pending: false,
         }
     }
@@ -316,21 +250,12 @@ impl EffectEngine {
 
     /// Creates (`handle == 0`) or replaces an effect. Returns the effect's handle.
     ///
-    /// With `validate_only` the definition is only validated and `handle` is
-    /// returned unchanged. Replacing a started firmware condition queues an
-    /// Update. Errors: `InvalidArgument` (invalid definition, or a replacement
-    /// of a different kind: a DirectInput effect's type is fixed for its
-    /// lifetime), `DeviceFull` (16 effects exist), `NotFound` (stale handle).
-    pub fn upsert(
-        &mut self,
-        handle: u32,
-        definition: EffectDefinition,
-        validate_only: bool,
-    ) -> Result<u32, ResultCode> {
+    /// Replacing a started firmware condition queues an Update. Errors:
+    /// `InvalidArgument` (invalid definition, or a replacement of a different
+    /// kind: a DirectInput effect's type is fixed for its lifetime),
+    /// `DeviceFull` (16 effects exist), `NotFound` (stale handle).
+    pub fn upsert(&mut self, handle: u32, definition: EffectDefinition) -> Result<u32, ResultCode> {
         self.validate(&definition)?;
-        if validate_only {
-            return Ok(handle);
-        }
 
         if handle == 0 {
             let free = self
@@ -356,7 +281,7 @@ impl EffectEngine {
 
         entry.definition = definition;
         if entry.condition.is_some_and(|binding| binding.running) {
-            self.queue_condition(index, ConditionChangeKind::Update);
+            self.queue_condition(index, ConditionChange::Update);
         }
 
         Ok(handle)
@@ -364,24 +289,25 @@ impl EffectEngine {
 
     /// Starts (or restarts) an effect at `now`.
     ///
-    /// `iterations == 0` is treated as 1 (legacy engine behaviour). With
-    /// `restart == false` an effect that is already delayed, playing or paused
-    /// is left alone. With `solo` every effect is stopped first (and a StopAll
-    /// barrier requested). While paused the effect is queued to start when
-    /// playback continues: its clock and start delay begin then.
-    /// Errors (nothing changed): `NotFound`, `DeviceFull` (no free condition
-    /// slot), `InternalError` (start time overflow).
+    /// `iterations == 0` is treated as 1 (legacy engine behaviour). Without
+    /// [`StartFlags::RESTART`] an effect that is already delayed, playing or
+    /// paused is left alone. With [`StartFlags::SOLO`] every effect is stopped
+    /// first (and a StopAll barrier requested). Other flag bits are ignored.
+    /// While paused the effect is queued to start when playback continues:
+    /// its clock and start delay begin then. Errors (nothing changed):
+    /// `NotFound`, `DeviceFull` (no free condition slot), `InternalError`
+    /// (start time overflow).
     pub fn start(
         &mut self,
         now: Micros,
         handle: u32,
         iterations: u32,
-        solo: bool,
-        restart: bool,
+        flags: StartFlags,
     ) -> Result<(), ResultCode> {
+        let solo = flags.contains(StartFlags::SOLO);
         let index = self.find_entry(handle).ok_or(ResultCode::NotFound)?;
         let entry = self.entries[index].as_ref().ok_or(ResultCode::NotFound)?;
-        if !restart && entry.playback.is_active() {
+        if !flags.contains(StartFlags::RESTART) && entry.playback.is_active() {
             return Ok(());
         }
 
@@ -389,7 +315,7 @@ impl EffectEngine {
         // Legacy: `checked(now + StartDelayMicroseconds)` threw OverflowException.
         let start = self
             .effect_time(now)
-            .checked_add(i64::from(start_delay))
+            .checked_add(Micros(i64::from(start_delay)))
             .ok_or(ResultCode::InternalError)?;
         let needs_slot = entry.is_condition() && (solo || entry.condition.is_none());
         if needs_slot && !solo && self.free_condition_slot().is_none() {
@@ -427,14 +353,14 @@ impl EffectEngine {
         Ok(())
     }
 
-    /// Stops an effect and releases its condition slot. Never refused.
+    /// Stops an effect and releases its condition slot. Error: `NotFound`.
     pub fn stop(&mut self, handle: u32) -> Result<(), ResultCode> {
         let index = self.find_entry(handle).ok_or(ResultCode::NotFound)?;
         self.finish_entry(index, Playback::Stopped);
         Ok(())
     }
 
-    /// Stops and removes an effect. Never refused.
+    /// Stops and removes an effect. Error: `NotFound`.
     pub fn destroy(&mut self, handle: u32) -> Result<(), ResultCode> {
         let index = self.find_entry(handle).ok_or(ResultCode::NotFound)?;
         self.finish_entry(index, Playback::Stopped);
@@ -465,32 +391,28 @@ impl EffectEngine {
             return;
         }
 
-        self.paused_at = Some(now.as_micros());
+        self.paused_at = Some(now);
         self.sync_all_conditions();
     }
 
     /// Continues after [`Self::pause`]; effect time resumes where it stopped,
     /// and effects started during the pause begin now. Never refused.
-    pub fn continue_playback(&mut self, now: Micros) -> Result<(), ResultCode> {
+    pub fn continue_playback(&mut self, now: Micros) {
         let Some(paused_at) = self.paused_at.take() else {
-            return Ok(());
+            return;
         };
 
-        self.time_offset = self
-            .time_offset
-            .wrapping_add(now.as_micros().wrapping_sub(paused_at));
+        self.time_offset = self.time_offset.wrapping_add(now.wrapping_sub(paused_at));
         self.sync_all_conditions();
-        Ok(())
     }
 
     /// Enables or disables the actuators, stopping or restarting firmware
     /// conditions accordingly. Never refused.
-    pub fn set_actuators_enabled(&mut self, enabled: bool) -> Result<(), ResultCode> {
+    pub fn set_actuators_enabled(&mut self, enabled: bool) {
         if self.actuators_enabled != enabled {
             self.actuators_enabled = enabled;
             self.sync_all_conditions();
         }
-        Ok(())
     }
 
     /// Sets the game's device gain (`0..=10_000`, else `InvalidArgument`) and
@@ -518,7 +440,7 @@ impl EffectEngine {
     pub(crate) fn apply_runtime_settings(&mut self, settings: RuntimeSettings) {
         self.settings = settings;
         if settings.range_degrees >= 900 {
-            self.range_lock_state = 0;
+            self.range_lock = RangeLockState::Released;
         }
 
         self.refresh_running_conditions();
@@ -531,11 +453,9 @@ impl EffectEngine {
             return Err(ResultCode::InvalidArgument);
         }
 
-        self.range_lock_state = next_range_lock_state(
-            self.range_lock_state,
-            self.settings.range_degrees,
-            raw_position,
-        );
+        self.range_lock = self
+            .range_lock
+            .next(self.settings.range_degrees, raw_position);
         Ok(())
     }
 
@@ -569,7 +489,7 @@ impl EffectEngine {
     /// returns the output force (see `compose_output`). Never allocates.
     pub fn render(&mut self, now: Micros) -> MixerSnapshot {
         let paused = self.is_paused();
-        let timestamp = self.paused_at.unwrap_or(now.as_micros());
+        let timestamp = self.paused_at.unwrap_or(now);
         let effect_now = self.effect_time(now);
         let mut mixed: i64 = 0;
         let mut active: u32 = 0;
@@ -603,7 +523,7 @@ impl EffectEngine {
                 self.sync_condition(index);
             }
 
-            let elapsed = effect_now.wrapping_sub(start);
+            let elapsed = effect_now.wrapping_sub(start).as_micros();
             let Some(entry) = self.entries[index].as_ref() else {
                 continue;
             };
@@ -644,7 +564,7 @@ impl EffectEngine {
         );
 
         MixerSnapshot {
-            timestamp: Micros(timestamp),
+            timestamp,
             software_force: output,
             active_effect_count: active,
             condition_slot_mask: condition_mask,
@@ -670,10 +590,9 @@ impl EffectEngine {
         self.condition_queue.move_into(target);
     }
 
-    /// The engine's own range-lock boundary force, while engaged (see
-    /// [`range_lock_boundary_force`]).
+    /// The engine's own range-lock boundary force, while engaged.
     fn boundary_force(&self) -> Option<i32> {
-        range_lock_boundary_force(self.range_lock_state, self.settings.boundary_force)
+        self.range_lock.boundary_force(self.settings.boundary_force)
     }
 
     /// True while rendering can produce output: an active effect, or an
@@ -684,10 +603,8 @@ impl EffectEngine {
     }
 
     /// Current time on the effect timeline (frozen while paused).
-    fn effect_time(&self, now: Micros) -> i64 {
-        self.paused_at
-            .unwrap_or(now.as_micros())
-            .wrapping_sub(self.time_offset)
+    fn effect_time(&self, now: Micros) -> Micros {
+        self.paused_at.unwrap_or(now).wrapping_sub(self.time_offset)
     }
 
     fn evaluate_software(&self, definition: &EffectDefinition, elapsed: i64) -> i64 {
@@ -771,12 +688,11 @@ impl EffectEngine {
             return;
         }
 
-        let kind = if should_run {
-            ConditionChangeKind::Start
+        if should_run {
+            self.queue_condition(index, ConditionChange::Start);
         } else {
-            ConditionChangeKind::Stop
-        };
-        self.queue_condition(index, kind);
+            self.queue_condition_stop(index);
+        }
         if let Some(binding) = self.entries[index]
             .as_mut()
             .and_then(|entry| entry.condition.as_mut())
@@ -799,33 +715,44 @@ impl EffectEngine {
                 .and_then(|entry| entry.condition)
                 .is_some_and(|binding| binding.running);
             if running {
-                self.queue_condition(index, ConditionChangeKind::Update);
+                self.queue_condition(index, ConditionChange::Update);
             }
         }
     }
 
-    /// Queues a change for the condition slot bound to `index`.
-    fn queue_condition(&mut self, index: usize, kind: ConditionChangeKind) {
+    /// Queues a Start or Update (`make`) with the effect's current scaled
+    /// parameters for the condition slot bound to `index`.
+    fn queue_condition(&mut self, index: usize, make: fn(ConditionParameters) -> ConditionChange) {
+        let Some(entry) = self.entries[index].as_ref() else {
+            return;
+        };
+        // Only condition effects are ever bound to a slot.
+        let (Some(binding), EffectParameters::Condition(condition)) =
+            (entry.condition, &entry.definition.parameters)
+        else {
+            return;
+        };
+        let change = make(self.prepare_condition(&entry.definition.common, condition));
+        self.condition_queue.push(ConditionSlotChange {
+            change,
+            slot: binding.slot,
+            handle: entry.handle,
+        });
+    }
+
+    /// Queues a Stop for the condition slot bound to `index`.
+    fn queue_condition_stop(&mut self, index: usize) {
         let Some(entry) = self.entries[index].as_ref() else {
             return;
         };
         let Some(binding) = entry.condition else {
             return;
         };
-        let parameters = match (&entry.definition.parameters, kind) {
-            (_, ConditionChangeKind::Stop) => None,
-            (EffectParameters::Condition(condition), _) => {
-                Some(self.prepare_condition(&entry.definition.common, condition))
-            }
-            _ => None,
-        };
-        let change = ConditionSlotChange {
-            change: kind,
+        self.condition_queue.push(ConditionSlotChange {
+            change: ConditionChange::Stop,
             slot: binding.slot,
             handle: entry.handle,
-            parameters,
-        };
-        self.condition_queue.push(change);
+        });
     }
 
     /// Scales condition parameters by the effect gain, game gain and master
@@ -836,7 +763,8 @@ impl EffectEngine {
     /// acts along the steering axis whatever direction the game supplies, so
     /// a negative direction must not flip the coefficient signs: that would
     /// turn a centring spring into one that pushes away from centre. The
-    /// first implementation did flip them; new-lg4ff, the reference for the
+    /// legacy implementation did flip them (deviation `CD` in
+    /// `tests/legacy_traces.rs`); new-lg4ff, the reference for the
     /// wheel protocol, does not use the direction for conditions at all.
     fn prepare_condition(
         &self,
@@ -900,8 +828,8 @@ impl EffectEngine {
     }
 }
 
-/// A standalone engine can drive the runtime directly (legacy `EffectEngine`
-/// implemented `IRuntimeMixer`). It never inhibits output and emits no events.
+/// A standalone engine can drive the runtime directly. It never inhibits
+/// output and emits no events.
 impl crate::api::Mixer for EffectEngine {
     fn render(&mut self, now: Micros) -> MixerSnapshot {
         EffectEngine::render(self, now)
@@ -915,7 +843,7 @@ impl crate::api::Mixer for EffectEngine {
         EffectEngine::take_stop_all_barrier(self)
     }
 
-    fn stop_all(&mut self, _now: Micros) {
+    fn stop_all(&mut self) {
         EffectEngine::stop_all(self);
     }
 
@@ -942,156 +870,9 @@ impl crate::api::Mixer for EffectEngine {
     fn observe_steering_position(&mut self, _now: Micros, raw_position: i32) {
         let _ = EffectEngine::observe_steering_position(self, raw_position);
     }
-}
 
-fn evaluate_ramp(common: &EffectCommon, start: i32, end: i32, local: i64) -> i64 {
-    let duration = common.duration_us;
-    if duration == 0 || duration == EffectCommon::INFINITE_DURATION {
-        return i64::from(start);
-    }
-
-    i64::from(start) + (i64::from(end) - i64::from(start)).wrapping_mul(local) / i64::from(duration)
-}
-
-fn evaluate_periodic(
-    waveform: Waveform,
-    magnitude: i32,
-    offset: i32,
-    phase_hundredths: u32,
-    period_us: u32,
-    local: i64,
-) -> i64 {
-    if period_us == 0 {
-        // Rejected by validation; guard against division by zero regardless.
-        return i64::from(offset);
-    }
-
-    let period = u64::from(period_us);
-    let mut phase = (u64::from(phase_hundredths % 36_000) << 32) / 36_000;
-    let cycle = (local as u64) % period;
-    phase = phase.wrapping_add((cycle << 32) / period);
-    let turn = phase as u32;
-    let unit: i64 = match waveform {
-        Waveform::Square => {
-            if turn < 0x8000_0000 {
-                32_767
-            } else {
-                -32_767
-            }
-        }
-        Waveform::Sine => i64::from(SINE_TABLE[(turn >> (32 - SINE_TABLE_BITS)) as usize]),
-        Waveform::Triangle => i64::from(triangle(turn)),
-        Waveform::SawtoothUp => i64::from(turn >> 16) * 65_534 / 65_535 - 32_767,
-        Waveform::SawtoothDown => 32_767 - i64::from(turn >> 16) * 65_534 / 65_535,
-    };
-    // The legacy code cast the sawtooth result to `int`; it always fits.
-    i64::from(offset) + i64::from(magnitude) * unit / 32_767
-}
-
-fn triangle(turn: u32) -> i32 {
-    let quadrant = turn >> 30;
-    let within = (turn >> 15) & 0x7FFF;
-    let ramp = (within * 32_767 / 0x8000) as i32;
-    match quadrant {
-        0 => 32_767 - ramp,
-        1 => -ramp,
-        2 => -32_767 + ramp,
-        _ => ramp,
-    }
-}
-
-fn evaluate_custom(common: &EffectCommon, samples: &[i32], local: i64) -> i64 {
-    if samples.is_empty() {
-        // Rejected by validation; guard against division by zero regardless.
-        return 0;
-    }
-
-    let count = samples.len() as u32;
-    let mut sample_period = common.sample_period_us;
-    if sample_period == 0 {
-        let duration = common.duration_us;
-        sample_period = if duration == 0 || duration == EffectCommon::INFINITE_DURATION {
-            1
-        } else {
-            (duration / count).max(1)
-        };
-    }
-
-    let index = ((local as u64) / u64::from(sample_period) % u64::from(count)) as usize;
-    samples.get(index).copied().map_or(0, i64::from)
-}
-
-fn envelope_level(common: &EffectCommon, local: i64) -> i32 {
-    let Some(envelope) = common.envelope else {
-        return 10_000;
-    };
-
-    if envelope.attack_time_us > 0 && local < i64::from(envelope.attack_time_us) {
-        let delta = (10_000i64 - i64::from(envelope.attack_level)).wrapping_mul(local)
-            / i64::from(envelope.attack_time_us);
-        return envelope.attack_level.wrapping_add(delta as i32);
-    }
-
-    let duration = common.duration_us;
-    if duration != EffectCommon::INFINITE_DURATION && envelope.fade_time_us > 0 {
-        let fade_length = duration.min(envelope.fade_time_us);
-        let fade_start = i64::from(duration - fade_length);
-        if local >= fade_start {
-            // `fade_length` is zero only for a zero-duration effect, which completes
-            // before it is ever evaluated; guard the division regardless.
-            let delta = i64::from(envelope.fade_level.wrapping_sub(10_000))
-                .wrapping_mul(local.wrapping_sub(fade_start))
-                .checked_div(i64::from(fade_length))
-                .unwrap_or(0);
-            return 10_000i32.wrapping_add(delta as i32);
-        }
-    }
-
-    10_000
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn sine_table_matches_legacy_fixture() {
-        let path = concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../../fixtures/legacy/sine_table.bin"
-        );
-        let bytes = std::fs::read(path).expect("fixture readable");
-        assert_eq!(bytes.len(), 8192);
-        for (index, pair) in bytes.as_chunks::<2>().0.iter().enumerate() {
-            let expected = i16::from_le_bytes(*pair);
-            assert_eq!(SINE_TABLE[index], expected, "entry {index}");
-        }
-    }
-
-    #[test]
-    fn sine_table_matches_its_defining_formula() {
-        // Informational cross-check of the embedded constants; the fixture is the oracle.
-        let mismatches = (0..4096)
-            .filter(|&i| {
-                let value = (2.0 * std::f64::consts::PI * f64::from(i) / 4096.0).sin() * 32_767.0;
-                value.round_ties_even() as i16 != SINE_TABLE[i as usize]
-            })
-            .count();
-        assert!(mismatches <= 4, "{mismatches} entries differ from f64::sin");
-    }
-
-    #[test]
-    fn scale_truncates_toward_zero() {
-        assert_eq!(scale(-1, 5_000), 0);
-        assert_eq!(scale(-3, 5_000), -1);
-        assert_eq!(scale(10_000, 3_333), 3_333);
-    }
-
-    #[test]
-    fn triangle_quadrants() {
-        assert_eq!(triangle(0), 32_767);
-        assert_eq!(triangle(0x4000_0000), 0);
-        assert_eq!(triangle(0x8000_0000), -32_767);
-        assert_eq!(triangle(0xC000_0000), 0);
+    /// Releases the standalone engine's range lock.
+    fn clear_steering_position(&mut self) {
+        self.range_lock = RangeLockState::Released;
     }
 }

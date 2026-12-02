@@ -7,7 +7,8 @@ mod common;
 
 use common::*;
 use logicontrol_common::{Micros, SessionId};
-use logicontrol_engine::{Coordinator, EffectEngine, Mixer};
+use logicontrol_engine::{Coordinator, EffectEngine, Mixer, RangeLockState};
+use logicontrol_protocol::ipc::StartFlags;
 use logicontrol_protocol::{
     ConditionKind, ConditionParameters, EffectCommon, EffectDefinition, EffectEnvelope,
     EffectParameters, EffectUpdateMask, ForceTestDirection, ProviderDeviceCommand, RuntimeSettings,
@@ -218,9 +219,9 @@ fn engine_software_force_stays_in_range_for_random_valid_effects() {
         let count = rng.range(1, 16);
         for _ in 0..count {
             let handle = engine
-                .upsert(0, random_definition(&mut rng, true), false)
+                .upsert(0, random_definition(&mut rng, true))
                 .expect("valid definition");
-            let _ = engine.start(us(0), handle, rng.range(1, 4) as u32, false, true);
+            let _ = engine.start(us(0), handle, rng.range(1, 4) as u32, StartFlags::RESTART);
         }
         let mut now = 0i64;
         for _ in 0..200 {
@@ -253,16 +254,22 @@ fn random_engine_calls_never_panic() {
             match rng.below(16) {
                 0 | 1 => {
                     let valid = rng.chance(80);
-                    if let Ok(new) =
-                        engine.upsert(handle, random_definition(&mut rng, valid), rng.chance(10))
+                    let definition = random_definition(&mut rng, valid);
+                    let upserted = if rng.chance(10) {
+                        engine.validate(&definition).map(|()| handle)
+                    } else {
+                        engine.upsert(handle, definition)
+                    };
+                    if let Ok(new) = upserted
                         && new != 0
                     {
                         handles.push(new);
                     }
                 }
                 2 | 3 => {
-                    let _ =
-                        engine.start(at, handle, rng.wild_u32(), rng.chance(10), rng.chance(70));
+                    let iterations = rng.wild_u32();
+                    let flags = start_flags(rng.chance(10), rng.chance(70));
+                    let _ = engine.start(at, handle, iterations, flags);
                 }
                 4 => {
                     let _ = engine.stop(handle);
@@ -274,10 +281,10 @@ fn random_engine_calls_never_panic() {
                 7 => engine.reset(),
                 8 => engine.pause(at),
                 9 => {
-                    let _ = engine.continue_playback(at);
+                    engine.continue_playback(at);
                 }
                 10 => {
-                    let _ = engine.set_actuators_enabled(rng.chance(50));
+                    engine.set_actuators_enabled(rng.chance(50));
                 }
                 11 => {
                     let _ = engine.set_game_gain(rng.wild_i32(0, 10_000));
@@ -307,7 +314,7 @@ fn random_coordinator_calls_never_panic_and_force_stays_in_range() {
     for seed in 1..=60u64 {
         let mut rng = Rng(seed.wrapping_mul(0xA24B_AED4_963E_E407) | 1);
         let mut coordinator = Coordinator::default();
-        coordinator.set_device_ready(Micros::ZERO, true);
+        coordinator.set_device_ready(true);
         // Two sessions that are never opened (0 used to be the first; it is
         // no longer representable, so the never-issued u64::MAX stands in).
         let mut sessions: Vec<SessionId> = vec![
@@ -347,27 +354,24 @@ fn random_coordinator_calls_never_panic_and_force_stays_in_range() {
                             .unwrap_or(EffectUpdateMask::ALL)
                     };
                     let valid = rng.chance(80);
-                    if let Ok(new) = coordinator.upsert_effect(
-                        at,
-                        session,
-                        handle,
-                        mask,
-                        &random_definition(&mut rng, valid),
-                        rng.chance(10),
-                    ) && new != 0
+                    let definition = random_definition(&mut rng, valid);
+                    let upserted = if rng.chance(10) {
+                        coordinator
+                            .validate_effect(at, session, handle, mask, &definition)
+                            .map(|()| handle)
+                    } else {
+                        coordinator.upsert_effect(at, session, handle, mask, &definition)
+                    };
+                    if let Ok(new) = upserted
+                        && new != 0
                     {
                         handles.push(new);
                     }
                 }
                 8 | 9 => {
-                    let _ = coordinator.start_effect(
-                        at,
-                        session,
-                        handle,
-                        rng.wild_u32(),
-                        rng.chance(10),
-                        rng.chance(70),
-                    );
+                    let iterations = rng.wild_u32();
+                    let flags = start_flags(rng.chance(10), rng.chance(70));
+                    let _ = coordinator.start_effect(at, session, handle, iterations, flags);
                 }
                 10 => {
                     let _ = coordinator.stop_effect(at, session, handle);
@@ -390,7 +394,7 @@ fn random_coordinator_calls_never_panic_and_force_stays_in_range() {
                 }
                 15 => {
                     let valid = rng.chance(70);
-                    let _ = coordinator.set_runtime_settings(at, random_settings(&mut rng, valid));
+                    let _ = coordinator.set_runtime_settings(random_settings(&mut rng, valid));
                 }
                 16 => {
                     let _ = coordinator.observe_steering_position(at, rng.wild_i32(0, 16_383));
@@ -408,17 +412,17 @@ fn random_coordinator_calls_never_panic_and_force_stays_in_range() {
                     }
                 }
                 18 => match rng.below(6) {
-                    0 => coordinator.emergency_stop(at),
-                    1 | 2 => coordinator.reset_emergency_stop(at),
-                    3 => coordinator.device_removed(at),
-                    4 => coordinator.set_device_ready(at, rng.chance(70)),
+                    0 => coordinator.emergency_stop(),
+                    1 | 2 => coordinator.reset_emergency_stop(),
+                    3 => coordinator.device_removed(),
+                    4 => coordinator.set_device_ready(rng.chance(70)),
                     _ => {
                         if let Some(control) = SessionId::new(rng.below(3)) {
-                            coordinator.release_control_session(at, control);
+                            coordinator.release_control_session(control);
                         }
                     }
                 },
-                19 => Mixer::stop_all(&mut coordinator, at),
+                19 => Mixer::stop_all(&mut coordinator),
                 20 | 21 => {
                     // Device commands from a session that does not own the
                     // wheel: never a firmware StopAll barrier.
@@ -445,8 +449,8 @@ fn random_coordinator_calls_never_panic_and_force_stays_in_range() {
                     }
                 }
                 22 => match rng.below(4) {
-                    0 => coordinator.set_range_lock_enabled(at, rng.chance(70)),
-                    1 => coordinator.clear_steering_position(at),
+                    0 => coordinator.set_range_lock_enabled(rng.chance(70)),
+                    1 => coordinator.clear_steering_position(),
                     _ => Mixer::observe_steering_position(
                         &mut coordinator,
                         at,
@@ -468,12 +472,14 @@ fn random_coordinator_calls_never_panic_and_force_stays_in_range() {
                         if !engine.actuators_enabled() {
                             assert_eq!(snapshot.software_force, 0, "actuators off");
                         }
-                        if engine.is_paused() && coordinator.range_lock_state() == 0 {
+                        if engine.is_paused()
+                            && coordinator.range_lock_state() == RangeLockState::Released
+                        {
                             assert_eq!(snapshot.software_force, 0, "paused");
                         }
                     }
                     if !coordinator.is_range_lock_enabled() {
-                        assert_eq!(coordinator.range_lock_state(), 0);
+                        assert_eq!(coordinator.range_lock_state(), RangeLockState::Released);
                     }
                     if rng.chance(85) {
                         while coordinator.pop_condition_change().is_some() {}

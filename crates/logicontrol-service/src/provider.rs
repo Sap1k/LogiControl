@@ -43,7 +43,7 @@ use logicontrol_ipc::{HelloAccept, HelloRefusal, ServerConnection, ServerSession
 use logicontrol_protocol::ProviderDeviceCommand;
 use logicontrol_protocol::ipc::hello::{HelloRequest, pack_version};
 use logicontrol_protocol::ipc::provider::{EffectRequest, ProviderRequest, ProviderResponse};
-use logicontrol_protocol::ipc::{ErrorKind, ResultCode};
+use logicontrol_protocol::ipc::{ErrorKind, ResultCode, StartFlags};
 use logicontrol_protocol::validate::validate_effect;
 use logicontrol_store::{file_name, normalize_executable_path};
 use std::sync::Arc;
@@ -174,7 +174,12 @@ impl Provider<'_> {
         let definition = request.definition;
         self.run(
             move |c, now, session| {
-                c.upsert_effect(now, session, handle, mask, &definition, validate_only)
+                if validate_only {
+                    c.validate_effect(now, session, handle, mask, &definition)
+                        .map(|()| handle)
+                } else {
+                    c.upsert_effect(now, session, handle, mask, &definition)
+                }
             },
             move |handle| {
                 if validate_only {
@@ -237,11 +242,9 @@ impl Provider<'_> {
                 if self.service.host_latched.load(Ordering::SeqCst) {
                     return refuse(Failure::coordinator(ResultCode::EmergencyStopLatched));
                 }
-                let (solo, restart) = (start.solo(), start.restart());
+                let flags = StartFlags::from_bits_truncate(start.flags);
                 self.run(
-                    move |c, now, s| {
-                        c.start_effect(now, s, start.handle, start.iterations, solo, restart)
-                    },
+                    move |c, now, s| c.start_effect(now, s, start.handle, start.iterations, flags),
                     |()| ProviderResponse::StartEffect,
                 )
             }

@@ -70,7 +70,7 @@ logicontrol-ipc = { workspace = true, features = ["testing"] }
 # The real broker service in process, with fake HID (integration tests only).
 logicontrol-service = { workspace = true }
 logicontrol-hid = { workspace = true, features = ["testing"] }
-logicontrol-runtime = { workspace = true }
+logicontrol-runtime = { workspace = true, features = ["testing"] }
 logicontrol-store = { workspace = true }
 png = { workspace = true }
 tempfile = { workspace = true }

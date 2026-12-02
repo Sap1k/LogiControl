@@ -9,7 +9,7 @@
 //! missed deadlines and command latency). Tests drive it with a
 //! [`logicontrol_common::ManualClock`] and a recording sink.
 
-use crate::events::RuntimeEvent;
+use crate::events::{RuntimeEvent, push_bounded};
 use crate::sink::{BarrierTicket, FaultWaker, OutputSink};
 use crate::steering::{self, SteeringInput, SteeringMailbox};
 use crate::telemetry::{RuntimeTelemetry, RuntimeTelemetryRecorder};
@@ -25,7 +25,7 @@ use std::sync::Arc;
 pub const FREQUENCY_HZ: i64 = 500;
 /// Tick period (2 ms).
 pub const PERIOD: Micros = Micros(1_000_000 / FREQUENCY_HZ);
-/// The waitable timer is armed this much before the deadline; the rest is spun on QPC.
+/// The waitable timer is armed this much before the deadline; the rest is spun on the clock.
 pub const DEADLINE_GUARD: Micros = Micros(250);
 /// Pending host events kept by the core between drains; older non-critical ones are dropped.
 pub const CORE_EVENT_CAPACITY: usize = 256;
@@ -94,12 +94,17 @@ pub enum AttachError {
     AlreadyAttached,
 }
 
-/// The tick core. Owns the mixer and the attached output sink.
+/// An attached output: the sink and the protocol its reports are encoded for.
+struct Output {
+    sink: Arc<dyn OutputSink>,
+    protocol: ClassicWheelProtocol,
+}
+
+/// The tick core. Owns the mixer and the attached output.
 pub struct RuntimeCore<M> {
     mixer: M,
     clock: Arc<dyn Clock>,
-    protocol: Option<ClassicWheelProtocol>,
-    sink: Option<Arc<dyn OutputSink>>,
+    output: Option<Output>,
     output_generation: u64,
     had_active_effects: bool,
     applied_range: Option<i32>,
@@ -119,7 +124,7 @@ pub struct RuntimeCore<M> {
 impl<M: Mixer> fmt::Debug for RuntimeCore<M> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("RuntimeCore")
-            .field("output", &self.sink.as_ref().map(|s| s.id()))
+            .field("output", &self.output.as_ref().map(|o| o.sink.id()))
             .field("deadline", &self.deadline)
             .field("had_active_effects", &self.had_active_effects)
             .field("applied_range", &self.applied_range)
@@ -139,8 +144,7 @@ impl<M: Mixer> RuntimeCore<M> {
             steering: Arc::new(SteeringMailbox::new(Arc::clone(&clock))),
             mixer,
             clock,
-            protocol: None,
-            sink: None,
+            output: None,
             output_generation: 0,
             had_active_effects: false,
             applied_range: None,
@@ -167,22 +171,17 @@ impl<M: Mixer> RuntimeCore<M> {
 
     /// The attached sink, if any.
     pub fn output(&self) -> Option<&Arc<dyn OutputSink>> {
-        self.sink.as_ref()
+        self.output.as_ref().map(|output| &output.sink)
     }
 
     /// Increments whenever an output is attached or removed.
-    pub fn output_generation(&self) -> u64 {
+    pub(crate) fn output_generation(&self) -> u64 {
         self.output_generation
     }
 
     /// When the next tick is due; `None` while the mixer is idle.
     pub fn next_deadline(&self) -> Option<Micros> {
         self.deadline
-    }
-
-    /// Commands waiting for the next [`step`](Self::step).
-    pub fn pending_commands(&self) -> usize {
-        self.commands.len()
     }
 
     /// Events dropped because nobody drained them.
@@ -192,7 +191,7 @@ impl<M: Mixer> RuntimeCore<M> {
 
     pub fn telemetry(&self) -> RuntimeTelemetry {
         let mut snapshot = self.telemetry.snapshot();
-        snapshot.output = self.sink.as_ref().and_then(|sink| sink.telemetry());
+        snapshot.output = self.output().and_then(|sink| sink.telemetry());
         snapshot
     }
 
@@ -223,23 +222,6 @@ impl<M: Mixer> RuntimeCore<M> {
         });
     }
 
-    /// Queues a closure over the mixer (convenience for [`submit`](Self::submit)).
-    pub fn submit_mixer(
-        &mut self,
-        enqueued_at: Micros,
-        f: impl FnOnce(&mut M, Micros) + Send + 'static,
-    ) where
-        M: 'static,
-    {
-        self.submit(
-            enqueued_at,
-            Box::new(move |core: &mut RuntimeCore<M>, now| {
-                f(&mut core.mixer, now);
-                None
-            }),
-        );
-    }
-
     /// Removes and yields every pending host event, oldest first.
     pub fn drain_events(&mut self) -> std::collections::vec_deque::Drain<'_, RuntimeEvent> {
         self.events.drain(..)
@@ -254,13 +236,13 @@ impl<M: Mixer> RuntimeCore<M> {
     ///
     /// Before any of that, the newest steering sample published through a
     /// [`SteeringInput`] (if any) is fed to
-    /// [`Mixer::observe_steering_position`] (a pending clear is fed as a
-    /// neutral position, see [`SteeringInput::clear`]). If that makes an idle
+    /// [`Mixer::observe_steering_position`] (a pending clear to
+    /// [`Mixer::clear_steering_position`], see [`SteeringInput::clear`]). If that makes an idle
     /// mixer active (the range lock engaged with a boundary force), a tick is
     /// armed for `now`, so this same step renders and publishes it.
     pub fn step(&mut self, now: Micros) -> StepReport {
         self.take_steering(now);
-        let report = if self.sink.as_ref().is_some_and(|sink| sink.is_faulted()) {
+        let report = if self.output().is_some_and(|sink| sink.is_faulted()) {
             self.handle_output_fault(now)
         } else if self.deadline.is_some_and(|deadline| now >= deadline) {
             self.tick(now)
@@ -290,15 +272,14 @@ impl<M: Mixer> RuntimeCore<M> {
         protocol: ClassicWheelProtocol,
         fault_waker: Option<FaultWaker>,
     ) -> Result<(), AttachError> {
-        if self.sink.is_some() {
+        if self.output.is_some() {
             return Err(AttachError::AlreadyAttached);
         }
-        self.protocol = Some(protocol);
         self.applied_range = None;
         self.applied_idle_autocenter = None;
         self.had_active_effects = false;
         sink.set_fault_waker(fault_waker);
-        self.sink = Some(sink);
+        self.output = Some(Output { sink, protocol });
         self.output_generation += 1;
         Ok(())
     }
@@ -307,10 +288,9 @@ impl<M: Mixer> RuntimeCore<M> {
     /// is the last report the runtime ever gives that sink; nothing is published
     /// to the sink afterwards. Returns `None` when nothing was attached.
     pub fn detach_output(&mut self) -> Option<DetachedOutput> {
-        let sink = self.sink.take()?;
+        let Output { sink, protocol } = self.output.take()?;
         sink.set_fault_waker(None);
-        let stop_all = self.stop_all_command();
-        let ticket = sink.publish_barrier(stop_all);
+        let ticket = sink.publish_barrier(protocol.stop_all());
         self.output_generation += 1;
         Some(DetachedOutput {
             sink,
@@ -323,15 +303,12 @@ impl<M: Mixer> RuntimeCore<M> {
     /// that render (which follows the StopAll barrier in the sink's FIFO).
     pub fn stop_all_now(&mut self, now: Micros) -> Option<(Arc<dyn OutputSink>, BarrierTicket)> {
         self.last_barrier = None;
-        self.mixer.stop_all(now);
+        self.mixer.stop_all();
         self.render_and_publish(now);
         if self.last_barrier.is_none() {
-            let stop_all = self.stop_all_command();
-            if let Some(sink) = &self.sink {
-                self.last_barrier = Some(sink.publish_barrier(stop_all));
-            }
+            self.publish(ClassicWheelProtocol::stop_all);
         }
-        let sink = self.sink.as_ref()?;
+        let sink = self.output()?;
         Some((Arc::clone(sink), self.last_barrier.unwrap_or_default()))
     }
 
@@ -340,7 +317,7 @@ impl<M: Mixer> RuntimeCore<M> {
     /// detached. Returns the detached output so the caller can wait for the
     /// final StopAll.
     pub fn shutdown(&mut self, now: Micros) -> Option<DetachedOutput> {
-        self.mixer.stop_all(now);
+        self.mixer.stop_all();
         self.render_and_publish(now);
         self.collect_mixer_events();
         self.deadline = None;
@@ -350,11 +327,9 @@ impl<M: Mixer> RuntimeCore<M> {
     /// Internal-failure path. Does not touch the mixer (it may be the reason
     /// for the failure): publishes force 0 and a StopAll barrier to the
     /// attached sink and detaches it.
-    pub fn fail_safe(&mut self) -> Option<DetachedOutput> {
+    pub(crate) fn fail_safe(&mut self) -> Option<DetachedOutput> {
         self.deadline = None;
-        if let Some(sink) = &self.sink {
-            sink.publish_software_force(0);
-        }
+        self.publish_force(0);
         self.detach_output()
     }
 
@@ -372,17 +347,8 @@ impl<M: Mixer> RuntimeCore<M> {
         }
     }
 
-    fn stop_all_command(&self) -> LogitechCommand {
-        match &self.protocol {
-            Some(protocol) => protocol.stop_all(),
-            // Every classic protocol uses the same StopAll; this is only
-            // reachable without an attached sink.
-            None => LogitechCommand([0xF3, 0, 0, 0, 0, 0, 0]),
-        }
-    }
-
     fn after(&self, now: Micros) -> Micros {
-        Micros(self.clock.now().0.max(now.0))
+        self.clock.now().max(now)
     }
 
     fn rearm_after_commands(&mut self, after: Micros) {
@@ -394,17 +360,17 @@ impl<M: Mixer> RuntimeCore<M> {
     }
 
     fn handle_output_fault(&mut self, now: Micros) -> StepReport {
-        let mut output = None;
-        if let Some(sink) = self.sink.take() {
+        let mut faulted = None;
+        if let Some(Output { sink, .. }) = self.output.take() {
             sink.set_fault_waker(None);
-            output = Some(sink.id());
+            faulted = Some(sink.id());
             self.output_generation += 1;
         }
         self.telemetry.record_output_fault();
-        if let Some(output) = output {
+        if let Some(output) = faulted {
             self.push_event(RuntimeEvent::OutputFaulted { output });
         }
-        self.mixer.stop_all(now);
+        self.mixer.stop_all();
         let snapshot = self.render_and_publish(now);
         let after = self.after(now);
         self.deadline = None;
@@ -420,19 +386,23 @@ impl<M: Mixer> RuntimeCore<M> {
 
     fn tick(&mut self, now: Micros) -> StepReport {
         let deadline = self.deadline.unwrap_or(now);
-        let jitter = now.0.saturating_sub(deadline.0);
+        let jitter = now - deadline;
         let snapshot = self.render_and_publish(now);
         let after = self.after(now);
-        let computation = after.0.saturating_sub(now.0);
+        let computation = after - now;
         let mut next = deadline.saturating_add(PERIOD);
         let mut missed = 0u64;
         if next <= after {
-            let periods = (after.0 - next.0) / PERIOD.0 + 1;
-            next = Micros(next.0.saturating_add(periods.saturating_mul(PERIOD.0)));
+            let periods = (after - next).as_micros() / PERIOD.as_micros() + 1;
+            next += Micros(periods.saturating_mul(PERIOD.as_micros()));
             missed = periods as u64;
         }
-        self.telemetry
-            .record_tick(jitter, computation, missed, PERIOD.0);
+        self.telemetry.record_tick(
+            jitter.as_micros(),
+            computation.as_micros(),
+            missed,
+            PERIOD.as_micros(),
+        );
         self.deadline = self.mixer.has_active_effects().then_some(next);
         StepReport {
             kind: StepKind::Tick,
@@ -457,7 +427,7 @@ impl<M: Mixer> RuntimeCore<M> {
         let mixed_at = self.after(now);
         for enqueued_at in &self.batch_enqueued {
             self.telemetry
-                .record_command(mixed_at.0.saturating_sub(enqueued_at.0));
+                .record_command((mixed_at - *enqueued_at).as_micros());
         }
         for completion in self.completions.drain(..) {
             completion();
@@ -473,20 +443,20 @@ impl<M: Mixer> RuntimeCore<M> {
     }
 
     fn publish(&mut self, make: impl FnOnce(&ClassicWheelProtocol) -> LogitechCommand) {
-        if let (Some(sink), Some(protocol)) = (&self.sink, &self.protocol) {
+        if let Some(Output { sink, protocol }) = &self.output {
             self.last_barrier = Some(sink.publish_barrier(make(protocol)));
         }
     }
 
     fn publish_force(&self, force: i32) {
-        if let Some(sink) = &self.sink {
+        if let Some(sink) = self.output() {
             sink.publish_software_force(force);
         }
     }
 
     fn publish_condition_changes(&mut self) {
         while let Some(change) = self.mixer.pop_condition_change() {
-            if let Some(sink) = &self.sink {
+            if let Some(sink) = self.output() {
                 sink.publish_condition_change(&change);
             }
         }
@@ -502,7 +472,7 @@ impl<M: Mixer> RuntimeCore<M> {
         let settings = self.mixer.runtime_settings();
         if self.applied_range != Some(settings.range_degrees) {
             let mut unsupported = false;
-            if let (Some(sink), Some(protocol)) = (&self.sink, &self.protocol) {
+            if let Some(Output { sink, protocol }) = &self.output {
                 match protocol.range(settings.range_degrees) {
                     Ok(sequence) => {
                         for command in sequence.as_slice() {
@@ -572,15 +542,8 @@ impl<M: Mixer> RuntimeCore<M> {
     }
 
     pub(crate) fn push_event(&mut self, event: RuntimeEvent) {
-        if self.events.len() >= CORE_EVENT_CAPACITY {
-            if let Some(index) = self.events.iter().position(|e| !e.is_critical()) {
-                self.events.remove(index);
-                self.dropped_events += 1;
-            } else if !event.is_critical() {
-                self.dropped_events += 1;
-                return;
-            }
+        if push_bounded(&mut self.events, CORE_EVENT_CAPACITY, event) {
+            self.dropped_events += 1;
         }
-        self.events.push_back(event);
     }
 }

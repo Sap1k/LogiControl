@@ -6,6 +6,7 @@
 
 use logicontrol_common::{Micros, SessionId};
 use logicontrol_engine::{ConditionSlotChange, Coordinator, EffectEngine, Mixer};
+use logicontrol_protocol::ipc::StartFlags;
 use logicontrol_protocol::{
     ConditionKind, ConditionParameters, EffectCommon, EffectDefinition, EffectEnvelope,
     EffectParameters, EffectPlaybackState, EffectUpdateMask, RuntimeSettings, Waveform,
@@ -99,7 +100,7 @@ pub fn condition(
 }
 
 pub fn download(engine: &mut EffectEngine, definition: EffectDefinition) -> u32 {
-    engine.upsert(0, definition, false).expect("upsert")
+    engine.upsert(0, definition).expect("upsert")
 }
 
 pub fn download_constant(coordinator: &mut Coordinator, session: SessionId) -> u32 {
@@ -110,13 +111,20 @@ pub fn download_constant(coordinator: &mut Coordinator, session: SessionId) -> u
             0,
             EffectUpdateMask::ALL,
             &constant(common(INFINITE), 1_000),
-            false,
         )
         .expect("download constant")
 }
 
 pub fn drain_changes(mixer: &mut dyn Mixer) -> Vec<ConditionSlotChange> {
     std::iter::from_fn(|| mixer.pop_condition_change()).collect()
+}
+
+/// `StartFlags` from the two booleans of the legacy `Start` signature.
+pub fn start_flags(solo: bool, restart: bool) -> StartFlags {
+    let mut flags = StartFlags::empty();
+    flags.set(StartFlags::SOLO, solo);
+    flags.set(StartFlags::RESTART, restart);
+    flags
 }
 
 pub fn us(value: i64) -> Micros {

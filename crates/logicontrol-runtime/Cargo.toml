@@ -9,6 +9,11 @@ license.workspace = true
 repository.workspace = true
 publish.workspace = true
 
+[features]
+default = []
+# Test helpers for this and other crates: RecordingSink and ManualTimer.
+testing = []
+
 [dependencies]
 logicontrol-common = { workspace = true }
 logicontrol-protocol = { workspace = true }
@@ -17,12 +22,13 @@ logicontrol-hid = { workspace = true }
 windows = { workspace = true, features = [
     "Win32_Foundation",
     "Win32_Security",
-    "Win32_System_Performance",
     "Win32_System_Threading",
 ] }
 
 [dev-dependencies]
 logicontrol-hid = { workspace = true, features = ["testing"] }
+# This crate's own tests use its test helpers.
+logicontrol-runtime = { workspace = true, features = ["testing"] }
 
 [lints]
 workspace = true

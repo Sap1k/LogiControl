@@ -66,9 +66,10 @@ mod common;
 use common::*;
 use logicontrol_common::{Micros, SessionId};
 use logicontrol_engine::{
-    ConditionChangeKind, ConditionSlotChange, Coordinator, EffectEngine, FixedSettingsPolicy,
-    Mixer, MixerSnapshot, SettingsPolicy,
+    ConditionSlotChange, Coordinator, EffectEngine, FixedSettingsPolicy, Mixer, MixerSnapshot,
+    SettingsPolicy,
 };
+use logicontrol_protocol::FirmwareSlotOperation;
 use logicontrol_protocol::ipc::ResultCode;
 use logicontrol_protocol::{
     EffectUpdateMask, ForceTestDirection, ProviderDeviceCommand, RuntimeSettings,
@@ -239,10 +240,10 @@ fn compare_changes(ctx: &mut Ctx, changes: &[ConditionSlotChange], expected: &Va
     let actual_list: Vec<String> = changes
         .iter()
         .map(|change| {
-            let kind = match change.change {
-                ConditionChangeKind::Start => "start",
-                ConditionChangeKind::Update => "update",
-                ConditionChangeKind::Stop => "stop",
+            let kind = match change.change.operation() {
+                FirmwareSlotOperation::Start => "start",
+                FirmwareSlotOperation::Update => "update",
+                FirmwareSlotOperation::Stop => "stop",
             };
             describe(kind, i64::from(change.slot) + 1, i64::from(change.handle))
         })
@@ -253,7 +254,10 @@ fn compare_changes(ctx: &mut Ctx, changes: &[ConditionSlotChange], expected: &Va
         .collect();
     ctx.eq("condition_changes", actual_list, expected_list);
 
-    let actual_parameters: Vec<_> = changes.iter().map(|change| change.parameters).collect();
+    let actual_parameters: Vec<_> = changes
+        .iter()
+        .map(|change| change.change.parameters())
+        .collect();
     let expected_parameters: Vec<_> = expected
         .iter()
         .map(|e| {
@@ -325,11 +329,13 @@ fn play_engine(name: &str, trace: &Value, checker: &mut Checker) {
         let result = &step["result"];
         match s(&step["op"]) {
             "upsert" => {
-                let actual = engine.upsert(
-                    u32v(&args["handle"]),
-                    parse_definition(&args["definition"]),
-                    b(&args["validate_only"]),
-                );
+                let handle = u32v(&args["handle"]);
+                let definition = parse_definition(&args["definition"]);
+                let actual = if b(&args["validate_only"]) {
+                    engine.validate(&definition).map(|()| handle)
+                } else {
+                    engine.upsert(handle, definition)
+                };
                 engine_result(&mut ctx, &actual, result);
                 ctx.eq(
                     "assigned_handle",
@@ -342,8 +348,7 @@ fn play_engine(name: &str, trace: &Value, checker: &mut Checker) {
                     now,
                     u32v(&args["handle"]),
                     u32v(&args["iterations"]),
-                    b(&args["solo"]),
-                    b(&args["restart"]),
+                    start_flags(b(&args["solo"]), b(&args["restart"])),
                 );
                 engine_result(&mut ctx, &actual, result);
             }
@@ -358,10 +363,8 @@ fn play_engine(name: &str, trace: &Value, checker: &mut Checker) {
             "stop_all" => engine.stop_all(),
             "reset" => engine.reset(),
             "pause" => engine.pause(now),
-            "continue" => engine.continue_playback(now).expect("continue"),
-            "set_actuators_enabled" => engine
-                .set_actuators_enabled(b(&args["enabled"]))
-                .expect("actuators"),
+            "continue" => engine.continue_playback(now),
+            "set_actuators_enabled" => engine.set_actuators_enabled(b(&args["enabled"])),
             "set_game_gain" => {
                 let actual = engine.set_game_gain(i32v(&args["gain"]));
                 engine_result(&mut ctx, &actual, result);
@@ -445,11 +448,11 @@ fn play_coordinator(name: &str, trace: &Value, checker: &mut Checker) {
         None => Box::new(FixedSettingsPolicy),
     };
     let mut coordinator = Coordinator::new(policy);
-    coordinator.set_device_ready(Micros::ZERO, true);
+    coordinator.set_device_ready(true);
     // The range lock (soft stop) is off by default in the Rust coordinator;
     // the legacy coordinator had no switch.
     if name == "coordinator_range_lock.json" {
-        coordinator.set_range_lock_enabled(Micros::ZERO, true);
+        coordinator.set_range_lock_enabled(true);
     }
 
     for step in trace["steps"].as_array().expect("steps") {
@@ -499,14 +502,17 @@ fn play_coordinator(name: &str, trace: &Value, checker: &mut Checker) {
                 let mask_bits = u16::try_from(i(&args["update_mask"]["value"])).expect("mask");
                 let definition = parse_definition(&args["definition"]);
                 let actual = match EffectUpdateMask::from_bits(mask_bits) {
-                    Some(mask) => coordinator.upsert_effect(
-                        now,
-                        session(&args["session_id"]),
-                        u32v(&args["handle"]),
-                        mask,
-                        &definition,
-                        b(&args["validate_only"]),
-                    ),
+                    Some(mask) => {
+                        let session = session(&args["session_id"]);
+                        let handle = u32v(&args["handle"]);
+                        if b(&args["validate_only"]) {
+                            coordinator
+                                .validate_effect(now, session, handle, mask, &definition)
+                                .map(|()| handle)
+                        } else {
+                            coordinator.upsert_effect(now, session, handle, mask, &definition)
+                        }
+                    }
                     // Unknown mask bits: rejected while decoding in the service.
                     None => Err(ResultCode::InvalidArgument),
                 };
@@ -523,8 +529,7 @@ fn play_coordinator(name: &str, trace: &Value, checker: &mut Checker) {
                     session(&args["session_id"]),
                     u32v(&args["handle"]),
                     u32v(&args["iterations"]),
-                    b(&args["solo"]),
-                    b(&args["restart"]),
+                    start_flags(b(&args["solo"]), b(&args["restart"])),
                 );
                 ctx.result(&actual, expected());
             }
@@ -597,7 +602,7 @@ fn play_coordinator(name: &str, trace: &Value, checker: &mut Checker) {
                 let value = i(&args["command"]["value"]);
                 let actual = if value == 6 {
                     // Legacy provider Emergency Stop: control-role only in v2.
-                    coordinator.emergency_stop(now);
+                    coordinator.emergency_stop();
                     Ok(())
                 } else {
                     match u8::try_from(value)
@@ -615,8 +620,7 @@ fn play_coordinator(name: &str, trace: &Value, checker: &mut Checker) {
                 ctx.result(&actual, expected());
             }
             "set_runtime_settings" => {
-                let actual =
-                    coordinator.set_runtime_settings(now, parse_settings(&args["settings"]));
+                let actual = coordinator.set_runtime_settings(parse_settings(&args["settings"]));
                 ctx.result(&actual, expected());
                 ctx.eq(
                     "runtime_settings",
@@ -648,10 +652,10 @@ fn play_coordinator(name: &str, trace: &Value, checker: &mut Checker) {
                 };
                 ctx.result(&actual, expected());
             }
-            "stop_all" => Mixer::stop_all(&mut coordinator, now),
-            "device_removed" => coordinator.device_removed(now),
-            "emergency_stop" => coordinator.emergency_stop(now),
-            "reset_emergency_stop" => coordinator.reset_emergency_stop(now),
+            "stop_all" => Mixer::stop_all(&mut coordinator),
+            "device_removed" => coordinator.device_removed(),
+            "emergency_stop" => coordinator.emergency_stop(),
+            "reset_emergency_stop" => coordinator.reset_emergency_stop(),
             "query_global_status" => {
                 let status = coordinator.global_status();
                 ctx.eq(

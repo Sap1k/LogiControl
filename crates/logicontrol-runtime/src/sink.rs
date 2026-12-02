@@ -3,7 +3,7 @@
 //! The runtime's view of the output stage (port of `IForceFeedbackOutputSink`).
 
 use crate::telemetry::OutputTelemetry;
-use logicontrol_engine::{ConditionChangeKind, ConditionSlotChange};
+use logicontrol_engine::{ConditionChange, ConditionSlotChange};
 use logicontrol_protocol::{
     ClassicWheelProtocol, FirmwareSlot, FirmwareSlotOperation, LogitechCommand,
 };
@@ -123,10 +123,9 @@ pub trait OutputSink: Send + Sync {
 /// Encodes a condition-slot change for `protocol` (legacy
 /// `CoalescingHidOutputPump.PublishConditionChange`).
 ///
-/// The change's zero-based `slot` maps to firmware slot `slot + 1`. Invalid
-/// input fails safe instead of throwing as the legacy code did: a slot outside
-/// `0..3` becomes a StopAll, and a Start or Update without parameters becomes a
-/// stop of that slot.
+/// The change's zero-based `slot` maps to firmware slot `slot + 1`. A slot
+/// outside `0..3` fails safe as a StopAll instead of throwing as the legacy
+/// code did.
 pub fn encode_condition_change(
     protocol: &ClassicWheelProtocol,
     change: &ConditionSlotChange,
@@ -139,21 +138,23 @@ pub fn encode_condition_change(
     let Some(slot) = firmware else {
         return protocol.stop_all();
     };
-    let operation = match change.change {
-        ConditionChangeKind::Stop => return protocol.slot_stop(slot),
-        ConditionChangeKind::Start => FirmwareSlotOperation::Start,
-        ConditionChangeKind::Update => FirmwareSlotOperation::Update,
-    };
-    match &change.parameters {
-        Some(parameters) => protocol.condition(slot, operation, parameters),
-        None => protocol.slot_stop(slot),
+    match &change.change {
+        ConditionChange::Start(parameters) => {
+            protocol.condition(slot, FirmwareSlotOperation::Start, parameters)
+        }
+        ConditionChange::Update(parameters) => {
+            protocol.condition(slot, FirmwareSlotOperation::Update, parameters)
+        }
+        ConditionChange::Stop => protocol.slot_stop(slot),
     }
 }
 
-/// True for the barriers that reset firmware slot 0: StopAll (`F3`) and slot-0
-/// stop (`13`) (legacy `IsSlotZeroReset`).
-pub fn is_slot_zero_reset(command: &LogitechCommand) -> bool {
-    matches!(command.0[0], 0xF3 | 0x13)
+/// True for the barriers that reset firmware slot 0: those whose command byte
+/// is `protocol`'s StopAll (`F3`) or slot-0 stop (`13`) (legacy
+/// `IsSlotZeroReset`, which also compared the command byte only).
+pub fn is_slot_zero_reset(protocol: &ClassicWheelProtocol, command: &LogitechCommand) -> bool {
+    let byte = command.0[0];
+    byte == protocol.stop_all().0[0] || byte == protocol.slot_stop(FirmwareSlot::CONSTANT).0[0]
 }
 
 /// A sink that discards everything (legacy `NullForceFeedbackOutputSink`).
@@ -224,45 +225,30 @@ mod tests {
     #[test]
     fn condition_changes_map_to_firmware_slots_and_fail_safe() {
         let protocol = ClassicWheelProtocol::new(definition(WheelModel::DrivingForceGT));
-        let change = |kind, slot, parameters| ConditionSlotChange {
-            change: kind,
+        let change = |change, slot| ConditionSlotChange {
+            change,
             slot,
             handle: 1,
-            parameters,
         };
         let slot1 = FirmwareSlot::new(1).unwrap();
         assert_eq!(
-            encode_condition_change(
-                &protocol,
-                &change(ConditionChangeKind::Start, 0, Some(spring()))
-            ),
+            encode_condition_change(&protocol, &change(ConditionChange::Start(spring()), 0)),
             protocol.condition(slot1, FirmwareSlotOperation::Start, &spring())
         );
         assert_eq!(
-            encode_condition_change(
-                &protocol,
-                &change(ConditionChangeKind::Update, 2, Some(spring()))
-            )
-            .0[0],
+            encode_condition_change(&protocol, &change(ConditionChange::Update(spring()), 2)).0[0],
             0x8C
         );
         assert_eq!(
-            encode_condition_change(&protocol, &change(ConditionChangeKind::Stop, 1, None)).0[0],
+            encode_condition_change(&protocol, &change(ConditionChange::Stop, 1)).0[0],
             0x43
         );
         assert_eq!(
-            encode_condition_change(&protocol, &change(ConditionChangeKind::Start, 0, None)).0[0],
-            0x23
-        );
-        assert_eq!(
-            encode_condition_change(
-                &protocol,
-                &change(ConditionChangeKind::Start, 3, Some(spring()))
-            ),
+            encode_condition_change(&protocol, &change(ConditionChange::Start(spring()), 3)),
             protocol.stop_all()
         );
         assert_eq!(
-            encode_condition_change(&protocol, &change(ConditionChangeKind::Stop, u8::MAX, None)),
+            encode_condition_change(&protocol, &change(ConditionChange::Stop, u8::MAX)),
             protocol.stop_all()
         );
     }
@@ -270,14 +256,26 @@ mod tests {
     #[test]
     fn slot_zero_resets_are_stop_all_and_slot_zero_stop() {
         let protocol = ClassicWheelProtocol::new(definition(WheelModel::G27));
-        assert!(is_slot_zero_reset(&protocol.stop_all()));
+        assert!(is_slot_zero_reset(&protocol, &protocol.stop_all()));
         assert!(is_slot_zero_reset(
+            &protocol,
             &protocol.slot_stop(FirmwareSlot::CONSTANT)
         ));
         assert!(!is_slot_zero_reset(
+            &protocol,
             &protocol.slot_stop(FirmwareSlot::new(1).unwrap())
         ));
-        assert!(!is_slot_zero_reset(&protocol.disable_autocenter()));
+        assert!(!is_slot_zero_reset(
+            &protocol,
+            &protocol.disable_autocenter()
+        ));
+        // The command byte alone decides, as in the legacy pump.
+        assert_eq!(protocol.stop_all().0[0], 0xF3);
+        assert_eq!(protocol.slot_stop(FirmwareSlot::CONSTANT).0[0], 0x13);
+        assert!(is_slot_zero_reset(
+            &protocol,
+            &LogitechCommand([0xF3, 1, 2, 3, 4, 5, 6])
+        ));
     }
 
     #[test]

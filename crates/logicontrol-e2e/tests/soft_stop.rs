@@ -16,6 +16,7 @@ mod common;
 use common::*;
 use logicontrol_client::ControlApi;
 use logicontrol_common::Micros;
+use logicontrol_engine::RangeLockState;
 use logicontrol_hid::HidError;
 use logicontrol_hid::HidInputReport;
 use logicontrol_hid::testing::{FakeEnumerator, FakeHid, FakeInputReader, devices, input_report};
@@ -131,7 +132,7 @@ fn soft_stop_without_a_game_pushes_back_at_both_ends_and_releases() {
         .host()
         .query_coordinator(|c| c.range_lock_state())
         .expect("query")
-        == 0));
+        == RangeLockState::Released));
     broker.finish();
 }
 
@@ -177,7 +178,7 @@ fn soft_stop_replaces_a_playing_game_force_and_detach_clears_it() {
             .host()
             .query_coordinator(|c| c.range_lock_state())
             .expect("query"),
-        0
+        RangeLockState::Released
     );
     assert_eq!(game.release(), 0);
     dll.unload();

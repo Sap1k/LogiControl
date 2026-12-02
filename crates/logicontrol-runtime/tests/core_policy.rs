@@ -7,7 +7,7 @@ mod common;
 
 use common::*;
 use logicontrol_common::{Clock, Micros};
-use logicontrol_engine::{ConditionChangeKind, ConditionSlotChange, Coordinator, CoordinatorEvent};
+use logicontrol_engine::{ConditionChange, ConditionSlotChange, Coordinator, CoordinatorEvent};
 use logicontrol_protocol::{
     ClassicWheelProtocol, ConditionKind, ConditionParameters, FirmwareSlot, RuntimeSettings,
 };
@@ -43,9 +43,9 @@ fn set_settings(
     clock: &logicontrol_common::ManualClock,
     value: RuntimeSettings,
 ) {
-    command(core, clock, move |core, now| {
+    command(core, clock, move |core, _| {
         core.mixer_mut()
-            .set_runtime_settings(now, value)
+            .set_runtime_settings(value)
             .expect("settings");
     });
 }
@@ -197,8 +197,8 @@ fn emergency_stop_disables_idle_autocenter_until_manual_reset() {
     });
     sink.take();
 
-    command(&mut core, &clock, |core, now| {
-        core.mixer_mut().emergency_stop(now)
+    command(&mut core, &clock, |core, _| {
+        core.mixer_mut().emergency_stop()
     });
     assert_eq!(
         sink.take(),
@@ -218,8 +218,8 @@ fn emergency_stop_disables_idle_autocenter_until_manual_reset() {
     command(&mut core, &clock, |_, _| {});
     assert_eq!(sink.take(), vec![Force(0)]);
 
-    command(&mut core, &clock, |core, now| {
-        core.mixer_mut().reset_emergency_stop(now)
+    command(&mut core, &clock, |core, _| {
+        core.mixer_mut().reset_emergency_stop()
     });
     assert_eq!(
         sink.take(),
@@ -243,11 +243,10 @@ fn condition_changes_are_published_in_order_after_the_force() {
         negative_saturation: 10_000,
         dead_band: 0,
     };
-    let change = |kind, slot| ConditionSlotChange {
-        change: kind,
+    let change = |change, slot| ConditionSlotChange {
+        change,
         slot,
         handle: 9,
-        parameters: (kind != ConditionChangeKind::Stop).then_some(spring),
     };
     let (mut core, clock) = core(script.mixer());
     let sink = RecordingSink::new();
@@ -257,13 +256,11 @@ fn condition_changes_are_published_in_order_after_the_force() {
         let mut state = script.lock();
         state
             .changes
-            .push_back(change(ConditionChangeKind::Start, 0));
+            .push_back(change(ConditionChange::Start(spring), 0));
         state
             .changes
-            .push_back(change(ConditionChangeKind::Update, 0));
-        state
-            .changes
-            .push_back(change(ConditionChangeKind::Stop, 0));
+            .push_back(change(ConditionChange::Update(spring), 0));
+        state.changes.push_back(change(ConditionChange::Stop, 0));
         state.stop_all_pending = true;
     }
     command(&mut core, &clock, |_, _| {});
@@ -272,9 +269,9 @@ fn condition_changes_are_published_in_order_after_the_force() {
         vec![
             Barrier(dfgt().stop_all()),
             Force(0),
-            SinkRecord::Condition(change(ConditionChangeKind::Start, 0)),
-            SinkRecord::Condition(change(ConditionChangeKind::Update, 0)),
-            SinkRecord::Condition(change(ConditionChangeKind::Stop, 0)),
+            SinkRecord::Condition(change(ConditionChange::Start(spring), 0)),
+            SinkRecord::Condition(change(ConditionChange::Update(spring), 0)),
+            SinkRecord::Condition(change(ConditionChange::Stop, 0)),
         ]
     );
 }
@@ -290,33 +287,33 @@ fn deadlines_advance_by_whole_periods_and_idle_mixer_does_not_tick() {
     command(&mut core, &clock, move |_, _| s.play(500));
     let first = START.saturating_add(PERIOD);
     assert_eq!(core.next_deadline(), Some(first));
-    assert_eq!(core.step(Micros(first.0 - 1)).kind, StepKind::Idle);
+    assert_eq!(core.step(first - Micros(1)).kind, StepKind::Idle);
 
     // On time.
     clock.set(first);
     let report = core.step(first);
     assert_eq!(report.kind, StepKind::Tick);
     assert_eq!(report.missed_deadlines, 0);
-    assert_eq!(report.next_deadline, Some(Micros(first.0 + 2_000)));
+    assert_eq!(report.next_deadline, Some(first + Micros(2_000)));
 
     // A command between ticks keeps the armed deadline.
     command(&mut core, &clock, |_, _| {});
-    assert_eq!(core.next_deadline(), Some(Micros(first.0 + 2_000)));
+    assert_eq!(core.next_deadline(), Some(first + Micros(2_000)));
 
     // 4.5 ms late: two whole periods are skipped and counted.
-    let late = Micros(first.0 + 2_000 + 4_500);
+    let late = first + Micros(2_000 + 4_500);
     clock.set(late);
     let report = core.step(late);
     assert_eq!(report.missed_deadlines, 2);
-    assert_eq!(report.next_deadline, Some(Micros(first.0 + 8_000)));
+    assert_eq!(report.next_deadline, Some(first + Micros(8_000)));
 
     // An overrunning render (2.5 ms) is counted and skips one period.
     script.lock().render_cost = Some((clock.clone(), Micros(2_500)));
-    let due = Micros(first.0 + 8_000);
+    let due = first + Micros(8_000);
     clock.set(due);
     let report = core.step(due);
     assert_eq!(report.missed_deadlines, 1);
-    assert_eq!(report.next_deadline, Some(Micros(first.0 + 12_000)));
+    assert_eq!(report.next_deadline, Some(first + Micros(12_000)));
     script.lock().render_cost = None;
 
     // The mixer goes idle: the command batch that sees it disarms the timer.
