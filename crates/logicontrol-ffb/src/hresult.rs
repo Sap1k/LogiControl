@@ -60,8 +60,8 @@ pub const ALL: &[(&str, HRESULT)] = &[
 
 /// Maps a broker result to the DirectInput result the game sees.
 ///
-/// The codes that existed in IPC v1 keep the legacy `MapResult` mapping
-/// (`LogiControlFfb.cpp:110-124`, pinned by `provider_mapping.json`). v1's
+/// The codes that existed in IPC v1 keep the legacy provider's `MapResult`
+/// mapping (pinned by `fixtures/legacy/provider_mapping.json`). v1's
 /// `InputLost` (5) is v2's `SessionLost`. Codes new in v2 that mean "the
 /// broker cannot serve this session right now" (`VersionMismatch`, `Timeout`,
 /// `EmergencyStopLatched`, `WrongRole`) map to `DIERR_INPUTLOST`, like
@@ -98,11 +98,20 @@ pub const fn map_error(code: ResultCode) -> HRESULT {
     }
 }
 
-/// Collapses a unit backend result into an HRESULT.
-pub const fn from_unit(result: Result<(), ResultCode>) -> HRESULT {
+/// What an `IDirectInputEffectDriver` method computes: `Ok` is `S_OK`, `Err`
+/// a failure HRESULT (never a success code).
+///
+/// `S_OK` is the only success code an effect-driver method returns, as in
+/// the legacy driver, so `Ok` needs no payload. The non-`S_OK` success code
+/// this DLL returns (`S_FALSE` from `DllCanUnloadNow`) belongs to an export
+/// that returns a bare [`HRESULT`].
+pub type DiResult<T = ()> = Result<T, HRESULT>;
+
+/// Collapses a [`DiResult`] into the HRESULT the method returns.
+pub const fn from_result(result: DiResult) -> HRESULT {
     match result {
         Ok(()) => S_OK,
-        Err(code) => map_error(code),
+        Err(hr) => hr,
     }
 }
 
@@ -117,7 +126,7 @@ pub const fn from_unit(result: Result<(), ResultCode>) -> HRESULT {
 ///
 /// Success codes other than `S_OK` cannot pass through `Result<()>` and come
 /// out as `S_OK`. None are produced: like the legacy driver, every method
-/// returns `S_OK` or a failure.
+/// returns `S_OK` or a failure (see [`DiResult`]).
 pub fn into_result(hr: HRESULT) -> windows::core::Result<()> {
     if hr.is_ok() {
         Ok(())
@@ -182,7 +191,10 @@ mod tests {
         assert_eq!(map_result(ResultCode::Conflict), E_FAIL);
         assert_eq!(map_result(ResultCode::StorageError), E_FAIL);
         assert_eq!(map_error(ResultCode::Ok), E_FAIL);
-        assert_eq!(from_unit(Ok(())), S_OK);
-        assert_eq!(from_unit(Err(ResultCode::NotFound)), DIERR_NOTDOWNLOADED);
+        assert_eq!(from_result(Ok(())), S_OK);
+        assert_eq!(
+            from_result(Err(map_error(ResultCode::NotFound))),
+            DIERR_NOTDOWNLOADED
+        );
     }
 }
