@@ -133,7 +133,7 @@ impl DeviceMachine {
         diagnostics: Arc<dyn DiagnosticSink>,
     ) -> Self {
         Self {
-            options: options.sanitized(),
+            options,
             resolver,
             diagnostics,
             registry: BTreeMap::new(),
@@ -160,7 +160,7 @@ impl DeviceMachine {
         }
     }
 
-    /// The options in use (sanitized).
+    /// The options in use.
     pub fn options(&self) -> &DeviceOptions {
         &self.options
     }
@@ -294,7 +294,7 @@ impl DeviceMachine {
 
     fn arm_debounce(&mut self, now: Micros) {
         if self.timers.debounce.is_none() {
-            let at = now + self.options.rescan_debounce;
+            let at = now + Micros::from_duration(self.options.rescan_debounce);
             self.timers.debounce = Some(self.schedule(at));
         }
     }
@@ -472,7 +472,7 @@ impl DeviceMachine {
             attach,
             reason,
             reset_effects: true,
-            stop_timeout: self.options.output_ready_timeout.to_duration(),
+            stop_timeout: self.options.output_ready_timeout,
         };
         self.start_op(OpKind::Detach { reason }, |op| DeviceAction::Detach {
             op,

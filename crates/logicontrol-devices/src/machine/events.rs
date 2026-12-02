@@ -10,6 +10,7 @@ use logicontrol_protocol::catalog::WheelDefinition;
 use logicontrol_protocol::ipc::ResultCode;
 use logicontrol_protocol::{FailureCause, RuntimeSettings};
 use std::fmt;
+use std::time::Duration;
 
 /// Where a settings change comes from.
 #[derive(Copy, Clone, Eq, PartialEq, Hash, Debug)]
@@ -215,7 +216,7 @@ pub enum DeviceAction {
         /// The compatibility presentation.
         device: HidDeviceInfo,
         /// Calibration timeout.
-        timeout: Micros,
+        timeout: Duration,
     },
     /// Operation: open `device` and send each report with
     /// `set_output_report` (`HidD_SetOutputReport`), never `WriteFile`

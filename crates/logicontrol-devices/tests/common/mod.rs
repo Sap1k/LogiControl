@@ -32,14 +32,14 @@ pub const DISABLE_AUTOCENTER: [u8; 8] = [0, 0xF5, 0, 0, 0, 0, 0, 0];
 /// the native-mode poll interval equal to the debounce like the legacy loop.
 pub fn test_options() -> DeviceOptions {
     DeviceOptions {
-        rescan_debounce: Micros::from_millis(1),
-        native_mode_timeout: Micros::from_millis(100),
-        native_mode_poll_interval: Micros::from_millis(1),
-        calibration_timeout: Micros::from_millis(100),
-        native_mode_settle_delay: Micros::ZERO,
-        output_ready_timeout: Micros::from_secs(1),
-        power_retry_delay: Micros::from_secs(1),
-        select_timeout: Micros::from_secs(10),
+        rescan_debounce: Duration::from_millis(1),
+        native_mode_timeout: Duration::from_millis(100),
+        native_mode_poll_interval: Duration::from_millis(1),
+        calibration_timeout: Duration::from_millis(100),
+        native_mode_settle_delay: Duration::ZERO,
+        output_ready_timeout: Duration::from_secs(1),
+        power_retry_delay: Duration::from_secs(1),
+        select_timeout: Duration::from_secs(10),
     }
 }
 

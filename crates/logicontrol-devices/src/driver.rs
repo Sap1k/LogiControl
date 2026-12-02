@@ -151,7 +151,7 @@ impl DeviceManagerHandle {
             revision: Mutex::new(1),
             changed: Condvar::new(),
         });
-        let options = config.options.sanitized();
+        let options = config.options;
         let driver_shared = Arc::clone(&shared);
         let driver_input = input.clone();
         let driver = std::thread::Builder::new()
@@ -168,14 +168,18 @@ impl DeviceManagerHandle {
     }
 
     fn short_timeout(&self) -> Duration {
-        (self.inner.options.output_ready_timeout.to_duration() * 2).max(Duration::from_secs(1))
+        self.inner
+            .options
+            .output_ready_timeout
+            .saturating_mul(2)
+            .max(Duration::from_secs(1))
     }
 
     /// Pins a wheel (`None` for automatic selection) and
     /// waits until the transition it causes has ended (attached, faulted,
     /// waiting for power, or superseded), at most `select_timeout`.
     pub fn select(&self, device: Option<DeviceId>) -> Result<(), SelectError> {
-        let timeout = self.inner.options.select_timeout.to_duration();
+        let timeout = self.inner.options.select_timeout;
         match self.inner.request(Request::Select(device), Some(timeout)) {
             Some(ReplyOutcome::Select(SelectResult::Applied)) => Ok(()),
             Some(ReplyOutcome::Select(SelectResult::UnknownDevice)) => {
@@ -225,7 +229,7 @@ impl DeviceManagerHandle {
     /// (`InvalidArgument`) while the wheel is present or attached, during
     /// shutdown, or when the store refuses.
     pub fn remove_configuration(&self, configuration: ConfigurationId) -> Result<(), ResultCode> {
-        let timeout = self.inner.options.select_timeout.to_duration();
+        let timeout = self.inner.options.select_timeout;
         match self
             .inner
             .request(Request::Remove(configuration), Some(timeout))

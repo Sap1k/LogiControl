@@ -42,11 +42,11 @@ impl WallClock for FixedWallClock {
 /// timeouts (CPU contention), normal thread priority.
 pub fn test_options() -> HostOptions {
     let mut options = HostOptions::default();
-    options.device.rescan_debounce = Micros::ZERO;
-    options.device.native_mode_settle_delay = Micros::ZERO;
-    options.device.native_mode_poll_interval = Micros::ZERO;
-    options.device.select_timeout = Micros::from_secs(10);
-    options.device.output_ready_timeout = Micros::from_secs(5);
+    options.device.rescan_debounce = Duration::ZERO;
+    options.device.native_mode_settle_delay = Duration::ZERO;
+    options.device.native_mode_poll_interval = Duration::ZERO;
+    options.device.select_timeout = Duration::from_secs(10);
+    options.device.output_ready_timeout = Duration::from_secs(5);
     options.raise_priority = false;
     options.runtime_invoke_timeout = Duration::from_secs(5);
     options.emergency_stop_timeout = Duration::from_secs(5);

@@ -14,6 +14,10 @@ use logicontrol_common::{Micros, Severity};
 use logicontrol_hid::{HidDeviceInfo, HidError, SteeringCalibrationObservation};
 use logicontrol_protocol::catalog::WheelIdentity;
 use logicontrol_protocol::{ClassicWheelProtocol, DeviceLifecycleState, LifecycleReason};
+use std::time::Duration;
+
+/// The shortest wait before calibrating again after a calibration timeout.
+const MINIMUM_POWER_RETRY_DELAY: Duration = Duration::from_millis(1);
 
 impl DeviceMachine {
     /// Uses `candidate`: attaches it when it is already native, otherwise
@@ -125,8 +129,11 @@ impl DeviceMachine {
                 });
             }
             Err(HidError::Timeout) => {
-                let delay = Micros(self.options.power_retry_delay.0.max(1_000));
-                let retry_after = now + delay;
+                let delay = self
+                    .options
+                    .power_retry_delay
+                    .max(MINIMUM_POWER_RETRY_DELAY);
+                let retry_after = now + Micros::from_duration(delay);
                 self.attempts
                     .insert(target.wheel, Attempt::WaitingForPower { retry_after });
                 self.set_state(
@@ -165,7 +172,7 @@ impl DeviceMachine {
                     started: now,
                     polling: false,
                 });
-                let at = now + self.options.native_mode_poll_interval;
+                let at = now + Micros::from_duration(self.options.native_mode_poll_interval);
                 self.timers.transition = Some(self.schedule(at));
             }
             Err(error) => {
@@ -231,7 +238,7 @@ impl DeviceMachine {
                 );
             }
             [] => {
-                if now - started >= self.options.native_mode_timeout {
+                if now - started >= Micros::from_duration(self.options.native_mode_timeout) {
                     self.fault(LifecycleReason::NativeModeTimeout);
                 } else {
                     self.step(Step::AwaitingNative {
@@ -239,7 +246,7 @@ impl DeviceMachine {
                         started,
                         polling: false,
                     });
-                    let at = now + self.options.native_mode_poll_interval;
+                    let at = now + Micros::from_duration(self.options.native_mode_poll_interval);
                     self.timers.transition = Some(self.schedule(at));
                 }
             }
@@ -273,9 +280,9 @@ impl DeviceMachine {
             identity: target.identity,
             protocol,
         };
-        if settle && self.options.native_mode_settle_delay > Micros::ZERO {
+        if settle && !self.options.native_mode_settle_delay.is_zero() {
             self.step(Step::Settling(native));
-            let at = now + self.options.native_mode_settle_delay;
+            let at = now + Micros::from_duration(self.options.native_mode_settle_delay);
             self.timers.transition = Some(self.schedule(at));
         } else {
             self.detach_then(

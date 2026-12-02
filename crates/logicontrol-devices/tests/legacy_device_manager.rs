@@ -324,7 +324,7 @@ fn calibration_timeout_retries_without_usb_removal_and_later_attaches() {
         .set_on_success(move || enumerator.set_devices(vec![switched_to.clone()]));
     let clock = ManualClock::new(Micros::ZERO);
     let options = DeviceOptions {
-        power_retry_delay: Micros::from_millis(1),
+        power_retry_delay: Duration::from_millis(1),
         ..test_options()
     };
     let handle = fixture.spawn(options, &clock);
@@ -655,7 +655,7 @@ fn selection_supersedes_native_settle_before_opening_old_native_endpoint() {
         vec![dfgt_native.clone(), g27.clone()],
     ]);
     let mut driver = fixture.inline_with(DeviceOptions {
-        native_mode_settle_delay: Micros::from_secs(30),
+        native_mode_settle_delay: Duration::from_secs(30),
         ..test_options()
     });
     driver.scan_once();

@@ -104,7 +104,7 @@ impl Executor {
                 op,
                 result: self.backend.calibration.wait_for_completion(
                     &device,
-                    timeout.to_duration(),
+                    timeout,
                     &control.token,
                 ),
             },
@@ -139,7 +139,7 @@ impl Executor {
     }
 
     fn timeout(&self) -> Duration {
-        self.options.output_ready_timeout.to_duration()
+        self.options.output_ready_timeout
     }
 
     fn mode_switch(
