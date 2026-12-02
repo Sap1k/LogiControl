@@ -110,7 +110,7 @@ DFGT evidence was produced by the earlier .NET/C++ implementation.
 | `logicontrol-service` | Request dispatch, control service, input monitor, soft-stop feed, `host` wiring; the in-process test broker (feature `testing`) |
 | `logicontrol-broker` | Broker executable and command-line client |
 | `logicontrol-ffb` | DirectInput effect-driver COM DLL (`cdylib`, x86 and x64) |
-| `logicontrol-ui` | Slint control panel; a broker client that never writes HID |
+| `logicontrol-ui` | Slint control panel (generated Slint code in `logicontrol_ui::ui`); a broker client that never writes HID; the reducer `Harness` (feature `testing`) |
 | `logicontrol-setup` | Provider registration tool and library |
 | `logicontrol-e2e` | End-to-end tests: the real provider DLL driven through COM against the real service on fake HID |
 
@@ -139,7 +139,9 @@ Dependency rules:
   does not depend on declares a small trait (`devices` declares `OutputLink`
   and `WheelConfigResolver`; `engine` declares `SettingsPolicy`).
   `logicontrol-service` implements them and wires everything together.
-- `logicontrol-ui` and `logicontrol-setup` do not depend on `logicontrol-hid`.
+- `logicontrol-ui` and `logicontrol-setup` do not depend on `logicontrol-hid`,
+  not even as a dev-dependency (the ui's tests reach fake HID only through
+  `logicontrol_service::testing`).
 
 Keep protocol code deterministic and testable with fake time and fake
 transports. Keep Windows handles behind RAII owners. Avoid placing
@@ -180,6 +182,8 @@ catalog's strategies.
   `mod common;` and one module per test file. A file stays a binary of its
   own only when it needs its own process (a `#[global_allocator]`, counts of
   the process's threads, handles or COM objects); its `main.rs` says why.
+  `logicontrol-ui` has two: `tests/it` (no Slint backend) and `tests/headless`
+  (Slint's testing backend).
 - `fixtures/legacy/` is the reference for the report encoders and the engine
   arithmetic. HID report bytes and numeric results that reach the wheel keep
   the legacy behavior unless that behavior is the bug; when a fix changes a

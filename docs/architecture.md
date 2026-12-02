@@ -268,17 +268,23 @@ of all of them. The broker's control service decodes each frame once into an
 `AnyControlRequest` and dispatches on its variant; the client sends every call
 through the same types. `logicontrol-client` wraps them in the
 `ControlApi` trait; `PipeControlClient` is the pipe implementation used by
-the broker's command-line client and by the control panel. It connects lazily on the
-first request and, after a transport failure, makes exactly one connect
+the broker's command-line client and by the control panel. It connects
+lazily on the first request and, after a transport failure, makes exactly one connect
 attempt on the next request (no retry loops).
 
-The UI (`logicontrol-ui`) is built around one state value and one reducer:
+The UI (`logicontrol-ui`) is built around one state value and one reducer.
+The `.slint` sources under `ui/` are compiled by `build.rs`; the generated
+components and globals live in `logicontrol_ui::ui` (`MainWindow` and
+`AppTray` are re-exported at the crate root).
 
 - `state`: the whole control-panel state as plain data.
-- `reduce`: `reduce(&mut AppState, UiEvent) -> Vec<Effect>` is the only
-  place state changes. Effects are requests, timers and host actions.
-- `present`: a pure mapping from the state to the Slint globals; lists are
-  updated in place by key (`keyed_model`).
+- `reduce` (`src/reduce/`): `reduce(&mut AppState, UiEvent) -> Vec<Effect>`
+  is the only place state changes. Effects are requests, timers and host
+  actions.
+- `present` (`src/present/`): a pure mapping from the state to the Slint
+  globals, one module per page or surface; lists are updated in place by key
+  (`keyed_model`).
+- `app`: the glue between Slint, the reducer, the workers and the host.
 - `worker`: a request thread (`logicontrol-ui-requests`) and a separate
   safety thread (`logicontrol-ui-safety`) for Emergency Stop and the force
   test, each with its own `ControlApi`, so a safety request never waits
@@ -286,8 +292,15 @@ The UI (`logicontrol-ui`) is built around one state value and one reducer:
 - Timers: overview poll every 1 s (with `ifChangedSince`, paused while the
   window is hidden), input snapshots about every 16 ms while the input
   monitor runs, force-test renewal every 100 ms.
-- `fake`: an in-memory broker used by tests and by `--mock`.
-
+- `fake`: an in-memory broker (`FakeBroker`) used by tests, screenshots
+  and `--mock`; `scenario` scripts it into named demo situations.
+- `mock`: `MockHost`, the host of `--mock`, screenshots and the headless
+  window tests; it touches nothing real.
+- `harness` (only with the crate's `testing` feature, which the crate's own
+  tests enable): `Harness`, a deterministic driver that runs request effects
+  inline against `FakeBroker` connections or, with `Harness::with_clients`,
+  any `ControlApi`, and records every other effect. No production build
+  contains it.
 - `host`: performs every effect that is not a request or a timer, each
   concern behind a small seam so tests use fakes and temp directories.
   `RealHost` wires the Windows implementations together; slow work runs on
@@ -336,9 +349,18 @@ What the host does (`crates/logicontrol-ui/src/host`):
   started by someone else keeps its own options.
 - **Provider setup** (`setup.rs`): see the next section.
 
-`--mock` replaces the broker with `fake::FakeBroker` and the host with a
-demo host; it touches no broker, registry or file. `--version` and `--help`
-are answered before anything else (no window, no single-instance check).
+`--mock` replaces the broker with `fake::FakeBroker` and the host with
+`mock::MockHost`; it touches no broker, registry or file. The command line is
+clap's (`cli.rs`): `--version`, `--help` and usage errors are answered
+before anything else (no window, no single-instance check), with exit code 0
+for help and version and 2 for a usage error.
+
+The control panel's integration tests are two binaries: `tests/it/` (the
+reducer, scenarios, force test, provider flow, the worker and pipe paths
+against a scripted server, and the reducer against the real in-process
+broker from `logicontrol_service::testing`) and `tests/headless/` (the
+window on Slint's headless testing backend with mock time, running the
+real state machine against `FakeBroker` scenarios).
 
 ## Provider registration
 
@@ -388,8 +410,9 @@ Windows shows its consent prompt. It passes `--quiet` and `--result-file`
 with a new `%TEMP%\logicontrol-setup-<uuid>.json`, waits up to five
 minutes, reads the result document and deletes it. A declined prompt is
 reported as "nothing was changed". Tests drive this procedure with a fake
-runner (`crates/logicontrol-ui/tests/provider_flow.rs`); nothing is run
-elevated by a test.
+runner (the unit tests in `crates/logicontrol-ui/src/host/setup.rs`) and
+the reducer's side of it in `crates/logicontrol-ui/tests/it/provider_flow.rs`;
+nothing is run elevated by a test.
 
 ## Trust boundaries
 

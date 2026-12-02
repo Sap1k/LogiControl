@@ -71,7 +71,8 @@ the tests. It fails when:
   DirectInput.
 - The control panel's tests use the in-memory fake broker, or host the real
   service in-process on fake HID with a unique instance and a temporary
-  data directory (`crates/logicontrol-ui/tests/real_broker.rs`). Its host
+  data directory (`crates/logicontrol-ui/tests/it/real_broker.rs`, on the
+  shared `logicontrol_service::testing` broker). Its host
   pieces (broker process, setup runner, sign-in `Run` value, preferences)
   sit behind seams that tests replace with fakes and temp directories.
   `--mock` touches nothing real.
@@ -90,7 +91,8 @@ trait. The tests use `registry::memory::MemoryRegistry`. CI never runs
 `install`, `repair` or `uninstall`. Only `status` and `plan`, which are
 read-only, may be run against the real registry. The control panel's
 provider flow is tested with a fake elevated runner
-(`crates/logicontrol-ui/tests/provider_flow.rs`); no test starts the setup
+(`crates/logicontrol-ui/src/host/setup.rs` and
+`crates/logicontrol-ui/tests/it/provider_flow.rs`); no test starts the setup
 tool elevated.
 
 ### What a green run proves
@@ -121,8 +123,8 @@ the client, enforces its limits:
 The UI also stops the test itself on release, direction change, navigation,
 window deactivation, hide, close, exit, wheel change, Emergency Stop,
 disconnect, any error reply, a provider session appearing, and unanswered
-renewals (tests in `crates/logicontrol-ui/tests/force_test.rs`; window
-deactivation through the real window hook in `ui_host.rs`). Those are
+renewals (tests in `crates/logicontrol-ui/tests/it/force_test.rs`; window
+deactivation through the real window hook in `tests/headless/ui_host.rs`). Those are
 conveniences; the broker's lease is the authoritative stop.
 
 ## Emergency Stop latch
