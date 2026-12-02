@@ -4,22 +4,27 @@
 
 use crate::api::{ClientError, ClientResult, ControlApi};
 use logicontrol_common::{ConfigurationId, DeviceId};
-use logicontrol_ipc::{ClientConnection, ConnectError, InstanceName, PipeName, RequestError};
+use logicontrol_ipc::{
+    ClientConnection, ConnectError, InstanceName, NameError, PipeName, RequestError,
+};
 use logicontrol_protocol::control::{
-    BrokerInfo, BrokerTelemetryStatus, DeleteProfileRequest, DiagnosticEventPage,
-    DiagnosticPageRequest, DiagnosticSnapshot, ForceTestLease, ForceTestRequest, GameProfileInfo,
-    ImportRequest, ImportSummary, InputSnapshot, InputSnapshotRequest, Overview, OverviewRequest,
-    RecentApplicationInfo, ResetEmergencyStopRequest, SelectWheelRequest, SetWheelDefaultRequest,
-    ShutdownRequest, UpsertProfileRequest, ValidationReport, WheelConfigurationRequest,
+    BrokerInfo, BrokerTelemetryStatus, ControlRequest, DeleteProfile, DeleteProfileRequest,
+    DiagnosticEventPage, DiagnosticPageRequest, DiagnosticSnapshot, EmergencyStop, ForceTestLease,
+    ForceTestRequest, GameProfileInfo, GetBrokerInfo, GetDiagnosticEvents, GetDiagnostics,
+    GetInputSnapshot, GetOverview, GetProfiles, GetRecentApplications, GetRuntimeSettings,
+    GetTelemetry, ImportProfiles, ImportRequest, ImportSummary, InputSnapshot,
+    InputSnapshotRequest, Overview, OverviewRequest, RecentApplicationInfo,
+    RemoveWheelConfiguration, ResetEmergencyStop, ResetEmergencyStopRequest, SelectWheel,
+    SelectWheelRequest, SetForceTest, SetRuntimeSettings, SetWheelDefault, SetWheelDefaultRequest,
+    Shutdown, ShutdownRequest, StartInputMonitor, StopInputMonitor, UpsertProfile,
+    UpsertProfileRequest, ValidateProfile, ValidationReport, WheelConfigurationRequest,
     WheelProfileSet,
 };
 use logicontrol_protocol::ipc::error_body::ErrorBody;
-use logicontrol_protocol::ipc::hello::{BUILD_ID_LEN, HelloRequest, HelloResponse, pack_version};
+use logicontrol_protocol::ipc::hello::{HELLO_BUILD_ID, HelloRequest, HelloResponse, VERSION};
 use logicontrol_protocol::ipc::limits::CONTROL_REQUEST_DEADLINE_MS;
-use logicontrol_protocol::ipc::{Arch, PROTOCOL_MINOR, ResultCode, Role, opcode};
+use logicontrol_protocol::ipc::{Arch, PROTOCOL_MINOR, ResultCode, Role};
 use logicontrol_protocol::model::RuntimeSettings;
-use serde::Serialize;
-use serde::de::DeserializeOwned;
 use std::time::Duration;
 
 /// Default per-request deadline (5 s).
@@ -37,65 +42,24 @@ pub const DEFAULT_CONNECT_WAIT: Duration = Duration::from_millis(1_000);
 /// Deadline for the best-effort Goodbye sent on drop.
 pub const GOODBYE_DEADLINE: Duration = Duration::from_millis(250);
 
-/// Compile-time environment variable holding the 40-hex-digit git commit
-/// (`LOGICONTROL_BUILD_ID`); absent or malformed means a build ID of zeros.
-pub const BUILD_ID_ENV_VAR: &str = "LOGICONTROL_BUILD_ID";
-
-/// This crate's version packed for Hello (`major << 24 | minor << 16 | patch`).
-pub fn client_version() -> u32 {
-    let part = |text: &str| text.parse::<u32>().unwrap_or(0);
-    let major = part(env!("CARGO_PKG_VERSION_MAJOR")).min(u32::from(u8::MAX)) as u8;
-    let minor = part(env!("CARGO_PKG_VERSION_MINOR")).min(u32::from(u8::MAX)) as u8;
-    let patch = part(env!("CARGO_PKG_VERSION_PATCH")).min(u32::from(u16::MAX)) as u16;
-    pack_version(major, minor, patch)
-}
-
-/// The build ID baked in at compile time, or zeros.
-pub fn client_build_id() -> [u8; BUILD_ID_LEN] {
-    option_env!("LOGICONTROL_BUILD_ID")
-        .and_then(parse_build_id)
-        .unwrap_or([0; BUILD_ID_LEN])
-}
-
-/// Parses 40 hex digits into a SHA-1.
-pub fn parse_build_id(text: &str) -> Option<[u8; BUILD_ID_LEN]> {
-    let text = text.trim();
-    if text.len() != BUILD_ID_LEN * 2 || !text.is_ascii() {
-        return None;
-    }
-    let mut out = [0u8; BUILD_ID_LEN];
-    for (index, byte) in out.iter_mut().enumerate() {
-        *byte = u8::from_str_radix(&text[index * 2..index * 2 + 2], 16).ok()?;
-    }
-    Some(out)
-}
-
-/// The Hello this client sends on the control pipe.
+/// The Hello this client sends on the control pipe: this build's
+/// [`VERSION`] and [`HELLO_BUILD_ID`].
 pub fn control_hello() -> HelloRequest {
     HelloRequest::new(
         Role::Control,
         Arch::current(),
         PROTOCOL_MINOR,
-        client_version(),
-        client_build_id(),
+        VERSION,
+        HELLO_BUILD_ID,
     )
 }
 
 /// Whether the broker's control pipe exists for `instance` (`None` = the
-/// production name). Connects to nothing. An invalid instance name is a
-/// [`ClientError::Protocol`] error.
-pub fn control_pipe_exists(instance: Option<&str>) -> ClientResult<bool> {
-    let name = control_pipe_name(instance)?;
+/// production name). Connects to nothing. A pipe name that cannot be built
+/// (the current user's SID is unavailable) is a [`ClientError::Protocol`] error.
+pub fn control_pipe_exists(instance: Option<&InstanceName>) -> ClientResult<bool> {
+    let name = PipeName::for_current_user(Role::Control, instance)?;
     Ok(logicontrol_ipc::pipe_exists(&name))
-}
-
-fn control_pipe_name(instance: Option<&str>) -> ClientResult<PipeName> {
-    let instance = instance
-        .map(InstanceName::new)
-        .transpose()
-        .map_err(|e| ClientError::Protocol(e.to_string()))?;
-    PipeName::for_current_user(Role::Control, instance.as_ref())
-        .map_err(|e| ClientError::Protocol(e.to_string()))
 }
 
 /// The control-plane client over the named pipe.
@@ -133,7 +97,7 @@ impl std::fmt::Debug for PipeControlClient {
 
 impl PipeControlClient {
     /// Connects to the control pipe of `instance` (`None` = production).
-    pub fn connect(instance: Option<&str>) -> ClientResult<Self> {
+    pub fn connect(instance: Option<&InstanceName>) -> ClientResult<Self> {
         let mut client = Self::disconnected(instance)?;
         client.reconnect()?;
         Ok(client)
@@ -142,16 +106,16 @@ impl PipeControlClient {
     /// Connects to the instance named by `LOGICONTROL_IPC_INSTANCE`, or the
     /// production pipe when it is unset.
     pub fn connect_default() -> ClientResult<Self> {
-        let instance =
-            InstanceName::from_env().map_err(|e| ClientError::Protocol(e.to_string()))?;
-        Self::connect(instance.as_ref().map(InstanceName::as_str))
+        let instance = InstanceName::from_env()?;
+        Self::connect(instance.as_ref())
     }
 
     /// A client for `instance` that has not connected yet; the first call (or
-    /// [`Self::reconnect`]) connects.
-    pub fn disconnected(instance: Option<&str>) -> ClientResult<Self> {
+    /// [`Self::reconnect`]) connects. Fails only when the pipe name cannot
+    /// be built (the current user's SID is unavailable).
+    pub fn disconnected(instance: Option<&InstanceName>) -> ClientResult<Self> {
         Ok(Self {
-            name: control_pipe_name(instance)?,
+            name: PipeName::for_current_user(Role::Control, instance)?,
             connection: None,
             hello: None,
             request_deadline: DEFAULT_REQUEST_DEADLINE,
@@ -164,6 +128,7 @@ impl PipeControlClient {
         self.request_deadline = deadline;
     }
 
+    /// The deadline for each request and the Hello exchange.
     pub fn request_deadline(&self) -> Duration {
         self.request_deadline
     }
@@ -173,6 +138,7 @@ impl PipeControlClient {
         self.connect_wait = wait;
     }
 
+    /// Whether a connection is open and not poisoned by an earlier failure.
     pub fn is_connected(&self) -> bool {
         self.connection.as_ref().is_some_and(|c| !c.is_poisoned())
     }
@@ -182,6 +148,7 @@ impl PipeControlClient {
         self.hello.as_ref()
     }
 
+    /// The control pipe this client connects to.
     pub fn pipe_name(&self) -> &PipeName {
         &self.name
     }
@@ -194,8 +161,7 @@ impl PipeControlClient {
             &control_hello(),
             self.connect_wait,
             self.request_deadline,
-        )
-        .map_err(map_connect)?;
+        )?;
         self.connection = Some(connection);
         self.hello = Some(hello);
         Ok(())
@@ -219,26 +185,18 @@ impl PipeControlClient {
         };
         let response = match connection.request(opcode, payload, self.request_deadline) {
             Ok(response) => response,
-            Err(RequestError::PayloadTooLarge { len, max }) => {
-                return Err(ClientError::Protocol(format!(
-                    "request of {len} bytes exceeds the {max}-byte limit"
-                )));
-            }
+            // Nothing was sent; the connection stays usable.
+            Err(error @ RequestError::PayloadTooLarge { .. }) => return Err(error.into()),
             Err(error) => {
                 self.connection = None;
-                return Err(map_request(error));
+                return Err(error.into());
             }
         };
         if response.status.is_ok() {
             return Ok(response.payload);
         }
         match ErrorBody::decode(&response.payload) {
-            Ok(body) => Err(ClientError::Broker {
-                code: response.status,
-                kind: body.kind,
-                field: (!body.field.is_empty()).then_some(body.field),
-                message: body.message,
-            }),
+            Ok(body) => Err(broker_error(response.status, body)),
             Err(error) => Err(ClientError::Protocol(format!(
                 "undecodable error body for {}: {error}",
                 response.status
@@ -246,28 +204,16 @@ impl PipeControlClient {
         }
     }
 
-    fn call_json<T: DeserializeOwned>(&mut self, opcode: u16, payload: &[u8]) -> ClientResult<T> {
-        let reply = self.call(opcode, payload)?;
-        parse(opcode, &reply)
-    }
-
-    /// A reply that may be empty ("not modified").
-    fn call_optional<T: DeserializeOwned>(
-        &mut self,
-        opcode: u16,
-        payload: &[u8],
-    ) -> ClientResult<Option<T>> {
-        let reply = self.call(opcode, payload)?;
-        if reply.is_empty() {
-            Ok(None)
-        } else {
-            parse(opcode, &reply).map(Some)
-        }
-    }
-
-    /// For responses the protocol defines as empty; any payload is ignored.
-    fn call_empty(&mut self, opcode: u16, payload: &[u8]) -> ClientResult<()> {
-        self.call(opcode, payload).map(drop)
+    /// One typed exchange: encodes `request`, sends it with its opcode and
+    /// decodes the successful reply. An unparsable reply is a
+    /// [`ClientError::Protocol`] error and leaves the connection open.
+    fn send<R: ControlRequest>(&mut self, request: &R) -> ClientResult<R::Response> {
+        let payload = request
+            .encode()
+            .map_err(|e| ClientError::Protocol(format!("cannot encode request: {e}")))?;
+        let reply = self.call(R::OPCODE, &payload)?;
+        R::decode_response(&reply)
+            .map_err(|e| ClientError::Protocol(format!("reply to opcode {:#06x}: {e}", R::OPCODE)))
     }
 }
 
@@ -277,209 +223,188 @@ impl Drop for PipeControlClient {
     }
 }
 
-fn to_json<T: Serialize>(value: &T) -> ClientResult<Vec<u8>> {
-    serde_json::to_vec(value)
-        .map_err(|e| ClientError::Protocol(format!("cannot encode request: {e}")))
-}
-
-fn parse<T: DeserializeOwned>(opcode: u16, payload: &[u8]) -> ClientResult<T> {
-    serde_json::from_slice(payload)
-        .map_err(|e| ClientError::Protocol(format!("reply to opcode {opcode:#06x}: {e}")))
-}
-
-fn map_connect(error: ConnectError) -> ClientError {
-    match error {
-        ConnectError::NotFound => ClientError::NotRunning,
-        ConnectError::Busy | ConnectError::Timeout => ClientError::Timeout,
-        ConnectError::AccessDenied | ConnectError::ServerNotOwnedByUser => {
-            ClientError::ServerNotOwnedByUser
-        }
-        ConnectError::VersionMismatch {
-            broker_major,
-            broker_minor,
-        } => ClientError::VersionMismatch {
-            broker_major,
-            broker_minor,
-        },
-        ConnectError::WrongRole { body } => refused(ResultCode::WrongRole, body),
-        ConnectError::ConnectionLimit { body } => refused(ResultCode::DeviceFull, body),
-        ConnectError::EmergencyStopLatched { body } => {
-            refused(ResultCode::EmergencyStopLatched, body)
-        }
-        ConnectError::Refused { status, body } => refused(status, body),
-        ConnectError::Disconnected => ClientError::Disconnected,
-        ConnectError::Protocol(fault) => ClientError::Protocol(fault.to_string()),
-        ConnectError::Io(error) => ClientError::Protocol(format!("cannot connect: {error}")),
+/// A broker refusal carried in an [`ErrorBody`].
+fn broker_error(code: ResultCode, body: ErrorBody) -> ClientError {
+    ClientError::Broker {
+        code,
+        kind: body.kind,
+        field: (!body.field.is_empty()).then_some(body.field),
+        message: body.message,
     }
 }
 
+/// A refused Hello: the broker's error body, or a protocol error without one.
 fn refused(code: ResultCode, body: Option<ErrorBody>) -> ClientError {
     match body {
-        Some(body) => ClientError::Broker {
-            code,
-            kind: body.kind,
-            field: (!body.field.is_empty()).then_some(body.field),
-            message: body.message,
-        },
+        Some(body) => broker_error(code, body),
         None => ClientError::Protocol(format!("Hello refused with {code} and no valid error body")),
     }
 }
 
-fn map_request(error: RequestError) -> ClientError {
-    match error {
-        RequestError::Timeout => ClientError::Timeout,
-        RequestError::Poisoned | RequestError::Disconnected => ClientError::Disconnected,
-        RequestError::Protocol(fault) => ClientError::Protocol(fault.to_string()),
-        RequestError::PayloadTooLarge { len, max } => ClientError::Protocol(format!(
-            "request of {len} bytes exceeds the {max}-byte limit"
-        )),
-        RequestError::Io(_) => ClientError::Disconnected,
+/// An instance name or pipe name that cannot be built.
+impl From<NameError> for ClientError {
+    fn from(error: NameError) -> Self {
+        Self::Protocol(error.to_string())
+    }
+}
+
+impl From<ConnectError> for ClientError {
+    fn from(error: ConnectError) -> Self {
+        match error {
+            ConnectError::NotFound => Self::NotRunning,
+            ConnectError::Busy | ConnectError::Timeout => Self::Timeout,
+            ConnectError::AccessDenied | ConnectError::ServerNotOwnedByUser => {
+                Self::ServerNotOwnedByUser
+            }
+            ConnectError::VersionMismatch {
+                broker_major,
+                broker_minor,
+            } => Self::VersionMismatch {
+                broker_major,
+                broker_minor,
+            },
+            ConnectError::WrongRole { body } => refused(ResultCode::WrongRole, body),
+            ConnectError::ConnectionLimit { body } => refused(ResultCode::DeviceFull, body),
+            ConnectError::EmergencyStopLatched { body } => {
+                refused(ResultCode::EmergencyStopLatched, body)
+            }
+            ConnectError::Refused { status, body } => refused(status, body),
+            ConnectError::Disconnected => Self::Disconnected,
+            ConnectError::Protocol(fault) => Self::Protocol(fault.to_string()),
+            ConnectError::Io(error) => Self::Protocol(format!("cannot connect: {error}")),
+        }
+    }
+}
+
+impl From<RequestError> for ClientError {
+    fn from(error: RequestError) -> Self {
+        match error {
+            RequestError::Timeout => Self::Timeout,
+            RequestError::Poisoned | RequestError::Disconnected | RequestError::Io(_) => {
+                Self::Disconnected
+            }
+            RequestError::Protocol(fault) => Self::Protocol(fault.to_string()),
+            RequestError::PayloadTooLarge { len, max } => Self::Protocol(format!(
+                "request of {len} bytes exceeds the {max}-byte limit"
+            )),
+        }
     }
 }
 
 impl ControlApi for PipeControlClient {
     fn overview(&mut self, if_changed_since: Option<u64>) -> ClientResult<Option<Overview>> {
-        let payload = match if_changed_since {
-            None => Vec::new(),
-            Some(revision) => to_json(&OverviewRequest {
-                if_changed_since: Some(revision),
-            })?,
-        };
-        self.call_optional(opcode::GET_OVERVIEW, &payload)
+        self.send(&GetOverview(OverviewRequest { if_changed_since }))
     }
 
     fn select_wheel(&mut self, device: DeviceId) -> ClientResult<Overview> {
-        let payload = to_json(&SelectWheelRequest { device_id: device })?;
-        self.call_json(opcode::SELECT_WHEEL, &payload)
+        self.send(&SelectWheel(SelectWheelRequest { device_id: device }))
     }
 
     fn profiles(&mut self, wheel: ConfigurationId) -> ClientResult<WheelProfileSet> {
-        let payload = to_json(&WheelConfigurationRequest {
+        self.send(&GetProfiles(WheelConfigurationRequest {
             wheel_configuration_id: wheel,
-        })?;
-        self.call_json(opcode::GET_PROFILES, &payload)
+        }))
     }
 
     fn validate_profile(
         &mut self,
         request: &UpsertProfileRequest,
     ) -> ClientResult<ValidationReport> {
-        let payload = to_json(request)?;
-        self.call_json(opcode::VALIDATE_PROFILE, &payload)
+        self.send(&ValidateProfile(request.clone()))
     }
 
     fn upsert_profile(&mut self, request: &UpsertProfileRequest) -> ClientResult<GameProfileInfo> {
-        let payload = to_json(request)?;
-        self.call_json(opcode::UPSERT_PROFILE, &payload)
+        self.send(&UpsertProfile(request.clone()))
     }
 
     fn delete_profile(&mut self, request: &DeleteProfileRequest) -> ClientResult<()> {
-        let payload = to_json(request)?;
-        self.call_empty(opcode::DELETE_PROFILE, &payload)
+        self.send(&DeleteProfile(*request))
     }
 
     fn set_wheel_default(
         &mut self,
         request: &SetWheelDefaultRequest,
     ) -> ClientResult<WheelProfileSet> {
-        let payload = to_json(request)?;
-        self.call_json(opcode::SET_WHEEL_DEFAULT, &payload)
+        self.send(&SetWheelDefault(*request))
     }
 
     fn import_profiles(&mut self, request: &ImportRequest) -> ClientResult<ImportSummary> {
-        let payload = to_json(request)?;
-        self.call_json(opcode::IMPORT_PROFILES, &payload)
+        self.send(&ImportProfiles(request.clone()))
     }
 
     fn remove_wheel_configuration(&mut self, wheel: ConfigurationId) -> ClientResult<()> {
-        let payload = to_json(&WheelConfigurationRequest {
+        self.send(&RemoveWheelConfiguration(WheelConfigurationRequest {
             wheel_configuration_id: wheel,
-        })?;
-        self.call_empty(opcode::REMOVE_WHEEL_CONFIGURATION, &payload)
+        }))
     }
 
     fn recent_applications(&mut self) -> ClientResult<Vec<RecentApplicationInfo>> {
-        self.call_json(opcode::GET_RECENT_APPLICATIONS, &[])
+        self.send(&GetRecentApplications)
     }
 
     fn start_input_monitor(&mut self) -> ClientResult<()> {
-        self.call_empty(opcode::START_INPUT_MONITOR, &[])
+        self.send(&StartInputMonitor)
     }
 
     fn input_snapshot(&mut self, after_sequence: u64) -> ClientResult<Option<InputSnapshot>> {
-        let payload = to_json(&InputSnapshotRequest { after_sequence })?;
-        self.call_optional(opcode::GET_INPUT_SNAPSHOT, &payload)
+        self.send(&GetInputSnapshot(InputSnapshotRequest { after_sequence }))
     }
 
     fn stop_input_monitor(&mut self) -> ClientResult<()> {
-        self.call_empty(opcode::STOP_INPUT_MONITOR, &[])
+        self.send(&StopInputMonitor)
     }
 
     fn diagnostics(&mut self) -> ClientResult<DiagnosticSnapshot> {
-        self.call_json(opcode::GET_DIAGNOSTICS, &[])
+        self.send(&GetDiagnostics)
     }
 
     fn diagnostic_events(
         &mut self,
         request: &DiagnosticPageRequest,
     ) -> ClientResult<DiagnosticEventPage> {
-        let payload = to_json(request)?;
-        self.call_json(opcode::GET_DIAGNOSTIC_EVENTS, &payload)
+        self.send(&GetDiagnosticEvents(*request))
     }
 
     fn telemetry(&mut self) -> ClientResult<BrokerTelemetryStatus> {
-        self.call_json(opcode::GET_TELEMETRY, &[])
+        self.send(&GetTelemetry)
     }
 
     fn runtime_settings(&mut self) -> ClientResult<RuntimeSettings> {
-        self.call_json(opcode::GET_RUNTIME_SETTINGS, &[])
+        self.send(&GetRuntimeSettings)
     }
 
     fn set_runtime_settings(&mut self, settings: &RuntimeSettings) -> ClientResult<()> {
-        let payload = to_json(settings)?;
-        self.call_empty(opcode::SET_RUNTIME_SETTINGS, &payload)
+        self.send(&SetRuntimeSettings(*settings))
     }
 
     fn emergency_stop(&mut self) -> ClientResult<()> {
-        self.call_empty(opcode::EMERGENCY_STOP, &[])
+        self.send(&EmergencyStop)
     }
 
     fn reset_emergency_stop(&mut self) -> ClientResult<()> {
-        let payload = to_json(&ResetEmergencyStopRequest { confirm: true })?;
-        self.call_empty(opcode::RESET_EMERGENCY_STOP, &payload)
+        self.send(&ResetEmergencyStop(ResetEmergencyStopRequest {
+            confirm: true,
+        }))
     }
 
     fn set_force_test(&mut self, request: &ForceTestRequest) -> ClientResult<ForceTestLease> {
-        let payload = to_json(request)?;
-        self.call_json(opcode::SET_FORCE_TEST, &payload)
+        self.send(&SetForceTest(*request))
     }
 
     fn broker_info(&mut self) -> ClientResult<BrokerInfo> {
-        self.call_json(opcode::GET_BROKER_INFO, &[])
+        self.send(&GetBrokerInfo)
     }
 
     fn shutdown(&mut self, reason: &str) -> ClientResult<()> {
-        let payload = to_json(&ShutdownRequest {
+        self.send(&Shutdown(ShutdownRequest {
             reason: reason.to_owned(),
-        })?;
-        self.call_empty(opcode::SHUTDOWN, &payload)
+        }))
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn build_ids_parse_only_full_sha1_hex() {
-        let hex = "0123456789abcdef0123456789ABCDEF01234567";
-        let id = parse_build_id(hex).unwrap();
-        assert_eq!(id[0], 0x01);
-        assert_eq!(id[19], 0x67);
-        assert_eq!(parse_build_id(&hex[..39]), None);
-        assert_eq!(parse_build_id(&hex.replace('0', "g")), None);
-        assert_eq!(parse_build_id(""), None);
-    }
 
     #[test]
     fn hello_carries_the_crate_version() {
@@ -497,13 +422,12 @@ mod tests {
 
     #[test]
     fn invalid_instances_are_rejected() {
-        assert!(matches!(
-            control_pipe_exists(Some("Bad Name")),
-            Err(ClientError::Protocol(_))
-        ));
-        assert!(matches!(
-            PipeControlClient::connect(Some("")),
-            Err(ClientError::Protocol(_))
-        ));
+        // The client takes validated names; a rejected name maps to `Protocol`.
+        for bad in ["Bad Name", ""] {
+            assert!(matches!(
+                InstanceName::new(bad).map_err(ClientError::from),
+                Err(ClientError::Protocol(_))
+            ));
+        }
     }
 }

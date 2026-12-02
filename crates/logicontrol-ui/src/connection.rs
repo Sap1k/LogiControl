@@ -17,6 +17,7 @@ use logicontrol_client::{
     ClientError, ClientResult, ControlApi, PipeControlClient, SHORT_REQUEST_DEADLINE,
 };
 use logicontrol_common::{ConfigurationId, DeviceId};
+use logicontrol_ipc::InstanceName;
 use logicontrol_protocol::control::{
     BrokerInfo, BrokerTelemetryStatus, DeleteProfileRequest, DiagnosticEventPage,
     DiagnosticPageRequest, DiagnosticSnapshot, ForceTestLease, ForceTestRequest, GameProfileInfo,
@@ -29,7 +30,7 @@ use crate::worker::ApiFactory;
 
 /// A client for the main request worker (default 5 s deadline).
 pub fn main_client(instance: Option<&str>) -> Box<dyn ControlApi> {
-    match PipeControlClient::disconnected(instance) {
+    match disconnected(instance) {
         Ok(client) => Box::new(client),
         Err(error) => Box::new(Unusable(error)),
     }
@@ -37,13 +38,20 @@ pub fn main_client(instance: Option<&str>) -> Box<dyn ControlApi> {
 
 /// A client for the safety worker ([`SHORT_REQUEST_DEADLINE`]).
 pub fn safety_client(instance: Option<&str>) -> Box<dyn ControlApi> {
-    match PipeControlClient::disconnected(instance) {
+    match disconnected(instance) {
         Ok(mut client) => {
             client.set_request_deadline(SHORT_REQUEST_DEADLINE);
             Box::new(client)
         }
         Err(error) => Box::new(Unusable(error)),
     }
+}
+
+/// A client for the instance named `instance` (`None` = production) that
+/// has not connected yet. An invalid name is a [`ClientError::Protocol`] error.
+pub(crate) fn disconnected(instance: Option<&str>) -> ClientResult<PipeControlClient> {
+    let instance = instance.map(InstanceName::new).transpose()?;
+    PipeControlClient::disconnected(instance.as_ref())
 }
 
 /// The two factories for [`crate::app::Backend::Threaded`]; each client is

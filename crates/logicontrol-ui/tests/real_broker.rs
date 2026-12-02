@@ -211,7 +211,10 @@ fn overview_shows_the_synthetic_wheel_ready_and_a_profile_saves() {
     assert!(editor.id.is_some(), "saved: {:?}", editor.save);
 
     // The broker stored it.
-    let mut check = PipeControlClient::connect(Some(&broker.instance)).unwrap();
+    let mut check = PipeControlClient::connect(Some(
+        &logicontrol_ipc::InstanceName::new(&broker.instance).unwrap(),
+    ))
+    .unwrap();
     let set = check.profiles(wheel.configuration_id).unwrap();
     assert!(
         set.profiles.iter().any(

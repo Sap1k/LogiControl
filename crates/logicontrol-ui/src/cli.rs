@@ -109,10 +109,7 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Command, String> 
 /// The build ID baked in at compile time (`LOGICONTROL_BUILD_ID`, 40 hex
 /// digits), lower-case, or `None` for a development build.
 pub fn build_id() -> Option<String> {
-    option_env!("LOGICONTROL_BUILD_ID")
-        .and_then(logicontrol_client::parse_build_id)
-        .filter(|id| id.iter().any(|b| *b != 0))
-        .map(|id| id.iter().map(|b| format!("{b:02x}")).collect())
+    logicontrol_protocol::ipc::hello::BUILD_ID.map(|id| id.to_string())
 }
 
 /// `--version` text.

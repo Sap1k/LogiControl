@@ -226,7 +226,7 @@ impl Harness {
     }
 
     pub fn control(&self) -> PipeControlClient {
-        let mut client = PipeControlClient::connect(Some(self.instance.as_str())).unwrap();
+        let mut client = PipeControlClient::connect(Some(&self.instance)).unwrap();
         client.set_request_deadline(WAIT);
         client
     }
