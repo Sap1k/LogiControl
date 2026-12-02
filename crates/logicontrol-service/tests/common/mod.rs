@@ -23,8 +23,8 @@ use logicontrol_protocol::{
 };
 use logicontrol_runtime::{ManualTimer, ManualTimerControl};
 use logicontrol_service::{
-    HostConfig, HostHandle, HostHid, HostOptions, RuntimeTiming, StaticSystemInfo, SteeringSink,
-    host,
+    HostConfig, HostHandle, HostHid, HostOptions, RuntimeTiming, SoftStop, StaticSystemInfo,
+    SteeringSink, host,
 };
 use logicontrol_store::{NullVersionInfo, WallClock};
 use std::sync::{Arc, Condvar, Mutex};
@@ -163,8 +163,11 @@ impl Builder {
             operating_system: "Test OS".into(),
             memory_integrity_enabled: Some(true),
         });
-        config.soft_stop_enabled = self.soft_stop;
-        config.steering_observer = self.observer.clone().map(|o| o as Arc<dyn SteeringSink>);
+        if self.soft_stop {
+            config.soft_stop = SoftStop::On {
+                observer: self.observer.clone().map(|o| o as Arc<dyn SteeringSink>),
+            };
+        }
         config.runtime_timing = RuntimeTiming::Custom {
             clock: shared_clock,
             timer: Box::new(timer),

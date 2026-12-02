@@ -38,7 +38,7 @@
 //! request, which arrives on a connection thread, can trigger it); callers of
 //! [`HostHandle::shutdown`] join that thread. It is idempotent.
 
-use crate::config::{HostConfig, RuntimeTiming, SteeringSink};
+use crate::config::{HostConfig, RuntimeTiming, SoftStop, SteeringSink};
 use crate::events;
 use crate::input::InputMonitor;
 use crate::link::{FanOut, RuntimeLink, RuntimeSteering, SteeringSetup, StoreResolver};
@@ -48,8 +48,8 @@ use crate::service::{
     Service,
 };
 use crate::threads::{ThreadCounters, ThreadKind};
-use logicontrol_common::lock;
 use logicontrol_common::{CancelToken, DiagnosticSink, Severity};
+use logicontrol_common::{ignore_poison, lock};
 use logicontrol_devices::{DeviceManagerConfig, DeviceManagerHandle, DeviceSnapshot, HidBackend};
 use logicontrol_engine::{Coordinator, GlobalStatus};
 use logicontrol_ipc::{AcceptError, BindError, InstanceName, Listener, PipeName};
@@ -144,12 +144,45 @@ impl ThreadStats {
     }
 }
 
-#[derive(Default)]
-struct ShutdownState {
-    requested: Option<ShutdownReason>,
-    worker: Option<JoinHandle<()>>,
-    started: bool,
-    done: bool,
+/// Where the host is in its life; it only moves forward.
+enum ShutdownState {
+    /// No shutdown was requested.
+    Running,
+    /// The ordered shutdown is running.
+    ShuttingDown {
+        reason: ShutdownReason,
+        /// The shutdown thread, until a caller of `shutdown_and_join` takes
+        /// it to join it; `None` when the shutdown runs inline.
+        worker: Option<JoinHandle<()>>,
+    },
+    /// The ordered shutdown has completed.
+    Stopped {
+        reason: ShutdownReason,
+        /// As in `ShuttingDown`: the thread may still be finishing.
+        worker: Option<JoinHandle<()>>,
+    },
+}
+
+impl ShutdownState {
+    /// Why the shutdown was requested; `None` while running.
+    fn reason(&self) -> Option<&ShutdownReason> {
+        match self {
+            Self::Running => None,
+            Self::ShuttingDown { reason, .. } | Self::Stopped { reason, .. } => Some(reason),
+        }
+    }
+
+    fn is_stopped(&self) -> bool {
+        matches!(self, Self::Stopped { .. })
+    }
+
+    /// Takes the shutdown thread's handle, to join it.
+    fn take_worker(&mut self) -> Option<JoinHandle<()>> {
+        match self {
+            Self::Running => None,
+            Self::ShuttingDown { worker, .. } | Self::Stopped { worker, .. } => worker.take(),
+        }
+    }
 }
 
 struct HostInner {
@@ -169,14 +202,14 @@ impl HostInner {
     /// Records the request and starts the shutdown thread (once).
     fn request_shutdown(self: &Arc<Self>, reason: ShutdownReason) {
         let mut state = lock(&self.shutdown);
-        if state.requested.is_none() {
-            state.requested = Some(reason);
-            self.shutdown_changed.notify_all();
-        }
-        if state.started {
+        if !matches!(*state, ShutdownState::Running) {
             return;
         }
-        state.started = true;
+        *state = ShutdownState::ShuttingDown {
+            reason,
+            worker: None,
+        };
+        self.shutdown_changed.notify_all();
         let inner = Arc::clone(self);
         let spawned =
             self.service
@@ -185,7 +218,11 @@ impl HostInner {
                     inner.run_shutdown()
                 });
         match spawned {
-            Ok(worker) => state.worker = Some(worker),
+            Ok(thread) => {
+                if let ShutdownState::ShuttingDown { worker, .. } = &mut *state {
+                    *worker = Some(thread);
+                }
+            }
             Err(error) => {
                 // Run it here rather than not at all.
                 drop(state);
@@ -252,22 +289,25 @@ impl HostInner {
         service.log(Severity::Info, "lifecycle", "broker stopped");
         let _ = service.diagnostics.flush();
         let mut state = lock(&self.shutdown);
-        state.done = true;
+        if let ShutdownState::ShuttingDown { reason, worker } =
+            std::mem::replace(&mut *state, ShutdownState::Running)
+        {
+            *state = ShutdownState::Stopped { reason, worker };
+        }
         self.shutdown_changed.notify_all();
     }
 
     fn shutdown_and_join(self: &Arc<Self>) {
         self.request_shutdown(ShutdownReason::Requested);
-        let worker = lock(&self.shutdown).worker.take();
+        let worker = lock(&self.shutdown).take_worker();
         if let Some(worker) = worker {
             let _ = worker.join();
         }
         let state = lock(&self.shutdown);
-        drop(
+        drop(ignore_poison(
             self.shutdown_changed
-                .wait_while(state, |state| !state.done)
-                .unwrap_or_else(|e| e.into_inner()),
-        );
+                .wait_while(state, |state| !state.is_stopped()),
+        ));
     }
 }
 
@@ -297,28 +337,28 @@ impl HostHandle {
     /// to wait for it to finish.
     pub fn wait(&self) -> ShutdownReason {
         let state = lock(&self.inner.shutdown);
-        let state = self
-            .inner
-            .shutdown_changed
-            .wait_while(state, |state| state.requested.is_none())
-            .unwrap_or_else(|e| e.into_inner());
-        state.requested.clone().unwrap_or(ShutdownReason::Requested)
+        let state = ignore_poison(
+            self.inner
+                .shutdown_changed
+                .wait_while(state, |state| state.reason().is_none()),
+        );
+        state.reason().cloned().unwrap_or(ShutdownReason::Requested)
     }
 
     /// As [`Self::wait`], giving up after `timeout`.
     pub fn wait_timeout(&self, timeout: Duration) -> Option<ShutdownReason> {
         let state = lock(&self.inner.shutdown);
-        let (state, _) = self
-            .inner
-            .shutdown_changed
-            .wait_timeout_while(state, timeout, |state| state.requested.is_none())
-            .unwrap_or_else(|e| e.into_inner());
-        state.requested.clone()
+        let (state, _) = ignore_poison(self.inner.shutdown_changed.wait_timeout_while(
+            state,
+            timeout,
+            |state| state.reason().is_none(),
+        ));
+        state.reason().cloned()
     }
 
     /// Whether the ordered shutdown has completed.
     pub fn is_shut_down(&self) -> bool {
-        lock(&self.inner.shutdown).done
+        lock(&self.inner.shutdown).is_stopped()
     }
 
     pub fn provider_pipe(&self) -> &PipeName {
@@ -480,13 +520,13 @@ pub fn start(config: HostConfig) -> Result<HostHandle, StartError> {
         wall_clock,
         version_info,
         system_info,
-        soft_stop_enabled,
-        steering_observer,
+        soft_stop,
         runtime_timing,
         build_id,
         executable_path,
         options,
     } = config;
+    let soft_stop_enabled = soft_stop.is_enabled();
 
     // 1. Single-instance guard: both pipes before anything else.
     let provider_pipe = PipeName::for_current_user(Role::Provider, instance.as_ref())
@@ -552,15 +592,18 @@ pub fn start(config: HostConfig) -> Result<HostHandle, StartError> {
     }
 
     let counters = Arc::new(ThreadCounters::default());
-    let steering = soft_stop_enabled.then(|| {
-        let mut sinks: Vec<Arc<dyn SteeringSink>> =
-            vec![Arc::new(RuntimeSteering(runtime.handle().steering_input()))];
-        sinks.extend(steering_observer);
-        SteeringSetup {
-            reader: Arc::clone(&hid.input),
-            sink: Arc::new(FanOut(sinks)),
+    let steering = match soft_stop {
+        SoftStop::Off => None,
+        SoftStop::On { observer } => {
+            let mut sinks: Vec<Arc<dyn SteeringSink>> =
+                vec![Arc::new(RuntimeSteering(runtime.handle().steering_input()))];
+            sinks.extend(observer);
+            Some(SteeringSetup {
+                reader: Arc::clone(&hid.input),
+                sink: Arc::new(FanOut(sinks)),
+            })
         }
-    });
+    };
     let link = Arc::new(RuntimeLink::new(
         Arc::clone(&runtime),
         Arc::clone(&clock),
@@ -666,7 +709,7 @@ pub fn start(config: HostConfig) -> Result<HostHandle, StartError> {
         accept_threads: Mutex::new(Vec::new()),
         event_stop,
         event_thread: Mutex::new(Some(event_thread)),
-        shutdown: Mutex::new(ShutdownState::default()),
+        shutdown: Mutex::new(ShutdownState::Running),
         shutdown_changed: Condvar::new(),
     });
     let weak: Weak<HostInner> = Arc::downgrade(&inner);

@@ -232,7 +232,7 @@ pub(super) fn start_monitor(service: &Service, control: SessionId) -> Result<(),
             driver: DriverInfo::default(),
         });
     service.monitor.start(
-        control.get(),
+        control,
         MonitorStart {
             device,
             selected: wheel.device_id,

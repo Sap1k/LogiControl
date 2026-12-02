@@ -50,7 +50,7 @@ struct ControlGuard {
 
 impl Drop for ControlGuard {
     fn drop(&mut self) {
-        self.service.monitor.release(self.session.get());
+        self.service.monitor.release(self.session);
         if !self.service.is_faulted() {
             let session = self.session;
             self.service
@@ -139,7 +139,7 @@ fn dispatch(service: &Service, control: SessionId, op: u16, payload: &[u8]) -> R
             answer::<GetInputSnapshot>(Ok(service.monitor.snapshot(request.after_sequence)))
         }
         Request::StopInputMonitor(StopInputMonitor) => {
-            answer::<StopInputMonitor>(service.monitor.stop(control.get()))
+            answer::<StopInputMonitor>(service.monitor.stop(control))
         }
         Request::GetDiagnostics(GetDiagnostics) => {
             answer::<GetDiagnostics>(Ok(operations::diagnostics(service)))

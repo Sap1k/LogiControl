@@ -224,8 +224,9 @@ fn a_hung_reader_publishes_nothing_so_the_lock_goes_stale() {
     config.instance = Some(instance);
     config.system_info = Arc::new(logicontrol_service::StaticSystemInfo::default());
     config.version_info = Arc::new(logicontrol_store::NullVersionInfo);
-    config.soft_stop_enabled = true;
-    config.steering_observer = Some(observer.clone());
+    config.soft_stop = logicontrol_service::SoftStop::On {
+        observer: Some(observer.clone()),
+    };
     config.runtime_timing = logicontrol_service::RuntimeTiming::Custom {
         clock: shared_clock,
         timer: Box::new(timer),

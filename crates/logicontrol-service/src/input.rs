@@ -44,7 +44,7 @@ use crate::failure::Failure;
 use crate::service::DeviceView;
 use crate::threads::{ThreadCounters, ThreadKind};
 use logicontrol_common::lock;
-use logicontrol_common::{CancelToken, DeviceId, DiagnosticSink, Severity};
+use logicontrol_common::{CancelToken, DeviceId, DiagnosticSink, SessionId, Severity};
 use logicontrol_engine::MAXIMUM_RAW_STEERING_POSITION;
 use logicontrol_hid::{HidDeviceInfo, HidInputReader, HidInputReport};
 use logicontrol_protocol::control::{InputControlValue, InputSnapshot};
@@ -168,7 +168,7 @@ struct Worker {
 
 #[derive(Default)]
 struct MonitorState {
-    owner: Option<u64>,
+    owner: Option<SessionId>,
     worker: Option<Worker>,
     /// Threads that outlived their stop (hung reader); joined at shutdown.
     orphans: Vec<JoinHandle<()>>,
@@ -228,7 +228,7 @@ impl InputMonitor {
     }
 
     /// Gives `owner` the monitor for `start.device` and starts reading.
-    pub fn start(&self, owner: u64, start: MonitorStart) -> Result<(), Failure> {
+    pub fn start(&self, owner: SessionId, start: MonitorStart) -> Result<(), Failure> {
         let mut state = lock(&self.state);
         match state.owner {
             Some(current) if current != owner => return Err(busy()),
@@ -304,7 +304,7 @@ impl InputMonitor {
     }
 
     /// Stops the monitor for its owner (idempotent when nobody owns it).
-    pub fn stop(&self, owner: u64) -> Result<(), Failure> {
+    pub fn stop(&self, owner: SessionId) -> Result<(), Failure> {
         let mut state = lock(&self.state);
         match state.owner {
             None => Ok(()),
@@ -317,7 +317,7 @@ impl InputMonitor {
     }
 
     /// Releases the monitor if `owner` holds it (connection closed).
-    pub fn release(&self, owner: u64) {
+    pub fn release(&self, owner: SessionId) {
         let mut state = lock(&self.state);
         if state.owner == Some(owner) {
             self.stop_locked(&mut state);

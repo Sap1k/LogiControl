@@ -21,8 +21,8 @@ use logicontrol_ipc::InstanceName;
 use logicontrol_protocol::control::Overview;
 use logicontrol_runtime::{ManualTimer, ManualTimerControl};
 use logicontrol_service::{
-    HostConfig, HostHandle, HostHid, HostOptions, RuntimeTiming, StaticSystemInfo, SteeringSink,
-    host,
+    HostConfig, HostHandle, HostHid, HostOptions, RuntimeTiming, SoftStop, StaticSystemInfo,
+    SteeringSink, host,
 };
 use logicontrol_store::{NullVersionInfo, WallClock};
 use std::path::Path;
@@ -193,11 +193,14 @@ impl Builder {
             operating_system: "Test OS".into(),
             memory_integrity_enabled: Some(true),
         });
-        config.soft_stop_enabled = self.soft_stop;
-        config.steering_observer = self
-            .observer
-            .clone()
-            .map(|observer| observer as Arc<dyn SteeringSink>);
+        if self.soft_stop {
+            config.soft_stop = SoftStop::On {
+                observer: self
+                    .observer
+                    .clone()
+                    .map(|observer| observer as Arc<dyn SteeringSink>),
+            };
+        }
         config.runtime_timing = timing;
         config.options = self.options;
         let host = match host::start(config) {

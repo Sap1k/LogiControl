@@ -24,8 +24,7 @@ use std::time::Duration;
 /// Where the soft-stop steering feed publishes the attached wheel's steering
 /// position. The host always feeds the runtime's own
 /// [`logicontrol_runtime::SteeringInput`] (through this trait); a caller may
-/// add an observer with [`HostConfig::steering_observer`] (tests use a
-/// recording sink).
+/// add an observer with [`SoftStop::On`] (tests use a recording sink).
 ///
 /// Both methods are called from the steering feed thread (or the thread
 /// stopping it), never from the 500 Hz runtime thread, and must not block.
@@ -39,6 +38,41 @@ pub trait SteeringSink: Send + Sync {
     /// reader error, or samples stopped arriving). Any boundary force that
     /// depends on it must be released.
     fn clear(&self);
+}
+
+/// The experimental soft stop.
+#[derive(Clone, Default)]
+pub enum SoftStop {
+    /// The range lock is never enabled and no input handle is opened for it.
+    #[default]
+    Off,
+    /// While a wheel is attached, a steering feed publishes its steering
+    /// position to the runtime's own steering input and the coordinator's
+    /// range lock is on.
+    On {
+        /// An additional receiver of every steering sample and clear (tests
+        /// use a recording sink).
+        observer: Option<Arc<dyn SteeringSink>>,
+    },
+}
+
+impl SoftStop {
+    /// Whether the soft stop is on.
+    pub fn is_enabled(&self) -> bool {
+        matches!(self, Self::On { .. })
+    }
+}
+
+impl fmt::Debug for SoftStop {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Off => f.write_str("Off"),
+            Self::On { observer } => f
+                .debug_struct("On")
+                .field("observer", &observer.is_some())
+                .finish(),
+        }
+    }
 }
 
 /// The HID backend as trait objects, so the caller chooses real (`win32`) or
@@ -174,13 +208,8 @@ pub struct HostConfig {
     pub version_info: Arc<dyn VersionInfoSource>,
     /// Operating system and Memory Integrity state for diagnostics.
     pub system_info: Arc<dyn SystemInfo>,
-    /// Experimental soft stop (`--enable-soft-stop`). When false the range
-    /// lock is never enabled and no input handle is opened for it.
-    pub soft_stop_enabled: bool,
-    /// An additional receiver of every steering sample and clear (tests use a
-    /// recording sink). The runtime's steering input is always fed when
-    /// `soft_stop_enabled`; ignored otherwise.
-    pub steering_observer: Option<Arc<dyn SteeringSink>>,
+    /// Experimental soft stop (`--enable-soft-stop`); off by default.
+    pub soft_stop: SoftStop,
     /// Runtime clock and timer.
     pub runtime_timing: RuntimeTiming,
     /// Git commit of the broker build, for `BrokerInfo.buildId` (may be empty).
@@ -197,7 +226,7 @@ impl fmt::Debug for HostConfig {
             .field("fake_hid", &self.fake_hid)
             .field("instance", &self.instance)
             .field("data_directory", &self.data_directory)
-            .field("soft_stop_enabled", &self.soft_stop_enabled)
+            .field("soft_stop", &self.soft_stop)
             .field("runtime_timing", &self.runtime_timing)
             .field("options", &self.options)
             .finish_non_exhaustive()
@@ -219,8 +248,7 @@ impl HostConfig {
             wall_clock: Arc::new(SystemWallClock),
             version_info: Arc::new(Win32VersionInfo),
             system_info: Arc::new(RegistrySystemInfo),
-            soft_stop_enabled: false,
-            steering_observer: None,
+            soft_stop: SoftStop::Off,
             runtime_timing: RuntimeTiming::Production,
             build_id: String::new(),
             executable_path: None,
