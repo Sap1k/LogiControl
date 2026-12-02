@@ -306,7 +306,7 @@ fn runtime_settings_apply_to_active_inactive_and_new_sessions() {
 #[test]
 fn force_test_ramps_renews_expires_and_stops_through_the_runtime_mixer() {
     let mut coordinator = ready();
-    let control = SessionId(41);
+    let control = SessionId::new(41).unwrap();
     assert_eq!(
         coordinator.set_force_test(us(0), control, ForceTestDirection::Right),
         Ok(())
@@ -337,11 +337,15 @@ fn force_test_ramps_renews_expires_and_stops_through_the_runtime_mixer() {
 fn provider_arrival_preempts_force_test_and_different_control_cannot_take_it_over() {
     let mut coordinator = ready();
     assert_eq!(
-        coordinator.set_force_test(us(0), SessionId(41), ForceTestDirection::Left),
+        coordinator.set_force_test(us(0), SessionId::new(41).unwrap(), ForceTestDirection::Left),
         Ok(())
     );
     assert_eq!(
-        coordinator.set_force_test(us(0), SessionId(42), ForceTestDirection::Right),
+        coordinator.set_force_test(
+            us(0),
+            SessionId::new(42).unwrap(),
+            ForceTestDirection::Right
+        ),
         Err(ResultCode::OtherApplicationHasPriority)
     );
 
@@ -350,7 +354,7 @@ fn provider_arrival_preempts_force_test_and_different_control_cannot_take_it_ove
     assert!(!coordinator.has_active_effects());
     assert!(coordinator.take_stop_all_barrier());
     assert_eq!(
-        coordinator.set_force_test(us(0), SessionId(41), ForceTestDirection::Left),
+        coordinator.set_force_test(us(0), SessionId::new(41).unwrap(), ForceTestDirection::Left),
         Err(ResultCode::Conflict)
     );
 }
@@ -365,7 +369,7 @@ fn force_test_stops_for_all_broker_safety_transitions_and_direction_changes() {
     for stop in stops {
         let mut coordinator = ready();
         assert_eq!(
-            coordinator.set_force_test(us(0), SessionId(9), ForceTestDirection::Left),
+            coordinator.set_force_test(us(0), SessionId::new(9).unwrap(), ForceTestDirection::Left),
             Ok(())
         );
         stop(&mut coordinator);
@@ -375,11 +379,11 @@ fn force_test_stops_for_all_broker_safety_transitions_and_direction_changes() {
 
     let mut changed = ready();
     assert_eq!(
-        changed.set_force_test(us(0), SessionId(9), ForceTestDirection::Left),
+        changed.set_force_test(us(0), SessionId::new(9).unwrap(), ForceTestDirection::Left),
         Ok(())
     );
     assert_eq!(
-        changed.set_force_test(us(0), SessionId(9), ForceTestDirection::Right),
+        changed.set_force_test(us(0), SessionId::new(9).unwrap(), ForceTestDirection::Right),
         Ok(())
     );
     assert!(changed.has_active_effects());
@@ -402,7 +406,7 @@ fn emergency_stop_latches_until_explicit_reset_and_rejects_force_producers() {
         Err(ResultCode::EmergencyStopLatched)
     );
     assert_eq!(
-        coordinator.set_force_test(us(0), SessionId(9), ForceTestDirection::Left),
+        coordinator.set_force_test(us(0), SessionId::new(9).unwrap(), ForceTestDirection::Left),
         Err(ResultCode::EmergencyStopLatched)
     );
     assert_eq!(

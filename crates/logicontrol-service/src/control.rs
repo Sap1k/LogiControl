@@ -35,7 +35,6 @@ use logicontrol_protocol::validate::validate_runtime_settings;
 use logicontrol_protocol::{ForceTestDirection, RuntimeSettings};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
-use std::num::NonZeroU64;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
@@ -47,7 +46,7 @@ struct ControlGuard {
 
 impl Drop for ControlGuard {
     fn drop(&mut self) {
-        self.service.monitor.release(self.session.0);
+        self.service.monitor.release(self.session.get());
         if !self.service.is_faulted() {
             let session = self.session;
             self.service
@@ -539,7 +538,7 @@ fn start_monitor(service: &Service, control: SessionId) -> Result<(), Failure> {
             driver: DriverInfo::default(),
         });
     service.monitor.start(
-        control.0,
+        control.get(),
         MonitorStart {
             device,
             selected: snapshot.selected_device,
@@ -702,7 +701,7 @@ fn dispatch(service: &Service, control: SessionId, op: u16, payload: &[u8]) -> R
         }
         opcode::STOP_INPUT_MONITOR => {
             parse!(expect_empty(payload));
-            empty(service.monitor.stop(control.0))
+            empty(service.monitor.stop(control.get()))
         }
         opcode::GET_DIAGNOSTICS => {
             parse!(expect_empty(payload));
@@ -788,19 +787,17 @@ fn dispatch(service: &Service, control: SessionId, op: u16, payload: &[u8]) -> R
 
 /// Serves one control connection until it ends.
 pub(crate) fn run(service: &Arc<Service>, connection: ServerConnection) {
-    let id = service.next_control_session();
-    let session_id = SessionId(id);
+    let Some(session_id) = SessionId::new(service.next_control_session()) else {
+        return;
+    };
     let _guard = ControlGuard {
         service: Arc::clone(service),
         session: session_id,
     };
     let mut session = ServerSession::new(connection, service.options.session);
-    let Some(nonzero) = NonZeroU64::new(id) else {
-        return;
-    };
     if let Err(end) = session.handshake(|_| {
         Ok(HelloAccept {
-            session_id: nonzero,
+            session_id: session_id.into(),
             broker_version: broker_version(),
             capabilities: 0,
         })
@@ -853,6 +850,6 @@ pub(crate) fn run(service: &Arc<Service>, connection: ServerConnection) {
     service.diagnostics.record(
         Severity::Trace,
         "ipc",
-        format!("control session {id} ended"),
+        format!("control session {session_id} ended"),
     );
 }

@@ -191,7 +191,7 @@ fn no_provider_command_can_latch_emergency_stop() {
 
 #[test]
 fn force_test_is_refused_with_provider_open_latched_or_without_device() {
-    let control = SessionId(7);
+    let control = SessionId::new(7).unwrap();
     let mut no_device = Coordinator::default();
     assert_eq!(
         no_device.set_force_test(us(0), control, ForceTestDirection::Left),
@@ -217,15 +217,14 @@ fn force_test_is_refused_with_provider_open_latched_or_without_device() {
     );
     assert!(!latched.has_active_effects());
 
-    assert_eq!(
-        ready().set_force_test(us(0), SessionId(0), ForceTestDirection::Right),
-        Err(ResultCode::InvalidArgument)
-    );
+    // Control session 0 used to be refused with InvalidArgument; it is now
+    // unrepresentable.
+    assert_eq!(SessionId::new(0), None);
 }
 
 #[test]
 fn force_test_ends_with_barrier_on_every_end_condition() {
-    let control = SessionId(7);
+    let control = SessionId::new(7).unwrap();
     type Ender = (&'static str, fn(&mut Coordinator));
     let enders: [Ender; 7] = [
         ("open session", |c| {
@@ -238,7 +237,7 @@ fn force_test_ends_with_barrier_on_every_end_condition() {
             let _ = c.render(us(350_001));
         }),
         ("control session gone", |c| {
-            c.release_control_session(us(10), SessionId(7))
+            c.release_control_session(us(10), SessionId::new(7).unwrap())
         }),
         ("runtime stop all", |c| Mixer::stop_all(c, us(10))),
     ];
@@ -264,7 +263,7 @@ fn force_test_ends_with_barrier_on_every_end_condition() {
     coordinator
         .set_force_test(us(0), control, ForceTestDirection::Left)
         .unwrap();
-    coordinator.release_control_session(us(1), SessionId(8));
+    coordinator.release_control_session(us(1), SessionId::new(8).unwrap());
     assert!(coordinator.is_force_test_active());
     assert!(!coordinator.take_stop_all_barrier());
 }
@@ -272,7 +271,7 @@ fn force_test_ends_with_barrier_on_every_end_condition() {
 #[test]
 fn force_test_magnitude_never_exceeds_the_constant() {
     let mut coordinator = ready();
-    let control = SessionId(3);
+    let control = SessionId::new(3).unwrap();
     coordinator
         .set_force_test(Micros(i64::MIN / 2), control, ForceTestDirection::Left)
         .unwrap();
@@ -562,7 +561,7 @@ fn session_ids_are_never_zero_or_reused() {
     let mut seen = std::collections::HashSet::new();
     for _ in 0..100 {
         let id = coordinator.open_session(us(0), None).unwrap();
-        assert_ne!(id.0, 0);
+        assert_ne!(id.get(), 0);
         assert!(seen.insert(id));
         coordinator.close_session(us(0), id).unwrap();
     }

@@ -45,7 +45,6 @@ use logicontrol_protocol::ipc::provider::{EffectRequest, ProviderRequest, Provid
 use logicontrol_protocol::ipc::{ErrorKind, ResultCode};
 use logicontrol_protocol::validate::validate_effect;
 use logicontrol_store::{file_name, normalize_executable_path};
-use std::num::NonZeroU64;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -78,9 +77,8 @@ impl Drop for SessionGuard {
         // timed-out open that may still write it.
         self.service
             .cleanup("closing a provider session", move |c, now| {
-                let id = opened.swap(0, Ordering::SeqCst);
-                if id != 0 {
-                    let _ = c.close_session(now, SessionId(id));
+                if let Some(id) = SessionId::new(opened.swap(0, Ordering::SeqCst)) {
+                    let _ = c.close_session(now, id);
                 }
             });
         if id != 0 {
@@ -335,20 +333,15 @@ fn admit(
     let slot = Arc::clone(opened);
     let result = service.call(move |c, now| {
         let id = c.open_session(now, executable.as_deref())?;
-        slot.store(id.0, Ordering::SeqCst);
+        slot.store(id.get(), Ordering::SeqCst);
         Ok::<SessionId, ResultCode>(id)
     });
     match result {
-        Ok(Ok(id)) => match NonZeroU64::new(id.0) {
-            Some(session_id) => Ok(HelloAccept {
-                session_id,
-                broker_version: broker_version(),
-                capabilities: 0,
-            }),
-            None => Err(refusal(Failure::internal(
-                "the coordinator returned session 0",
-            ))),
-        },
+        Ok(Ok(id)) => Ok(HelloAccept {
+            session_id: id.into(),
+            broker_version: broker_version(),
+            capabilities: 0,
+        }),
         Ok(Err(code)) => Err(refusal(Failure::coordinator(code))),
         Err(failure) => Err(refusal(failure)),
     }
@@ -400,13 +393,18 @@ pub(crate) fn run(service: &Arc<Service>, connection: ServerConnection) {
             return;
         }
     };
-    let id = SessionId(opened.load(Ordering::SeqCst));
+    // `admit` stores the session before accepting, so a completed handshake
+    // always leaves one here.
+    let Some(id) = SessionId::new(opened.load(Ordering::SeqCst)) else {
+        guard.reason = "no session was opened".to_owned();
+        return;
+    };
     service.log(
         Severity::Info,
         "sessions",
         format!(
-            "provider session {} opened ({label}, arch {})",
-            id.0, hello.arch
+            "provider session {id} opened ({label}, arch {})",
+            hello.arch
         ),
     );
     if let Some(path) = executable.clone() {
@@ -425,7 +423,7 @@ pub(crate) fn run(service: &Arc<Service>, connection: ServerConnection) {
             Ok(frame) => frame,
             Err(end) => {
                 if let Some(text) = violation_text(&end) {
-                    service.log_violation(format!("provider session {} ({label}): {text}", id.0));
+                    service.log_violation(format!("provider session {id} ({label}): {text}"));
                 }
                 guard.reason = end.to_string();
                 break;
@@ -436,7 +434,7 @@ pub(crate) fn run(service: &Arc<Service>, connection: ServerConnection) {
             Err(error) => {
                 service.log_violation(format!(
                     "provider session {} ({label}) sent a malformed {:#06x} payload: {error}",
-                    id.0, frame.header.opcode
+                    id, frame.header.opcode
                 ));
                 let failure = Failure::new(
                     ResultCode::ProtocolError,

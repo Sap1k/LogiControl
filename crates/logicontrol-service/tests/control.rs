@@ -110,7 +110,9 @@ fn second_provider_waits_for_the_owner() {
     assert_eq!(first.stop(first_handle), ResultCode::Ok);
     assert_eq!(second.start(handle), ResultCode::Ok);
     assert!(eventually(|| harness.host().cached_status().owner
-        == Some(logicontrol_common::SessionId(second.session_id))));
+        == Some(
+            logicontrol_common::SessionId::new(second.session_id).unwrap()
+        )));
 }
 
 // --------------------------------------------------------------- profiles

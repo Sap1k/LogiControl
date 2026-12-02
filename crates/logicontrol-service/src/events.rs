@@ -145,7 +145,7 @@ fn coordinator_event(service: &Service, event: CoordinatorEvent) {
                     service.log(
                         Severity::Info,
                         "sessions",
-                        format!("provider session {} ({name}) owns the wheel with profile \"{}\"", session.0, info.name),
+                        format!("provider session {} ({name}) owns the wheel with profile \"{}\"", session.get(), info.name),
                     );
                     if let Err(error) =
                         service
@@ -162,7 +162,7 @@ fn coordinator_event(service: &Service, event: CoordinatorEvent) {
                 None => service.log(
                     Severity::Info,
                     "sessions",
-                    format!("provider session {} ({name}) owns the wheel with the wheel default", session.0),
+                    format!("provider session {} ({name}) owns the wheel with the wheel default", session.get()),
                 ),
             }
         }
@@ -174,7 +174,7 @@ fn coordinator_event(service: &Service, event: CoordinatorEvent) {
             "sessions",
             format!(
                 "provider session {} stopped responding; its effects were reset and the wheel was stopped",
-                session.0
+                session.get()
             ),
         ),
         CoordinatorEvent::ForceTestEnded => {

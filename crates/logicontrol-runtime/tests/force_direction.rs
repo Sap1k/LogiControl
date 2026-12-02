@@ -54,7 +54,7 @@ fn force_test_left_is_above_centre_and_right_below() {
             .invoke(
                 move |c, now| {
                     c.set_device_ready(now, true);
-                    c.set_force_test(now, SessionId(7), direction)
+                    c.set_force_test(now, SessionId::new(7).unwrap(), direction)
                 },
                 LONG,
             )

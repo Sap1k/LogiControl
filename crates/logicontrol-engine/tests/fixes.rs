@@ -195,7 +195,7 @@ fn fix_03_closed_owner_is_gone_at_once_but_its_stops_are_delivered() {
     assert!(coordinator.session_engine(session).is_none());
     // Not blocked by the closed session.
     assert_eq!(
-        coordinator.set_force_test(us(1), SessionId(5), ForceTestDirection::Left),
+        coordinator.set_force_test(us(1), SessionId::new(5).unwrap(), ForceTestDirection::Left),
         Ok(())
     );
     assert_eq!(kinds(&mut coordinator), vec![(Stop, 0, handle)]);
@@ -507,11 +507,11 @@ fn fix_09_failed_open_has_no_side_effects() {
     assert!(!coordinator.take_stop_all_barrier());
     assert!(events(&mut coordinator).is_empty());
     // The next successful open still gets the next identifier.
-    let first = SessionId(1);
+    let first = SessionId::new(1).unwrap();
     coordinator.close_session(us(0), first).unwrap();
     assert_eq!(
         coordinator.open_session(us(0), None),
-        Ok(SessionId(Coordinator::MAXIMUM_SESSIONS as u64 + 1))
+        Ok(SessionId::new(Coordinator::MAXIMUM_SESSIONS as u64 + 1).unwrap())
     );
 }
 

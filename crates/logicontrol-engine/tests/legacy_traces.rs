@@ -425,8 +425,14 @@ impl SettingsPolicy for TracePolicy {
     }
 }
 
+/// A session number the coordinator never issues (it fails `open_session`
+/// before reaching it).
+const NEVER_ISSUED: SessionId = SessionId::new(u64::MAX).unwrap();
+
+/// The trace's provider session. The legacy coordinator treated session 0 as
+/// unknown; 0 is unrepresentable now, so a never-issued number stands in.
 fn session(value: &Value) -> SessionId {
-    SessionId(i(value) as u64)
+    SessionId::new(i(value) as u64).unwrap_or(NEVER_ISSUED)
 }
 
 fn play_coordinator(name: &str, trace: &Value, checker: &mut Checker) {
@@ -477,7 +483,7 @@ fn play_coordinator(name: &str, trace: &Value, checker: &mut Checker) {
                 ctx.result(&actual, expected());
                 ctx.eq(
                     "session_id",
-                    actual.map(|id| id.0 as i64).unwrap_or(0),
+                    actual.map(|id| id.get() as i64).unwrap_or(0),
                     i(&result["session_id"]),
                 );
             }
@@ -630,14 +636,15 @@ fn play_coordinator(name: &str, trace: &Value, checker: &mut Checker) {
                     1 => Some(ForceTestDirection::Right),
                     _ => None,
                 };
-                let actual = match direction {
-                    Some(direction) => coordinator.set_force_test(
-                        now,
-                        session(&args["control_session_id"]),
-                        direction,
-                    ),
-                    // Undecodable direction: rejected while decoding in the service.
-                    None => Err(ResultCode::InvalidArgument),
+                let control = SessionId::new(i(&args["control_session_id"]) as u64);
+                let actual = match (direction, control) {
+                    (Some(direction), Some(control)) => {
+                        coordinator.set_force_test(now, control, direction)
+                    }
+                    // Undecodable direction: rejected while decoding in the
+                    // service. Control session 0: unrepresentable; the legacy
+                    // coordinator refused it with InvalidArgument.
+                    _ => Err(ResultCode::InvalidArgument),
                 };
                 ctx.result(&actual, expected());
             }
@@ -649,7 +656,7 @@ fn play_coordinator(name: &str, trace: &Value, checker: &mut Checker) {
                 let status = coordinator.global_status();
                 ctx.eq(
                     "owner_session_id",
-                    status.owner.map_or(0, |id| id.0 as i64),
+                    status.owner.map_or(0, |id| id.get() as i64),
                     i(&result["owner_session_id"]),
                 );
                 ctx.eq(
@@ -690,7 +697,7 @@ fn play_coordinator(name: &str, trace: &Value, checker: &mut Checker) {
             );
             ctx.eq(
                 "owner_session_id",
-                coordinator.owner_session().map_or(0, |id| id.0 as i64),
+                coordinator.owner_session().map_or(0, |id| id.get() as i64),
                 i(&result["owner_session_id"]),
             );
             if matches!(

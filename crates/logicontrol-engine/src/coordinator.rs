@@ -53,6 +53,7 @@ use logicontrol_protocol::{
     ForceTestDirection, ProviderDeviceCommand, ProviderDeviceState, RuntimeSettings,
 };
 use std::collections::VecDeque;
+use std::num::NonZeroU64;
 
 /// Profile selection hooks called synchronously while wheel ownership changes.
 ///
@@ -173,7 +174,7 @@ pub struct Coordinator {
     owner: Option<SessionSlot>,
     /// Condition changes left behind by released owners.
     released: ConditionQueue,
-    next_session_id: u64,
+    next_session_id: SessionId,
     runtime_settings: RuntimeSettings,
     range_lock: RangeLock,
     stop_all_barrier_pending: bool,
@@ -236,7 +237,7 @@ impl Coordinator {
                 .collect(),
             owner: None,
             released: ConditionQueue::new(),
-            next_session_id: 1,
+            next_session_id: SessionId::from(NonZeroU64::MIN),
             runtime_settings: RuntimeSettings::DEFAULT,
             range_lock: RangeLock::default(),
             stop_all_barrier_pending: false,
@@ -336,19 +337,23 @@ impl Coordinator {
             .position(Option::is_none)
             .ok_or(ResultCode::DeviceFull)?;
         let id = self.next_session_id;
-        let next = id.checked_add(1).ok_or(ResultCode::InternalError)?;
+        let next = id
+            .get()
+            .checked_add(1)
+            .and_then(SessionId::new)
+            .ok_or(ResultCode::InternalError)?;
 
         self.end_force_test(true);
         self.next_session_id = next;
         let mut engine = EffectEngine::new();
         engine.apply_runtime_settings(self.runtime_settings);
         self.sessions[index] = Some(Session {
-            id: SessionId(id),
+            id,
             engine,
             last_heard: now.as_micros(),
             executable_path: executable_path.map(str::to_owned),
         });
-        Ok(SessionId(id))
+        Ok(id)
     }
 
     /// Renews the session's owner lease (Heartbeat). Error: `SessionLost`.
@@ -746,8 +751,7 @@ impl Coordinator {
     /// [`Self::FORCE_TEST_RAMP`] and stops when not renewed for more than
     /// [`Self::FORCE_TEST_LEASE`]. Renewing in the same direction keeps the
     /// ramp; changing direction requests a StopAll barrier and restarts it.
-    /// Errors: `InvalidArgument` (`control_session` zero),
-    /// `OtherApplicationHasPriority` (another control session holds the test),
+    /// Errors: `OtherApplicationHasPriority` (another control session holds the test),
     /// `EmergencyStopLatched`, `Conflict` (a provider session is open),
     /// `DeviceNotReady`. `Stop` is accepted while latched or without a device.
     pub fn set_force_test(
@@ -756,10 +760,6 @@ impl Coordinator {
         control_session: SessionId,
         direction: ForceTestDirection,
     ) -> Result<(), ResultCode> {
-        if control_session.0 == 0 {
-            return Err(ResultCode::InvalidArgument);
-        }
-
         let held_by_other = self
             .force_test
             .is_some_and(|test| test.owner != control_session);
@@ -1075,10 +1075,6 @@ impl Coordinator {
     }
 
     fn find_session(&self, id: SessionId) -> Option<SessionSlot> {
-        if id.0 == 0 {
-            return None;
-        }
-
         self.sessions
             .iter()
             .position(|session| session.as_ref().is_some_and(|session| session.id == id))

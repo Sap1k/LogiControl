@@ -308,7 +308,12 @@ fn random_coordinator_calls_never_panic_and_force_stays_in_range() {
         let mut rng = Rng(seed.wrapping_mul(0xA24B_AED4_963E_E407) | 1);
         let mut coordinator = Coordinator::default();
         coordinator.set_device_ready(Micros::ZERO, true);
-        let mut sessions: Vec<SessionId> = vec![SessionId(0), SessionId(999)];
+        // Two sessions that are never opened (0 used to be the first; it is
+        // no longer representable, so the never-issued u64::MAX stands in).
+        let mut sessions: Vec<SessionId> = vec![
+            SessionId::new(u64::MAX).unwrap(),
+            SessionId::new(999).unwrap(),
+        ];
         let mut handles: Vec<u32> = vec![0, 1, 2, 77];
         let mut now: i64 = 0;
         let mut events = Vec::new();
@@ -396,14 +401,22 @@ fn random_coordinator_calls_never_panic_and_force_stays_in_range() {
                         ForceTestDirection::Stop,
                         ForceTestDirection::Right,
                     ][rng.below(3) as usize];
-                    let _ = coordinator.set_force_test(at, SessionId(rng.below(3)), direction);
+                    // Control session 0 is unrepresentable (it used to be
+                    // refused without side effects), so it is skipped.
+                    if let Some(control) = SessionId::new(rng.below(3)) {
+                        let _ = coordinator.set_force_test(at, control, direction);
+                    }
                 }
                 18 => match rng.below(6) {
                     0 => coordinator.emergency_stop(at),
                     1 | 2 => coordinator.reset_emergency_stop(at),
                     3 => coordinator.device_removed(at),
                     4 => coordinator.set_device_ready(at, rng.chance(70)),
-                    _ => coordinator.release_control_session(at, SessionId(rng.below(3))),
+                    _ => {
+                        if let Some(control) = SessionId::new(rng.below(3)) {
+                            coordinator.release_control_session(at, control);
+                        }
+                    }
                 },
                 19 => Mixer::stop_all(&mut coordinator, at),
                 20 | 21 => {
