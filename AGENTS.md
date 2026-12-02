@@ -99,15 +99,15 @@ DFGT evidence was produced by the earlier .NET/C++ implementation.
 | Crate | Role |
 |---|---|
 | `logicontrol-common` | `Micros` and its clocks (`Clock`, `ManualClock`, `MonotonicClock`), `CancelToken`, `Worker` (background thread with bounded stop), `lock`/`ignore_poison`, `panic_text`, IDs (`SessionId`, `DeviceId`, `ConfigurationId`), `DiagnosticSink`; no files, devices or handles |
-| `logicontrol-protocol` | Wheel catalog, report encoders, effect model and validator, effect codec, IPC v2 frames and messages, control records (feature `control`), provider registry data; deterministic, no I/O |
+| `logicontrol-protocol` | Wheel catalog, report encoders, effect model and validator, effect codec, IPC v2 frames and messages, control records and the typed control requests (feature `control`), lifecycle reasons, provider registry data; deterministic, no I/O |
 | `logicontrol-hid` | HID traits, Win32 backend (feature `win32`), fakes (feature `testing`), calibration tracker, input parsing |
 | `logicontrol-engine` | Effect engine and session coordinator; pure, time passed in |
-| `logicontrol-runtime` | 500 Hz tick core and its thread, HID output pump, steering mailbox, telemetry |
-| `logicontrol-devices` | Device lifecycle state machine and its threaded driver |
+| `logicontrol-runtime` | 500 Hz tick core and its thread, HID output pump, steering mailbox, telemetry; `RecordingSink` and `ManualTimer` (feature `testing`) |
+| `logicontrol-devices` | Device lifecycle state machine and its threaded driver; `InlineDriver` (feature `testing`) |
 | `logicontrol-store` | Profile store (`profiles.v2.json`), diagnostic ring buffer and `broker.log` |
-| `logicontrol-ipc` | Named-pipe framing, secure listener, blocking client |
+| `logicontrol-ipc` | Named-pipe framing, secure listener, blocking client; scripted servers and `unique_instance` (feature `testing`) |
 | `logicontrol-client` | `ControlApi` and its control-pipe implementation |
-| `logicontrol-service` | Request dispatch, control service, input monitor, soft-stop feed, `host` wiring |
+| `logicontrol-service` | Request dispatch, control service, input monitor, soft-stop feed, `host` wiring; the in-process test broker (feature `testing`) |
 | `logicontrol-broker` | Broker executable and command-line client |
 | `logicontrol-ffb` | DirectInput effect-driver COM DLL (`cdylib`, x86 and x64) |
 | `logicontrol-ui` | Slint control panel; a broker client that never writes HID |
@@ -156,6 +156,13 @@ catalog's strategies.
   facility with bespoke code.
 - No async runtime anywhere: threads and channels only. `deny.toml` bans
   `tokio`, `async-std` and `smol`.
+- Errors are `thiserror` enums, enum/integer conversions use `num_enum` and
+  flag words `bitflags`, in every crate including the provider DLL.
+- Use the shared primitives in `logicontrol-common` instead of writing your
+  own: `Worker` for a background thread with a bounded stop, `lock` /
+  `ignore_poison` for std locks, `MonotonicClock` / `ManualClock` for time,
+  and the non-zero IDs. A control-pipe operation is added once, as a typed
+  request in `logicontrol_protocol::control`.
 - Bound everything at trust boundaries. Every length, count, duration and
   magnitude that crosses one is checked against a named constant.
 - `unsafe` only where Win32 or COM requires it, and every block carries a
@@ -167,6 +174,12 @@ catalog's strategies.
   order, wall-clock time, the network or machine state. A test that sleeps on
   real time is a last resort and uses loose bounds. A flaky test is a bug.
 - Every HID-output owner has a test for each of its StopAll paths.
+- Test-only helpers that other crates use sit behind the crate's `testing`
+  cargo feature, which no production crate enables.
+- Each crate has one integration-test binary: `tests/it/main.rs` declares
+  `mod common;` and one module per test file. A file stays a binary of its
+  own only when it needs its own process (a `#[global_allocator]`, counts of
+  the process's threads, handles or COM objects); its `main.rs` says why.
 - `fixtures/legacy/` is the reference for the report encoders and the engine
   arithmetic. HID report bytes and numeric results that reach the wheel keep
   the legacy behavior unless that behavior is the bug; when a fix changes a

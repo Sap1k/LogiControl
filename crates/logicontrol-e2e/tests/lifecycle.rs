@@ -2,44 +2,23 @@
 
 //! Scenario 9: lifecycle hygiene. Every scenario in this suite already ends
 //! with `Dll::unload` (`DllCanUnloadNow == S_OK`, no heartbeat thread left,
-//! `FreeLibrary`) and `Broker::finish` (StopAll last per wheel, every
+//! `FreeLibrary`) and `TestBroker::finish` (StopAll last per wheel, every
 //! transport dropped, every broker thread joined, nothing written after
 //! shutdown). This file repeats a whole connect/play/disconnect cycle many
 //! times in one process to catch leaks of threads and handles.
 
+// Shared with the `it` binary; this binary uses part of it.
+#[allow(dead_code, unused_imports)]
+#[path = "it/common/mod.rs"]
 mod common;
 
 use common::*;
 use logicontrol_hid::testing::{FakeEnumerator, FakeHid, devices};
 use logicontrol_protocol::{FirmwareSlotOperation, WheelModel};
-use windows::Win32::System::Diagnostics::ToolHelp::{
-    CreateToolhelp32Snapshot, TH32CS_SNAPTHREAD, THREADENTRY32, Thread32First, Thread32Next,
-};
-use windows::Win32::System::Threading::{
-    GetCurrentProcess, GetCurrentProcessId, GetProcessHandleCount,
-};
+use windows::Win32::System::Threading::{GetCurrentProcess, GetProcessHandleCount};
 
 fn process_threads() -> usize {
-    let mut count = 0;
-    // SAFETY: Toolhelp enumeration of this process's threads; the snapshot
-    // handle is closed here.
-    unsafe {
-        let snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0).expect("snapshot");
-        let pid = GetCurrentProcessId();
-        let mut entry = THREADENTRY32 {
-            dwSize: size_of::<THREADENTRY32>() as u32,
-            ..Default::default()
-        };
-        let mut more = Thread32First(snapshot, &mut entry).is_ok();
-        while more {
-            if entry.th32OwnerProcessID == pid {
-                count += 1;
-            }
-            more = Thread32Next(snapshot, &mut entry).is_ok();
-        }
-        let _ = windows::Win32::Foundation::CloseHandle(snapshot);
-    }
-    count
+    process_thread_ids().len()
 }
 
 fn process_handles() -> u32 {
@@ -58,7 +37,7 @@ fn cycle(model: WheelModel, magnitude: i32) {
         enumerator: FakeEnumerator::with_devices(vec![device]),
         ..FakeHid::new()
     };
-    let broker = Builder::new(hid).start();
+    let broker = Builder::new(hid).start_for_dll();
     broker.wait_ready();
     let wheel = Wheel::new(model);
     let dll = Dll::load();
@@ -77,7 +56,7 @@ fn cycle(model: WheelModel, magnitude: i32) {
         assert_eq!(game.destroy(handle), S_OK);
         assert_eq!(game.release(), 0);
     }
-    wait_no_sessions(&broker);
+    broker.wait_no_sessions();
     assert!(eventually(|| broker.host().open_connections() == 0));
     dll.unload();
     broker.finish();
@@ -121,7 +100,7 @@ fn drivers_created_and_released_in_any_state_leave_the_dll_unloadable() {
         enumerator: FakeEnumerator::with_devices(vec![device]),
         ..FakeHid::new()
     };
-    let broker = Builder::new(hid).start();
+    let broker = Builder::new(hid).start_for_dll();
     broker.wait_ready();
     let dll = Dll::load();
     // Never bound, bound but never connected, connected and idle, connected
@@ -148,7 +127,7 @@ fn drivers_created_and_released_in_any_state_leave_the_dll_unloadable() {
         assert_eq!(game.release(), 0);
     }
     broker.expect_writes(mark, "owner released", |w| stop_all_after(w, 0).is_some());
-    wait_no_sessions(&broker);
+    broker.wait_no_sessions();
     dll.unload();
     broker.finish();
 }

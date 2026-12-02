@@ -112,6 +112,16 @@ with a recorded run (date, commit, wheel, result) added under a new
 - Steering-axis lookup in compatibility mode: calibration on `C294` finds
   the X axis and completes after the power-on sweep (calibration reaches
   `NativeModeReady`, not `WaitingForPower`, when the wheel is powered).
+- Handles and calibration timing after the 2026-12 cleanup: the backend now
+  holds its handles in std's `OwnedHandle` and times calibration with the
+  shared `MonotonicClock`. Every handle is closed exactly once (`list`,
+  attach, unplug and broker exit leave no handle behind and raise no error),
+  and the 15 s calibration timeout still takes about 15 s. Automated-test-only:
+  compile-checked only, since the Win32 backend cannot run without a wheel.
+- Device notifications after the 2026-12 cleanup: the forwarder thread blocks
+  on its channel instead of polling every 50 ms. Plugging and unplugging
+  still starts a rescan within about 200 ms, and the broker still exits
+  promptly with the wheel attached. Automated-test-only.
 
 ### Device lifecycle, per model
 
@@ -143,6 +153,11 @@ with a recorded run (date, commit, wheel, result) added under a new
 - Unknown revision: a `C294` device whose revision matches no catalog entry
   (if one can be obtained) is listed but never opened for output or
   switched.
+- Correlation with mixed-case paths: device paths and instance IDs are now
+  compared ASCII case-insensitively (2026-12 cleanup). After the mode switch
+  the native presentation is still correlated with the switched wheel (by
+  container ID, location path or parent instance as before), and a second
+  wheel is never mistaken for it. Automated-test-only.
 
 ### Runtime and output
 
@@ -168,6 +183,17 @@ with a recorded run (date, commit, wheel, result) added under a new
 - Fault path after a real device-gone error: unplug during a constant
   force. The broker logs `continuous-output-fault` or removal, attempts
   StopAll, and re-attaches on replug.
+- Clocks after the 2026-12 cleanup: the runtime, the output pump and the
+  device manager read std `Instant` through `MonotonicClock` (QueryPerformanceCounter
+  underneath), and each clock starts at zero when it is created. Effect
+  timing (durations, start delays, envelopes), the 350 ms owner lease and the
+  device timeouts (15 s calibration, 10 s native mode, 250 ms settle) behave
+  as before on the wheel. Automated-test-only.
+- Output pump and runtime thread after the 2026-12 cleanup: both state
+  machines were restructured. The tests show the same reports in the same
+  order; on the wheel, attach, play, StopAll, Emergency Stop, unplug and
+  shutdown produce the same report sequence (compare with a USB capture or the
+  recorded DFGT run where one exists). Automated-test-only.
 
 ### Engine behavior that changed and reaches the wheel
 
@@ -225,6 +251,11 @@ with a recorded run (date, commit, wheel, result) added under a new
 - The 100 ms staleness constant: unplugging input or a reader error
   releases the force promptly and does not cause pulsing during normal
   holds.
+- Steering clear after the 2026-12 cleanup: a reader error, detach, selection
+  change or stop now reaches the mixer as a clear of the steering position,
+  not as a synthetic neutral sample. With the wheel held in an end stop,
+  unplugging input or stopping the feed releases the boundary force at once
+  and no centre-position push is felt. Automated-test-only.
 - Interaction with idle autocenter.
 - Feel and magnitude at the default boundary force (3000).
 

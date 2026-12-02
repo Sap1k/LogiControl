@@ -7,7 +7,7 @@
 //! the legacy arithmetic, unchanged: those values reach the wheel and were
 //! validated on hardware. The state handling around it is new; the legacy
 //! engine traces in `fixtures/legacy/engine_traces` are still replayed, with
-//! every deliberate difference listed in `tests/legacy_traces.rs`.
+//! every deliberate difference listed in `tests/it/legacy_traces.rs`.
 //!
 //! # Playback model
 //!
@@ -764,7 +764,7 @@ impl EffectEngine {
     /// a negative direction must not flip the coefficient signs: that would
     /// turn a centring spring into one that pushes away from centre. The
     /// legacy implementation did flip them (deviation `CD` in
-    /// `tests/legacy_traces.rs`); new-lg4ff, the reference for the
+    /// `tests/it/legacy_traces.rs`); new-lg4ff, the reference for the
     /// wheel protocol, does not use the direction for conditions at all.
     fn prepare_condition(
         &self,

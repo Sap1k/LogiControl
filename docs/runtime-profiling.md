@@ -6,8 +6,9 @@ given machine. It never touches HID.
 
 ## What `bench-runtime` does
 
-Each run starts the production runtime: the QPC clock, the high-resolution
-waitable timer, `THREAD_PRIORITY_HIGHEST` and the MMCSS "Games" task. It
+Each run starts the production runtime: the monotonic clock
+(`logicontrol_common::MonotonicClock`, std `Instant`, which reads
+QueryPerformanceCounter underneath), the high-resolution waitable timer, `THREAD_PRIORITY_HIGHEST` and the MMCSS "Games" task. It
 uses the real session coordinator with one provider session and 16 periodic
 effects, and changes the session gain every 10 ms so the runtime also
 handles commands. Output goes to a sink that discards every report. After

@@ -34,11 +34,7 @@ windows-core = { workspace = true }
 serde_json = { workspace = true }
 # Test-only: guard pages (VirtualAlloc/VirtualProtect) prove that hostile
 # inputs are rejected without reading past the caller's buffers.
-windows = { workspace = true, features = [
-    "Win32_System_Memory",
-    # The loader test lists this process's threads by name.
-    "Win32_System_Diagnostics_ToolHelp",
-] }
+windows = { workspace = true, features = ["Win32_System_Memory"] }
 # Test-only: scripted provider-pipe servers on unique instance names.
 logicontrol-ipc = { workspace = true, features = ["testing"] }
 

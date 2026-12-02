@@ -9,7 +9,7 @@
 //! remains as the fallback the driver swaps in while it tears an object down.
 
 use crate::pipe::{PipeBackendConfig, PipeBackendFactory};
-use logicontrol_protocol::ipc::ResultCode;
+use logicontrol_protocol::ipc::{ResultCode, StartFlags};
 use logicontrol_protocol::model::{
     EffectDefinition, EffectPlaybackState, EffectUpdateMask, ProviderDeviceCommand,
     ProviderDeviceState,
@@ -85,10 +85,14 @@ pub trait ProviderBackend: Send {
         definition: &EffectDefinition,
     ) -> Result<u32, ResultCode>;
 
-    /// StartEffect. `flags` holds `logicontrol_protocol::ipc::StartFlags` bits
-    /// (`SOLO`, `RESTART`); `iterations` is at least 1 (`u32::MAX` is passed
-    /// through unchanged, as DirectInput's `INFINITE`).
-    fn start_effect(&mut self, handle: u32, iterations: u32, flags: u32) -> Result<(), ResultCode>;
+    /// StartEffect with `flags` (`SOLO`, `RESTART`); `iterations` is at least 1
+    /// (`u32::MAX` is passed through unchanged, as DirectInput's `INFINITE`).
+    fn start_effect(
+        &mut self,
+        handle: u32,
+        iterations: u32,
+        flags: StartFlags,
+    ) -> Result<(), ResultCode>;
 
     /// StopEffect.
     fn stop_effect(&mut self, handle: u32) -> Result<(), ResultCode>;
@@ -163,7 +167,7 @@ impl ProviderBackend for DisconnectedBackend {
         &mut self,
         _handle: u32,
         _iterations: u32,
-        _flags: u32,
+        _flags: StartFlags,
     ) -> Result<(), ResultCode> {
         Err(ResultCode::SessionLost)
     }

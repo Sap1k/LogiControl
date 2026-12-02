@@ -52,14 +52,20 @@ the tests. It fails when:
   `unique_instance()`. Tests never use the production pipe names: they pass
   a unique `--instance` to the broker or set `LOGICONTROL_IPC_INSTANCE` for
   clients and the provider DLL.
+- `logicontrol-service` feature `testing` provides the in-process test
+  broker (`logicontrol_service::testing`): the real service on the HID fakes,
+  a unique instance, a temporary data directory and, by default, manual
+  time. The service's own tests and the end-to-end suite both use it; no
+  production crate enables the feature.
 - Tests use temporary data directories, never the real
   `%LOCALAPPDATA%\LogiControl`.
 - The broker process tests (`crates/logicontrol-broker/tests/process.rs`)
   start the real executable, always with `--fake-hid`, a unique instance and
   a temporary data directory.
 - The end-to-end suite (`crates/logicontrol-e2e`) loads the real provider
-  DLL and drives it through COM against the real broker service on fake
-  HID. Every test takes a process-wide lock, uses its own unique instance
+  DLL and drives it through COM against that test broker on fake HID (the
+  DLL loader smoke test, `tests/loader.rs`, uses a scripted provider-pipe
+  server instead). Every test takes a process-wide lock, uses its own unique instance
   and temporary data directory, and refuses to run unless
   `LOGICONTROL_FORBID_HID=1` is set. It never touches the registry or real
   DirectInput.
