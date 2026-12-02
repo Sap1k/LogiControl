@@ -18,7 +18,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use logicontrol_ui::app::{App, Backend};
-use logicontrol_ui::cli::{self, Command, Options};
+use logicontrol_ui::cli::{self, Options};
 use logicontrol_ui::host::placement;
 use logicontrol_ui::host::prefs_store::{self, PrefsStore};
 use logicontrol_ui::host::shell::{self, Acquire, SingleInstance};
@@ -189,24 +189,18 @@ fn run(options: &Options) -> Result<(), Box<dyn std::error::Error>> {
 }
 
 fn main() {
-    let command = match cli::parse(std::env::args().skip(1)) {
-        Ok(command) => command,
+    let options = match cli::parse_from(std::env::args_os()) {
+        Ok(options) => options,
+        // `--help`, `--version` (exit code 0) or a usage error (2).
         Err(error) => {
-            cli::print(&format!("{error}\n\n{}", cli::help_text()), true);
-            std::process::exit(2);
+            cli::print(error.to_string().trim_end(), error.use_stderr());
+            std::process::exit(error.exit_code());
         }
     };
-    let result = match command {
-        Command::Version => {
-            cli::print(&cli::version_text(), false);
-            return;
-        }
-        Command::Help => {
-            cli::print(&cli::help_text(), false);
-            return;
-        }
-        Command::Run(options) if options.mock => run_mock(&options),
-        Command::Run(options) => run(&options),
+    let result = if options.mock {
+        run_mock(&options)
+    } else {
+        run(&options)
     };
     if let Err(error) = result {
         cli::print(&format!("LogiControl: {error}"), true);

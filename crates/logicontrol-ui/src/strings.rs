@@ -673,23 +673,11 @@ pub const FILTER_ZIP: &str = "ZIP archives";
 
 // ---- Command line ------------------------------------------------------------------------------
 
-/// `--version` output: `LogiControl 0.3.0 (<build id or "dev">)`.
-pub fn version_line(version: &str, build_id: Option<&str>) -> String {
-    format!("{APP_NAME} {version} ({})", build_id.unwrap_or("dev"))
+/// The version `--version` shows after the program name:
+/// `0.3.0 (<build id or "dev">)`.
+pub fn version_with_build(version: &str, build_id: Option<&str>) -> String {
+    format!("{version} ({})", build_id.unwrap_or("dev"))
 }
-
-pub const USAGE: &str = "\
-Usage: LogiControl [--tray] [--fake-hid] [--mock [--scenario NAME]] [--page NAME] [--theme system|light|dark]
-       LogiControl --version | --help
-
-  --tray       start hidden in the notification area
-  --fake-hid   start the broker against its synthetic wheel (testing)
-  --mock       run against a simulated broker; nothing real is touched
-  --scenario   mock scenario (with --mock)
-  --page       page to open: overview, wheel, profiles, input-test, diagnostics, settings
-  --theme      colour scheme
-  --version    print the version and exit
-  --help       print this text and exit";
 
 // ---- Soft stop ---------------------------------------------------------------------------------
 

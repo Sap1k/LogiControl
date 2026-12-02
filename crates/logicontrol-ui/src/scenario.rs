@@ -105,6 +105,7 @@ impl Scenario {
         Scenario::SetupFailed,
     ];
 
+    /// The scenario's `--scenario` name.
     pub const fn name(self) -> &'static str {
         match self {
             Scenario::Ready => "ready",
@@ -128,10 +129,6 @@ impl Scenario {
             Scenario::SetupResult => "setup-result",
             Scenario::SetupFailed => "setup-failed",
         }
-    }
-
-    pub fn parse(name: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|s| s.name() == name)
     }
 
     /// What the simulated provider status reader reports.
@@ -550,17 +547,4 @@ pub fn demo_failed_report() -> SetupReport {
     report.backup = Some(format!(r"{DEMO_STATE}\backup-20261128T144500Z.json"));
     report.manifest = Some(format!(r"{DEMO_STATE}\manifest.json"));
     report
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn scenario_names_round_trip() {
-        for scenario in Scenario::ALL {
-            assert_eq!(Scenario::parse(scenario.name()), Some(scenario));
-        }
-        assert_eq!(Scenario::parse("nope"), None);
-    }
 }
