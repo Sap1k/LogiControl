@@ -4,8 +4,6 @@
 //! through the `windows` crate's vtable definitions, guard-page buffers, and
 //! fixture loading. Nothing here touches DirectInput, HID or the registry.
 
-#![allow(dead_code)]
-
 use core::ffi::c_void;
 use logicontrol_ffb::backend::{BackendFactory, ProviderBackend};
 use logicontrol_ffb::com;
@@ -213,10 +211,14 @@ impl Fake {
         Arc::new(self.clone())
     }
 
+    // Only the separate `com_inprocess` binary calls this.
+    #[allow(dead_code)]
     pub fn calls(&self) -> Vec<Call> {
         self.lock().calls.clone()
     }
 
+    // Only the separate `com_inprocess` binary calls this.
+    #[allow(dead_code)]
     pub fn take_calls(&self) -> Vec<Call> {
         std::mem::take(&mut self.lock().calls)
     }
@@ -436,6 +438,8 @@ impl Factory {
         Driver(object)
     }
 
+    // Only the separate `com_inprocess` binary calls this.
+    #[allow(dead_code)]
     pub fn lock_server(&self, lock: bool) -> HRESULT {
         // SAFETY: live factory.
         unsafe { (self.vtbl().LockServer)(self.0, BOOL::from(lock)) }
@@ -445,6 +449,8 @@ impl Factory {
         &self.vtbl().base__
     }
 
+    // Only the separate `com_inprocess` binary calls this.
+    #[allow(dead_code)]
     pub fn query_interface(&self, iid: &GUID) -> (HRESULT, *mut c_void) {
         let mut object = core::ptr::without_provenance_mut::<c_void>(0x1234);
         // SAFETY: live object; valid IID and out slot.
@@ -452,11 +458,15 @@ impl Factory {
         (hr, object)
     }
 
+    // Only the separate `com_inprocess` binary calls this.
+    #[allow(dead_code)]
     pub fn add_ref(&self) -> u32 {
         // SAFETY: live object.
         unsafe { (self.unknown().AddRef)(self.0) }
     }
 
+    // Only the separate `com_inprocess` binary calls this.
+    #[allow(dead_code)]
     /// Releases one reference without consuming `self` (for refcount tests).
     pub fn release_one(&self) -> u32 {
         // SAFETY: live object; the caller keeps at least one reference.
@@ -485,6 +495,8 @@ impl Driver {
         unsafe { vtbl(self.0) }
     }
 
+    // Only the separate `com_inprocess` binary calls this.
+    #[allow(dead_code)]
     pub fn query_interface(&self, iid: &GUID) -> (HRESULT, *mut c_void) {
         let mut object = core::ptr::without_provenance_mut::<c_void>(0x1234);
         // SAFETY: live object; valid IID and out slot.
@@ -492,11 +504,15 @@ impl Driver {
         (hr, object)
     }
 
+    // Only the separate `com_inprocess` binary calls this.
+    #[allow(dead_code)]
     pub fn add_ref(&self) -> u32 {
         // SAFETY: live object.
         unsafe { (self.vtbl().base__.AddRef)(self.0) }
     }
 
+    // Only the separate `com_inprocess` binary calls this.
+    #[allow(dead_code)]
     pub fn release_one(&self) -> u32 {
         // SAFETY: live object; the caller keeps at least one reference.
         unsafe { (self.vtbl().base__.Release)(self.0) }
@@ -743,7 +759,10 @@ pub fn opcodes(requests: &[RecordedRequest], connection: u32) -> Vec<u16> {
 
 /// The constant effect the legacy identity and ABI tests download.
 pub struct ConstantEffect {
+    // Never read: these keep the storage `effect` points into alive.
+    #[allow(dead_code)]
     pub axis: Box<u32>,
+    #[allow(dead_code)]
     pub direction: Box<i32>,
     pub force: Box<windows::Win32::Devices::HumanInterfaceDevice::DICONSTANTFORCE>,
     pub effect: DIEFFECT,

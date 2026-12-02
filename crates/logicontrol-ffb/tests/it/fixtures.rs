@@ -4,9 +4,7 @@
 //! `di_layout.{x86,x64}.json` (MSVC struct layouts, constants, HRESULTs, IID)
 //! and `provider_mapping.json` (hand-extracted legacy tables).
 
-mod common;
-
-use common::{Fake, driver_with, effect_id, fixture, layout_fixture, parse_hex};
+use crate::common::{Fake, driver_with, effect_id, fixture, layout_fixture, parse_hex};
 use logicontrol_ffb::com::{CLSID_LOGICONTROL_FFB, IID_IDIRECTINPUTEFFECTDRIVER};
 use logicontrol_ffb::di;
 use logicontrol_ffb::driver::{

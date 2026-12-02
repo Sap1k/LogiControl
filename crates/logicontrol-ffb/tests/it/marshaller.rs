@@ -5,9 +5,7 @@
 //! Hostile buffers end at a guard page, so any read past what the provider is
 //! allowed to read kills the test process instead of passing silently.
 
-mod common;
-
-use common::{GuardedPage, effect_id, poison};
+use crate::common::{GuardedPage, effect_id, poison};
 use logicontrol_ffb::hresult::{DIERR_INVALIDPARAM, DIERR_UNSUPPORTED, HRESULT};
 use logicontrol_ffb::marshal::{MarshalledEffect, marshal_download, marshal_effect};
 use logicontrol_protocol::model::{

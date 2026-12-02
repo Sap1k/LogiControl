@@ -8,9 +8,7 @@
 //! `ManualClock`; the few real-time waits only give threads a chance to act
 //! and use loose bounds.
 
-mod common;
-
-use common::{
+use crate::common::{
     Action, BROKER_DEVICE_FLAGS, ConstantEffect, Driver, RecordedRequest, ScriptedServer,
     driver_from, effect_id, opcodes, start_broker,
 };

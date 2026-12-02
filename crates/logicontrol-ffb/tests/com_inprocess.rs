@@ -10,6 +10,9 @@
 //! The object and lock counters behind `DllCanUnloadNow` are process-global,
 //! so every test in this binary holds `SERIAL` while it runs.
 
+// Shared with the `it` binary; this binary uses part of it.
+#[allow(dead_code)]
+#[path = "it/common/mod.rs"]
 mod common;
 
 use common::{
