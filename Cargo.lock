@@ -2775,7 +2775,6 @@ version = "0.3.0"
 dependencies = [
  "logicontrol-common",
  "logicontrol-protocol",
- "serde",
  "serde_json",
 ]
 

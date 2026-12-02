@@ -41,9 +41,23 @@ logicontrol-ipc = { path = "crates/logicontrol-ipc" }
 logicontrol-client = { path = "crates/logicontrol-client" }
 logicontrol-service = { path = "crates/logicontrol-service" }
 logicontrol-ffb = { path = "crates/logicontrol-ffb" }
+logicontrol-setup = { path = "crates/logicontrol-setup" }
 
-# Third-party crates. Each crate enables only the features it needs.
+# Third-party crates. Each crate enables only the features it needs; crates
+# whose default features are off here turn on what they use themselves.
 windows = { version = "0.62" }
+# `#[implement]` expands to paths under `::windows_core`; must match `windows`.
+windows-core = { version = "0.62" }
+thiserror = { version = "2" }
+num_enum = { version = "0.7" }
+bitflags = { version = "2" }
+arc-swap = { version = "1.9" }
+clap = { version = "4.5", default-features = false }
+regex = { version = "1.13", default-features = false }
+zip = { version = "9", default-features = false }
+rfd = { version = "0.18", default-features = false }
+arboard = { version = "3.7", default-features = false }
+embed-resource = { version = "3.0" }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1" }
 uuid = { version = "1.29", default-features = false, features = ["std"] }
@@ -63,8 +77,10 @@ unused_must_use = "deny"
 [workspace.lints.clippy]
 all = { level = "warn", priority = -1 }
 undocumented_unsafe_blocks = "warn"
+todo = "warn"
+unimplemented = "warn"
+dbg_macro = "warn"
 
 [profile.release]
 lto = "thin"
-codegen-units = 16
 debug = "line-tables-only"

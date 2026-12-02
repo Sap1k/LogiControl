@@ -23,8 +23,8 @@ logicontrol-runtime = { workspace = true }
 logicontrol-ipc = { workspace = true }
 logicontrol-service = { workspace = true }
 logicontrol-client = { workspace = true }
-# Command-line parsing (derive). Not in [workspace.dependencies]; see the work-package report.
-clap = { version = "4.5", default-features = false, features = [
+# Command-line parsing (derive).
+clap = { workspace = true, features = [
     "std",
     "derive",
     "help",

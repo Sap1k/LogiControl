@@ -14,7 +14,6 @@ logicontrol-common = { workspace = true }
 logicontrol-protocol = { workspace = true }
 
 [dev-dependencies]
-serde = { workspace = true }
 serde_json = { workspace = true }
 
 [lints]
