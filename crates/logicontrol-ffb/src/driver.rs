@@ -151,7 +151,7 @@ impl State {
     fn start(&mut self, handle: u32, iterations: u32, flags: StartFlags) -> DiResult {
         self.ensure_connected()?;
         self.backend
-            .start_effect(handle, iterations, flags.bits())
+            .start_effect(handle, iterations, flags)
             .map_err(map_error)
     }
 

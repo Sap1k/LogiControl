@@ -11,7 +11,7 @@ use logicontrol_ffb::hresult::HRESULT;
 use logicontrol_ipc::InstanceName;
 pub use logicontrol_ipc::testing::{Action, RecordedRequest, ScriptedServer};
 use logicontrol_protocol::ipc::ResultCode;
-use logicontrol_protocol::ipc::{DeviceStateFlags, Role, opcode};
+use logicontrol_protocol::ipc::{DeviceStateFlags, Role, StartFlags, opcode};
 use logicontrol_protocol::model::{
     EffectDefinition, EffectPlaybackState, EffectUpdateMask, ProviderDeviceCommand,
     ProviderDeviceState,
@@ -132,7 +132,7 @@ pub enum Call {
     Start {
         handle: u32,
         iterations: u32,
-        flags: u32,
+        flags: StartFlags,
     },
     Stop(u32),
     Destroy(u32),
@@ -336,7 +336,12 @@ impl ProviderBackend for FakeBackend {
         self.enter("upsert", true, Some(call)).upsert_result
     }
 
-    fn start_effect(&mut self, handle: u32, iterations: u32, flags: u32) -> Result<(), ResultCode> {
+    fn start_effect(
+        &mut self,
+        handle: u32,
+        iterations: u32,
+        flags: StartFlags,
+    ) -> Result<(), ResultCode> {
         let _busy = self.busy();
         let call = Call::Start {
             handle,

@@ -211,7 +211,7 @@ fn every_operation_sends_its_opcode_and_payload_and_decodes_the_reply() {
     );
     assert_eq!(backend.upsert_effect(1, partial, &definition), Ok(1));
     assert_eq!(backend.validate_effect(1, partial, &definition), Ok(()));
-    let flags = (StartFlags::SOLO | StartFlags::RESTART).bits();
+    let flags = StartFlags::SOLO | StartFlags::RESTART;
     assert_eq!(backend.start_effect(1, 3, flags), Ok(()));
     assert_eq!(backend.effect_status(1), Ok(EffectPlaybackState::Playing));
     assert_eq!(backend.stop_effect(1), Ok(()));
@@ -736,7 +736,7 @@ fn every_handle_bearing_request_is_translated_to_the_broker_handle() {
     let partial = EffectUpdateMask::GAIN;
     assert_eq!(backend.upsert_effect(game, partial, &definition), Ok(game));
     assert_eq!(backend.validate_effect(game, partial, &definition), Ok(()));
-    assert_eq!(backend.start_effect(game, 1, 0), Ok(()));
+    assert_eq!(backend.start_effect(game, 1, StartFlags::empty()), Ok(()));
     assert_eq!(
         backend.effect_status(game),
         Ok(EffectPlaybackState::Playing)
@@ -844,7 +844,7 @@ fn the_map_holds_sixteen_effects_and_destroy_frees_an_entry() {
         Err(ResultCode::NotFound)
     );
     assert_eq!(
-        backend.start_effect(handles[0], 1, 0),
+        backend.start_effect(handles[0], 1, StartFlags::empty()),
         Err(ResultCode::NotFound)
     );
     // Any other refusal keeps it.
@@ -856,7 +856,10 @@ fn the_map_holds_sixteen_effects_and_destroy_frees_an_entry() {
         backend.destroy_effect(handles[1]),
         Err(ResultCode::DeviceNotReady)
     );
-    assert_eq!(backend.start_effect(handles[1], 1, 0), Ok(()));
+    assert_eq!(
+        backend.start_effect(handles[1], 1, StartFlags::empty()),
+        Ok(())
+    );
     backend.close();
 }
 

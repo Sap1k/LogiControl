@@ -73,7 +73,6 @@ use effects::{EffectMap, HandleAllocator};
 use heartbeat::Heartbeat;
 use logicontrol_common::{Micros, lock};
 use logicontrol_ipc::{ClientConnection, ConnectError, NameError, PipeName, ProtocolFault};
-use logicontrol_protocol::ipc::ResultCode;
 use logicontrol_protocol::ipc::frame::HeaderError;
 use logicontrol_protocol::ipc::limits::{
     CONNECT_NEGATIVE_CACHE_MS, CONNECT_WAIT_MS, HEARTBEAT_MS, PROVIDER_REQUEST_DEADLINE_MS,
@@ -81,6 +80,7 @@ use logicontrol_protocol::ipc::limits::{
 use logicontrol_protocol::ipc::provider::{
     EffectRequest, ProviderRequest, ProviderResponse, StartEffectRequest,
 };
+use logicontrol_protocol::ipc::{ResultCode, StartFlags};
 use logicontrol_protocol::model::{
     EffectDefinition, EffectPlaybackState, EffectUpdateMask, ProviderDeviceCommand,
     ProviderDeviceState,
@@ -479,12 +479,17 @@ impl ProviderBackend for PipeBackend {
         Ok(game.get())
     }
 
-    fn start_effect(&mut self, handle: u32, iterations: u32, flags: u32) -> Result<(), ResultCode> {
+    fn start_effect(
+        &mut self,
+        handle: u32,
+        iterations: u32,
+        flags: StartFlags,
+    ) -> Result<(), ResultCode> {
         let broker = self.broker_handle(handle)?;
         self.call_unit(&ProviderRequest::StartEffect(StartEffectRequest {
             handle: broker,
             iterations,
-            flags,
+            flags: flags.bits(),
         }))
     }
 

@@ -106,7 +106,7 @@ fn check_callbacks(driver: &Driver, fake: &Fake, id: u32, accepted: bool) {
         *c == Call::Start {
             handle: 1,
             iterations: 1,
-            flags: StartFlags::RESTART.bits(),
+            flags: StartFlags::RESTART,
         }
     });
     let (hr, _) = driver.status(id, 1);
@@ -873,7 +873,7 @@ fn download_with_start_and_norestart() {
         [Call::Start {
             handle: 1,
             iterations: 1,
-            flags: StartFlags::RESTART.bits()
+            flags: StartFlags::RESTART
         }]
     );
     let flags = DIEP_ALLPARAMS | DIEP_START | DIEP_NORESTART;
@@ -886,7 +886,7 @@ fn download_with_start_and_norestart() {
         [Call::Start {
             handle: 1,
             iterations: 1,
-            flags: 0
+            flags: StartFlags::empty()
         }]
     );
     // NORESTART alone does not start anything.
@@ -1074,12 +1074,12 @@ fn start_stop_destroy_validate_arguments() {
             Call::Start {
                 handle: 4,
                 iterations: u32::MAX,
-                flags: (StartFlags::SOLO | StartFlags::RESTART).bits()
+                flags: StartFlags::SOLO | StartFlags::RESTART
             },
             Call::Start {
                 handle: 4,
                 iterations: 3,
-                flags: StartFlags::RESTART.bits()
+                flags: StartFlags::RESTART
             }
         ]
     );
