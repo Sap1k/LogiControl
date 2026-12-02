@@ -58,10 +58,10 @@ pub fn system_status(app_dir: Option<&Path>) -> StatusReport {
         });
     let state_dir = match win32::default_state_dir() {
         Ok(path) => path,
-        Err(message) => {
+        Err(error) => {
             return status::unknown(
                 "LogiControl cannot tell whether the force-feedback provider is installed, because the Program Files folder could not be located.",
-                message,
+                error.to_string(),
             );
         }
     };

@@ -13,7 +13,6 @@ use logicontrol_protocol::provider_registry as pr;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
-use std::fmt;
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -178,23 +177,35 @@ impl Manifest {
 }
 
 /// A problem with the state directory or its files.
-#[derive(Clone, Eq, PartialEq, Debug)]
+#[derive(Debug, thiserror::Error)]
 pub enum StateError {
-    /// A file could not be read or written.
+    /// A file or directory could not be read or written.
+    #[error("{}: {source}", .path.display())]
     Io {
         /// The file or directory.
         path: PathBuf,
         /// The OS error.
-        message: String,
+        source: std::io::Error,
     },
-    /// A file is not valid JSON of the expected shape.
+    /// Every candidate name for a new backup file is taken.
+    #[error("{}: could not choose a new backup file name", .path.display())]
+    NoBackupName {
+        /// The state directory.
+        path: PathBuf,
+    },
+    /// A file is not valid JSON of the expected shape, or is too large.
+    #[error("{} is not a valid state file: {message}", .path.display())]
     Corrupt {
         /// The file.
         path: PathBuf,
-        /// The parse error.
+        /// The parse error, or the size limit it exceeds.
         message: String,
     },
     /// A file has a different format name or version.
+    #[error(
+        "{} has format {found}; this tool reads only {MANIFEST_FORMAT}/{BACKUP_FORMAT} version {FORMAT_VERSION}",
+        .path.display()
+    )]
     Unsupported {
         /// The file.
         path: PathBuf,
@@ -202,6 +213,7 @@ pub enum StateError {
         found: String,
     },
     /// The backup a manifest names is missing or does not match its hash.
+    #[error("backup {}: {message}", .path.display())]
     BackupMismatch {
         /// The backup file.
         path: PathBuf,
@@ -209,36 +221,16 @@ pub enum StateError {
         message: String,
     },
     /// The manifest claims something this tool would never have written.
+    #[error(
+        "{} does not describe a registration this tool could have made: {message}",
+        .path.display()
+    )]
     Tampered {
         /// The manifest.
         path: PathBuf,
         /// What is wrong.
         message: String,
     },
-}
-
-impl fmt::Display for StateError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Io { path, message } => write!(f, "{}: {message}", path.display()),
-            Self::Corrupt { path, message } => {
-                write!(f, "{} is not a valid state file: {message}", path.display())
-            }
-            Self::Unsupported { path, found } => write!(
-                f,
-                "{} has format {found}; this tool reads only {MANIFEST_FORMAT}/{BACKUP_FORMAT} version {FORMAT_VERSION}",
-                path.display()
-            ),
-            Self::BackupMismatch { path, message } => {
-                write!(f, "backup {}: {message}", path.display())
-            }
-            Self::Tampered { path, message } => write!(
-                f,
-                "{} does not describe a registration this tool could have made: {message}",
-                path.display()
-            ),
-        }
-    }
 }
 
 /// The directory holding the manifest and backups.
@@ -254,10 +246,10 @@ pub fn now_rfc3339() -> String {
         .unwrap_or_else(|_| "unknown".to_owned())
 }
 
-fn io_error(path: &Path, error: std::io::Error) -> StateError {
+fn io_error(path: &Path, source: std::io::Error) -> StateError {
     StateError::Io {
         path: path.to_owned(),
-        message: error.to_string(),
+        source,
     }
 }
 
@@ -380,9 +372,8 @@ impl StateDir {
                 Err(error) => return Err(io_error(&path, error)),
             }
         }
-        Err(StateError::Io {
+        Err(StateError::NoBackupName {
             path: self.root.clone(),
-            message: "could not choose a new backup file name".to_owned(),
         })
     }
 

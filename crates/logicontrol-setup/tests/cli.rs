@@ -11,6 +11,7 @@ use logicontrol_setup::discovery;
 use logicontrol_setup::registry::Registry;
 use logicontrol_setup::registry::memory::MemoryRegistry;
 use logicontrol_setup::value::RegValue;
+use logicontrol_setup::win32::SystemError;
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 
@@ -22,10 +23,10 @@ struct FakeHost {
 }
 
 impl Host for FakeHost {
-    fn is_elevated(&self) -> Result<bool, String> {
+    fn is_elevated(&self) -> Result<bool, SystemError> {
         Ok(self.elevated)
     }
-    fn default_state_dir(&self) -> Result<PathBuf, String> {
+    fn default_state_dir(&self) -> Result<PathBuf, SystemError> {
         Ok(self.state_dir.clone())
     }
     fn executable_dir(&self) -> Option<PathBuf> {

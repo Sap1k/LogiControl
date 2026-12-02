@@ -15,6 +15,7 @@ use crate::registry::{Registry, display_value_name};
 use crate::state::StateDir;
 use crate::status::{self, DllCheck, StatusInputs, StatusReport};
 use crate::value::{KeyLocation, RegValue};
+use crate::win32::SystemError;
 use logicontrol_protocol::provider_registry as pr;
 use serde::Serialize;
 use std::io::Write;
@@ -302,9 +303,9 @@ pub fn plan_document(plan: &Plan) -> PlanDocument {
 /// The system the command line runs against.
 pub trait Host {
     /// Whether the process is elevated.
-    fn is_elevated(&self) -> Result<bool, String>;
+    fn is_elevated(&self) -> Result<bool, SystemError>;
     /// The default state directory.
-    fn default_state_dir(&self) -> Result<PathBuf, String>;
+    fn default_state_dir(&self) -> Result<PathBuf, SystemError>;
     /// The directory DLLs are looked for in by default.
     fn executable_dir(&self) -> Option<PathBuf>;
     /// The registry.
@@ -541,23 +542,37 @@ pub fn run(
 }
 
 fn report_result_file(path: &Path, result: &CommandResult, err: &mut dyn Write) {
-    if let Err(message) = write_result_file(path, result) {
+    if let Err(error) = write_result_file(path, result) {
         let _ = writeln!(
             err,
-            "Could not write the result file {}: {message}",
+            "Could not write the result file {}: {error}",
             path.display()
         );
     }
 }
 
+/// Why [`write_result_file`] wrote nothing.
+#[derive(Debug, thiserror::Error)]
+pub enum ResultFileError {
+    /// The document could not be serialized.
+    #[error(transparent)]
+    Serialize(#[from] serde_json::Error),
+    /// The target already exists.
+    #[error("the file already exists; it is not overwritten")]
+    Exists,
+    /// Writing the temporary file or linking it into place failed.
+    #[error(transparent)]
+    Io(#[from] std::io::Error),
+}
+
 /// Writes `result` to `path` atomically: the complete document appears at
 /// once or not at all. `path` must not exist (an elevated process never
 /// overwrites a file a caller pointed it at); the caller picks a fresh name.
-pub fn write_result_file(path: &Path, result: &CommandResult) -> Result<(), String> {
-    let mut bytes = serde_json::to_vec_pretty(result).map_err(|e| e.to_string())?;
+pub fn write_result_file(path: &Path, result: &CommandResult) -> Result<(), ResultFileError> {
+    let mut bytes = serde_json::to_vec_pretty(result)?;
     bytes.push(b'\n');
     if path.exists() {
-        return Err("the file already exists; it is not overwritten".to_owned());
+        return Err(ResultFileError::Exists);
     }
     let mut temp_name = path.as_os_str().to_owned();
     temp_name.push(format!(".{}.tmp", std::process::id()));
@@ -570,11 +585,9 @@ pub fn write_result_file(path: &Path, result: &CommandResult) -> Result<(), Stri
         file.write_all(&bytes)?;
         file.sync_all()
     };
-    let outcome = write()
-        .and_then(|()| std::fs::hard_link(&temp, path))
-        .map_err(|e| e.to_string());
+    let outcome = write().and_then(|()| std::fs::hard_link(&temp, path));
     let _ = std::fs::remove_file(&temp);
-    outcome
+    Ok(outcome?)
 }
 
 fn absolute(path: &str) -> Result<String, String> {
@@ -692,7 +705,7 @@ pub fn validate_dlls(x64: &str, x86: &str) -> Vec<String> {
     problems
 }
 
-fn state_dir(args: &Args, host: &dyn Host) -> Result<StateDir, String> {
+fn state_dir(args: &Args, host: &dyn Host) -> Result<StateDir, SystemError> {
     match &args.state_dir {
         Some(dir) => Ok(StateDir::new(dir)),
         None => host.default_state_dir().map(StateDir::new),
@@ -740,13 +753,13 @@ fn run_status(args: &Args, host: &mut dyn Host) -> CommandResult {
     let command = Some(args.command.as_str());
     let state = match state_dir(args, host) {
         Ok(state) => state,
-        Err(message) => {
+        Err(error) => {
             let mut result = CommandResult::new(
                 command,
                 Outcome::Failure,
                 "The installation record could not be located.",
             );
-            result.errors.push(message);
+            result.errors.push(error.to_string());
             return result;
         }
     };
@@ -822,13 +835,13 @@ fn require_elevation(command: Option<&str>, host: &dyn Host) -> Option<CommandRe
             );
             Some(result)
         }
-        Err(message) => {
+        Err(error) => {
             let mut result = CommandResult::new(
                 command,
                 Outcome::NotElevated,
                 "Could not confirm administrator rights, so nothing was changed.",
             );
-            result.errors.push(message);
+            result.errors.push(error.to_string());
             Some(result)
         }
     }
@@ -841,13 +854,13 @@ fn run_install(args: &Args, host: &mut dyn Host) -> CommandResult {
     }
     let state = match state_dir(args, host) {
         Ok(state) => state,
-        Err(message) => {
+        Err(error) => {
             let mut result = CommandResult::new(
                 command,
                 Outcome::Failure,
                 "The folder for the installation record could not be located, so nothing was changed.",
             );
-            result.errors.push(message);
+            result.errors.push(error.to_string());
             return result;
         }
     };
@@ -1065,13 +1078,13 @@ fn run_uninstall(args: &Args, host: &mut dyn Host) -> CommandResult {
     }
     let state = match state_dir(args, host) {
         Ok(state) => state,
-        Err(message) => {
+        Err(error) => {
             let mut result = CommandResult::new(
                 command,
                 Outcome::Failure,
                 "The installation record could not be located, so nothing was changed.",
             );
-            result.errors.push(message);
+            result.errors.push(error.to_string());
             return result;
         }
     };

@@ -24,13 +24,30 @@ use windows::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
 use windows::Win32::UI::Shell::{FOLDERID_ProgramFiles, KF_FLAG_DEFAULT, SHGetKnownFolderPath};
 use windows::core::{HSTRING, Owned, PCWSTR, PWSTR};
 
+/// A failed query of the process or the system (elevation, known folders).
+#[derive(Debug, thiserror::Error)]
+pub enum SystemError {
+    /// `OpenProcessToken` failed.
+    #[error("cannot open the process token: {}", .0.message())]
+    OpenProcessToken(#[source] windows::core::Error),
+    /// `GetTokenInformation(TokenElevation)` failed.
+    #[error("cannot query token elevation: {}", .0.message())]
+    TokenElevation(#[source] windows::core::Error),
+    /// `SHGetKnownFolderPath(FOLDERID_ProgramFiles)` failed.
+    #[error("cannot locate Program Files: {}", .0.message())]
+    ProgramFiles(#[source] windows::core::Error),
+    /// The Program Files path the shell returned is not valid UTF-16.
+    #[error("Program Files path is not valid UTF-16: {0}")]
+    ProgramFilesNotUnicode(#[source] std::string::FromUtf16Error),
+}
+
 /// Whether the current process token is elevated (`TokenElevation`).
-pub fn is_elevated() -> Result<bool, String> {
+pub fn is_elevated() -> Result<bool, SystemError> {
     let mut token = HANDLE::default();
     // SAFETY: GetCurrentProcess returns a pseudo-handle that needs no closing;
     // `token` is a valid out pointer for the duration of the call.
     unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) }
-        .map_err(|e| format!("cannot open the process token: {}", e.message()))?;
+        .map_err(SystemError::OpenProcessToken)?;
     // SAFETY: OpenProcessToken succeeded, so `token` is an open handle this
     // function owns; Owned closes it exactly once.
     let token = unsafe { Owned::new(token) };
@@ -47,7 +64,7 @@ pub fn is_elevated() -> Result<bool, String> {
             &mut returned,
         )
     }
-    .map_err(|e| format!("cannot query token elevation: {}", e.message()))?;
+    .map_err(SystemError::TokenElevation)?;
     Ok(elevation.TokenIsElevated != 0)
 }
 
@@ -61,16 +78,16 @@ pub const STATE_SUBDIR: [&str; 2] = ["LogiControl", "Setup"];
 /// standard user cannot pre-create a directory there, so an elevated
 /// `unregister` can trust what it reads. (`%ProgramData%` lets standard users
 /// create subdirectories they then own, so it would need its own ACL work.)
-pub fn default_state_dir() -> Result<PathBuf, String> {
+pub fn default_state_dir() -> Result<PathBuf, SystemError> {
     // SAFETY: FOLDERID_ProgramFiles is a valid known-folder ID; on success
     // the returned string is CoTaskMemAlloc'd and freed below exactly once.
     let raw: PWSTR = unsafe { SHGetKnownFolderPath(&FOLDERID_ProgramFiles, KF_FLAG_DEFAULT, None) }
-        .map_err(|e| format!("cannot locate Program Files: {}", e.message()))?;
+        .map_err(SystemError::ProgramFiles)?;
     // SAFETY: `raw` is a NUL-terminated string returned by the shell.
     let text = unsafe { raw.to_string() };
     // SAFETY: `raw` came from SHGetKnownFolderPath and is not used afterwards.
     unsafe { CoTaskMemFree(Some(raw.0.cast_const().cast())) };
-    let base = text.map_err(|e| format!("Program Files path is not valid UTF-16: {e}"))?;
+    let base = text.map_err(SystemError::ProgramFilesNotUnicode)?;
     let mut path = PathBuf::from(base);
     path.extend(STATE_SUBDIR);
     Ok(path)

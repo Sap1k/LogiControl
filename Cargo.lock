@@ -2862,11 +2862,13 @@ dependencies = [
 name = "logicontrol-setup"
 version = "0.3.0"
 dependencies = [
+ "clap",
  "logicontrol-protocol",
  "serde",
  "serde_json",
  "sha2",
  "tempfile",
+ "thiserror 2.0.21",
  "time",
  "windows",
 ]

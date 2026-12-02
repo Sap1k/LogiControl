@@ -15,11 +15,17 @@ use std::fmt;
 use std::path::PathBuf;
 
 /// Something already in the registry that `register` would overwrite and that
-/// is not recorded in this tool's manifest.
-#[derive(Clone, Eq, PartialEq, Debug)]
+/// is not recorded in this tool's manifest. Displays as one sentence without
+/// a final period.
+#[derive(Clone, Eq, PartialEq, Debug, thiserror::Error)]
 pub enum Conflict {
     /// The provider CLSID's `InprocServer32` already names a DLL this tool did
-    /// not register (typically the legacy C++ provider).
+    /// not register (typically the C++ provider registered by the old
+    /// development script).
+    #[error(
+        "{key} names the DLL {current}, which logicontrol-setup did not register{}",
+        if *.stale { " and which no longer exists" } else { "" }
+    )]
     ComServer {
         /// Registry view.
         view: View,
@@ -31,7 +37,11 @@ pub enum Conflict {
         stale: bool,
     },
     /// LogiControl's CLSID is already set for a product, but not by this tool
-    /// (typically `Register-Development.ps1`).
+    /// (typically by the old development script `Register-Development.ps1`).
+    #[error(
+        "{key} already names LogiControl's provider {}, but logicontrol-setup has no record of writing it",
+        pr::PROVIDER_CLSID_STRING
+    )]
     UnmanagedLogiControl {
         /// The `OEMForceFeedback` key.
         key: KeyLocation,
@@ -40,6 +50,7 @@ pub enum Conflict {
         stale: bool,
     },
     /// Another provider is registered for a product.
+    #[error("{key} names another force-feedback provider (CLSID {clsid})")]
     OtherProvider {
         /// The `OEMForceFeedback` key.
         key: KeyLocation,
@@ -48,6 +59,7 @@ pub enum Conflict {
     },
     /// The `Effects` key lists effects LogiControl does not register; they
     /// would be removed.
+    #[error("{key} lists effects LogiControl does not provide: {}", .subkeys.join(", "))]
     ForeignEffects {
         /// The `Effects` key.
         key: KeyLocation,
@@ -75,62 +87,37 @@ impl Conflict {
     }
 }
 
-impl fmt::Display for Conflict {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::ComServer {
-                key,
-                current,
-                stale,
-                ..
-            } => {
-                write!(
-                    f,
-                    "{key} names the DLL {current}, which logicontrol-setup did not register"
-                )?;
-                if *stale {
-                    f.write_str(" and which no longer exists")?;
-                }
-                Ok(())
-            }
-            Self::UnmanagedLogiControl { key, .. } => write!(
-                f,
-                "{key} already names LogiControl's provider {}, but logicontrol-setup has no record of writing it",
-                pr::PROVIDER_CLSID_STRING
-            ),
-            Self::OtherProvider { key, clsid } => write!(
-                f,
-                "{key} names another force-feedback provider (CLSID {clsid})"
-            ),
-            Self::ForeignEffects { key, subkeys } => write!(
-                f,
-                "{key} lists effects LogiControl does not provide: {}",
-                subkeys.join(", ")
-            ),
-        }
-    }
-}
-
 /// Why `register` stopped.
-#[derive(Debug)]
+///
+/// The `From` conversions are for the steps before the first registry write:
+/// a [`StateError`] there is [`RegisterError::State`] and a [`RegistryError`]
+/// is a read, [`RegisterError::Read`].
+#[derive(Debug, thiserror::Error)]
 pub enum RegisterError {
     /// The state directory could not be read or written; nothing was written
     /// to the registry.
-    State(StateError),
+    #[error("the installation record could not be used: {0}")]
+    State(#[from] StateError),
     /// Reading the registry failed; nothing was written.
-    Read(RegistryError),
+    #[error("the registry could not be read: {0}")]
+    Read(#[from] RegistryError),
     /// Existing entries belong to someone else; nothing was written.
+    #[error("{} existing entries belong to a registration this tool did not make", .0.len())]
     Conflict(Vec<Conflict>),
     /// A write failed and every write of this run was undone.
+    #[error("{cause}; every write of the run was undone")]
     RolledBack {
         /// The failed write.
+        #[source]
         cause: RegistryError,
     },
     /// A write failed and undoing this run's writes failed too.
+    #[error("{}; undoing the run's writes failed too", .0.cause)]
     RollbackFailed(Box<RollbackFailure>),
     /// Every registry write succeeded but the manifest could not be marked
     /// complete. The pending manifest already lists every write.
-    Finalise(StateError),
+    #[error("the installation record could not be completed: {0}")]
+    Finalise(#[source] StateError),
 }
 
 /// Details of [`RegisterError::RollbackFailed`].
@@ -258,7 +245,7 @@ pub fn register(
     plan: &Plan,
     options: RegisterOptions<'_>,
 ) -> Result<RegisterReport, RegisterError> {
-    let existing = load_owned_state(state).map_err(RegisterError::State)?;
+    let existing = load_owned_state(state)?;
     let owned = |key: &KeyLocation, name: &str, current: &RegValue| {
         existing.as_ref().is_some_and(|(manifest, _)| {
             manifest
@@ -270,9 +257,7 @@ pub fn register(
     // Conflict check.
     let mut conflicts = Vec::new();
     for (view, key, _) in plan.com_servers() {
-        if let Some(current) = registry
-            .read_value(&key, plan::DEFAULT)
-            .map_err(RegisterError::Read)?
+        if let Some(current) = registry.read_value(&key, plan::DEFAULT)?
             && !owned(&key, plan::DEFAULT, &current)
         {
             let path = current.display_data();
@@ -292,9 +277,7 @@ pub fn register(
     let ours = RegValue::string(pr::PROVIDER_CLSID_STRING);
     for (hive, product) in plan::oem_targets() {
         let key = plan::force_feedback_key(hive, product);
-        if let Some(current) = registry
-            .read_value(&key, plan::CLSID)
-            .map_err(RegisterError::Read)?
+        if let Some(current) = registry.read_value(&key, plan::CLSID)?
             && !owned(&key, plan::CLSID, &current)
         {
             conflicts.push(if current == ours {
@@ -313,17 +296,14 @@ pub fn register(
     let mut extras = Vec::new();
     for effects in plan.effects_keys() {
         let foreign: Vec<String> = registry
-            .subkeys(&effects)
-            .map_err(RegisterError::Read)?
+            .subkeys(&effects)?
             .into_iter()
             .filter(|name| !is_planned_effect(name))
             .collect();
         if !foreign.is_empty() {
             for name in &foreign {
                 let key = effects.child(name);
-                let tree = registry::snapshot_tree(registry, &key)
-                    .map_err(RegisterError::Read)?
-                    .unwrap_or_default();
+                let tree = registry::snapshot_tree(registry, &key)?.unwrap_or_default();
                 extras.push((key, tree));
             }
             conflicts.push(Conflict::ForeignEffects {
@@ -349,7 +329,7 @@ pub fn register(
     };
     for key in plan.creatable_keys() {
         prior_keys.push(PriorKey {
-            existed: registry.key_exists(&key).map_err(RegisterError::Read)?,
+            existed: registry.key_exists(&key)?,
             key,
         });
     }
@@ -377,9 +357,7 @@ pub fn register(
             }
         }
         for value in &planned.values {
-            let current = registry
-                .read_value(&planned.key, value.name)
-                .map_err(RegisterError::Read)?;
+            let current = registry.read_value(&planned.key, value.name)?;
             let prior = match (&current, &existing) {
                 (Some(current), Some((manifest, backup)))
                     if manifest
@@ -463,7 +441,7 @@ pub fn register(
         keys: prior_keys,
         removed_subtrees: prior_trees,
     };
-    let backup_ref = state.write_backup(&backup).map_err(RegisterError::State)?;
+    let backup_ref = state.write_backup(&backup)?;
     let previous_manifest = match state.manifest_bytes() {
         Ok(bytes) => bytes,
         Err(error) => {
@@ -632,18 +610,26 @@ impl UnregisterReport {
 }
 
 /// Why `unregister` stopped.
-#[derive(Debug)]
+///
+/// The `From` conversions are for the steps before the first registry change:
+/// loading the record ([`UnregisterError::State`]) and looking for an
+/// unrecorded registration ([`UnregisterError::Read`]).
+#[derive(Debug, thiserror::Error)]
 pub enum UnregisterError {
     /// The manifest or backup is missing, corrupt or not trustworthy; nothing
     /// was changed.
-    State(StateError),
+    #[error("the installation record could not be trusted: {0}")]
+    State(#[from] StateError),
     /// There is no manifest, but LogiControl's CLSID is registered: this tool
     /// does not remove what it has no record of writing. Nothing was changed.
+    #[error("{} LogiControl registration entries have no installation record", .0.len())]
     Unmanaged(Vec<KeyLocation>),
     /// Reading the registry failed before anything was changed.
-    Read(RegistryError),
+    #[error("the registry could not be read: {0}")]
+    Read(#[from] RegistryError),
     /// Some steps failed. The manifest now lists only the unfinished entries,
     /// so running `unregister` again retries them.
+    #[error("{} uninstall steps failed", .errors.len())]
     Partial {
         /// The failures.
         errors: Vec<RegistryError>,
@@ -680,8 +666,8 @@ pub fn unregister(
     registry: &mut dyn Registry,
     state: &StateDir,
 ) -> Result<UnregisterReport, UnregisterError> {
-    let Some((manifest, backup)) = load_owned_state(state).map_err(UnregisterError::State)? else {
-        let found = find_logicontrol_registration(registry).map_err(UnregisterError::Read)?;
+    let Some((manifest, backup)) = load_owned_state(state)? else {
+        let found = find_logicontrol_registration(registry)?;
         if found.is_empty() {
             return Ok(UnregisterReport {
                 nothing_registered: true,
@@ -785,12 +771,10 @@ pub fn unregister(
     }
 
     if errors.is_empty() {
-        state.remove_manifest().map_err(UnregisterError::State)?;
+        state.remove_manifest()?;
         Ok(report)
     } else {
-        if let Err(error) = state.write_manifest(&remaining) {
-            return Err(UnregisterError::State(error));
-        }
+        state.write_manifest(&remaining)?;
         Err(UnregisterError::Partial {
             errors,
             report: Box::new(report),
