@@ -24,6 +24,7 @@ use std::sync::mpsc;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
+use logicontrol_ipc::InstanceName;
 use slint::ComponentHandle;
 
 use crate::MainWindow;
@@ -44,7 +45,7 @@ pub struct HostConfig {
     /// The user's temp folder (setup result files).
     pub temp_dir: PathBuf,
     /// IPC instance (`LOGICONTROL_IPC_INSTANCE`), `None` = production.
-    pub instance: Option<String>,
+    pub instance: Option<InstanceName>,
     /// Pass `--fake-hid` to a launched broker.
     pub fake_hid: bool,
     /// `LOGICONTROL_BROKER_PATH`, read once.
@@ -168,7 +169,7 @@ impl RealHost {
         background("broker-launch", move || {
             let candidates =
                 broker::broker_candidates(config.broker_override.clone(), &config.exe_dir);
-            let args = broker::broker_args(config.fake_hid, soft_stop, config.instance.as_deref());
+            let args = broker::broker_args(config.fake_hid, soft_stop, config.instance.as_ref());
             match broker::launch(&*system, &candidates, &args, broker::LAUNCH_TIMEOUT) {
                 LaunchOutcome::Attached => {
                     sink(UiEvent::Host(HostEvent::BrokerStarted {

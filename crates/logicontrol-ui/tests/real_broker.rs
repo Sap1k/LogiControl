@@ -13,6 +13,7 @@ use std::time::Duration;
 use logicontrol_client::{ControlApi, PipeControlClient};
 use logicontrol_common::{Clock, ManualClock, Micros};
 use logicontrol_hid::testing::FakeHid;
+use logicontrol_ipc::InstanceName;
 use logicontrol_runtime::ManualTimer;
 use logicontrol_service::{
     HostConfig, HostHandle, HostHid, HostOptions, RuntimeTiming, StaticSystemInfo, host,
@@ -29,7 +30,7 @@ const WAIT: Duration = Duration::from_secs(20);
 
 struct Broker {
     host: Option<HostHandle>,
-    instance: String,
+    instance: InstanceName,
     _dir: tempfile::TempDir,
     _hid: FakeHid,
 }
@@ -96,7 +97,7 @@ fn start_broker() -> Broker {
     );
     Broker {
         host: Some(host),
-        instance: instance.as_str().to_owned(),
+        instance,
         _dir: dir,
         _hid: hid,
     }
@@ -112,11 +113,11 @@ struct Driver {
 }
 
 impl Driver {
-    fn new(instance: &str) -> Self {
+    fn new(instance: &InstanceName) -> Self {
         Self {
             state: AppState::default(),
-            main: connection::main_client(Some(instance)),
-            safety: connection::safety_client(Some(instance)),
+            main: Box::new(connection::main_client(Some(instance)).unwrap()),
+            safety: Box::new(connection::safety_client(Some(instance)).unwrap()),
             host: Vec::new(),
         }
     }
@@ -211,10 +212,7 @@ fn overview_shows_the_synthetic_wheel_ready_and_a_profile_saves() {
     assert!(editor.id.is_some(), "saved: {:?}", editor.save);
 
     // The broker stored it.
-    let mut check = PipeControlClient::connect(Some(
-        &logicontrol_ipc::InstanceName::new(&broker.instance).unwrap(),
-    ))
-    .unwrap();
+    let mut check = PipeControlClient::connect(Some(&broker.instance)).unwrap();
     let set = check.profiles(wheel.configuration_id).unwrap();
     assert!(
         set.profiles.iter().any(

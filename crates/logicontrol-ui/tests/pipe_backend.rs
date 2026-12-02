@@ -57,7 +57,7 @@ fn request_worker_connects_lazily_and_reconnects_once_per_request() {
         .instance(instance.clone())
         .start(answer_overview)
         .unwrap();
-    let (main, _safety) = connection::pipe_factories(Some(instance.as_str().to_owned()));
+    let (main, _safety) = connection::pipe_factories(Some(&instance)).unwrap();
     let (sink, rx) = channel_sink();
     let worker = RequestWorker::spawn(main, sink).unwrap();
     assert_eq!(server.connections(), 0, "lazy: nothing connected yet");
@@ -137,7 +137,7 @@ fn version_mismatch_reaches_the_state_model_as_its_own_state() {
             Action::Raw(bytes)
         })
         .unwrap();
-    let mut api = connection::main_client(Some(server.instance().as_str()));
+    let mut api = connection::main_client(Some(server.instance())).unwrap();
     let result = api.overview(None).map(Response::Overview);
     assert!(matches!(
         result,
@@ -165,7 +165,7 @@ fn safety_client_uses_the_short_deadline() {
         _ => Action::ok_empty(),
     })
     .unwrap();
-    let (_main, safety) = connection::pipe_factories(Some(server.instance().as_str().to_owned()));
+    let (_main, safety) = connection::pipe_factories(Some(server.instance())).unwrap();
     let (sink, rx) = channel_sink();
     let worker = SafetyWorker::spawn(safety, sink).unwrap();
     let started = Instant::now();
@@ -180,6 +180,6 @@ fn safety_client_uses_the_short_deadline() {
 
 #[test]
 fn not_running_is_reported_without_a_server() {
-    let mut api = connection::main_client(Some(unique_instance().as_str()));
+    let mut api = connection::main_client(Some(&unique_instance())).unwrap();
     assert_eq!(api.overview(None).unwrap_err(), ClientError::NotRunning);
 }

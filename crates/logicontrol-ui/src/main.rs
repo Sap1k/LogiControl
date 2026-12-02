@@ -50,11 +50,11 @@ fn image(pixels: Option<logicontrol_ui::icons::IconPixels>) -> slint::Image {
 }
 
 fn run(options: &Options) -> Result<(), Box<dyn std::error::Error>> {
-    let instance = logicontrol_ipc::InstanceName::from_env()?.map(|i| i.as_str().to_owned());
+    let instance = logicontrol_ipc::InstanceName::from_env()?;
 
     // Single instance: a second launch activates the first and exits.
     let sid = logicontrol_ipc::UserSid::current()?.to_string_sid()?;
-    let (mutex_name, event_name) = shell::instance_names(&sid, instance.as_deref());
+    let (mutex_name, event_name) = shell::instance_names(&sid, instance.as_ref());
     let single = match SingleInstance::acquire(&mutex_name, &event_name)? {
         Acquire::First(single) => single,
         Acquire::Signalled => return Ok(()),
@@ -108,7 +108,7 @@ fn run(options: &Options) -> Result<(), Box<dyn std::error::Error>> {
     )?;
     host.set_tray_available(tray.is_ok());
     host.read_sign_in();
-    let (main, safety) = connection::pipe_factories(instance);
+    let (main, safety) = connection::pipe_factories(instance.as_ref())?;
     let app = App::new(
         &ui,
         Backend::Threaded { main, safety },

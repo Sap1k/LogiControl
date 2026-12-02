@@ -22,7 +22,7 @@ use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
-use logicontrol_client::{ClientError, ControlApi};
+use logicontrol_client::{ClientError, ControlApi, PipeControlClient};
 use logicontrol_ipc::InstanceName;
 use windows::Win32::Foundation::{HANDLE, WAIT_OBJECT_0};
 use windows::Win32::System::Threading::{CREATE_NO_WINDOW, WaitForSingleObject};
@@ -57,7 +57,11 @@ pub fn broker_candidates(env_override: Option<OsString>, exe_dir: &Path) -> Vec<
 }
 
 /// The broker's arguments.
-pub fn broker_args(fake_hid: bool, soft_stop: bool, instance: Option<&str>) -> Vec<OsString> {
+pub fn broker_args(
+    fake_hid: bool,
+    soft_stop: bool,
+    instance: Option<&InstanceName>,
+) -> Vec<OsString> {
     let mut args = vec![OsString::from("serve")];
     if fake_hid {
         args.push("--fake-hid".into());
@@ -67,7 +71,7 @@ pub fn broker_args(fake_hid: bool, soft_stop: bool, instance: Option<&str>) -> V
     }
     if let Some(instance) = instance {
         args.push("--instance".into());
-        args.push(instance.into());
+        args.push(instance.as_str().into());
     }
     args
 }
@@ -223,7 +227,7 @@ pub fn stop(
 /// The real system: files, the named pipe, processes.
 pub struct RealSystem {
     /// IPC instance (`None` = production pipe names).
-    pub instance: Option<String>,
+    pub instance: Option<InstanceName>,
 }
 
 impl BrokerSystem for RealSystem {
@@ -232,10 +236,7 @@ impl BrokerSystem for RealSystem {
     }
 
     fn pipe_exists(&self) -> bool {
-        let Ok(instance) = self.instance.as_deref().map(InstanceName::new).transpose() else {
-            return false;
-        };
-        logicontrol_client::control_pipe_exists(instance.as_ref()).unwrap_or(false)
+        logicontrol_client::control_pipe_exists(self.instance.as_ref()).unwrap_or(false)
     }
 
     fn spawn(&self, exe: &Path, args: &[OsString]) -> io::Result<Arc<dyn BrokerChild>> {
@@ -275,7 +276,7 @@ impl BrokerSystem for RealSystem {
     }
 
     fn shutdown(&self) -> Result<(), ClientError> {
-        let mut client = crate::connection::disconnected(self.instance.as_deref())?;
+        let mut client = PipeControlClient::disconnected(self.instance.as_ref())?;
         client.set_request_deadline(Duration::from_secs(2));
         client.shutdown("control panel")
     }
@@ -440,7 +441,7 @@ mod tests {
             vec![OsString::from("serve")]
         );
         assert_eq!(
-            broker_args(true, true, Some("t1")),
+            broker_args(true, true, Some(&InstanceName::new("t1").unwrap())),
             [
                 "serve",
                 "--fake-hid",
