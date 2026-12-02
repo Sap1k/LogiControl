@@ -12,34 +12,10 @@ mod common;
 use common::*;
 use logicontrol_hid::testing::{FakeEnumerator, FakeHid, devices};
 use logicontrol_protocol::{FirmwareSlotOperation, WheelModel};
-use windows::Win32::System::Diagnostics::ToolHelp::{
-    CreateToolhelp32Snapshot, TH32CS_SNAPTHREAD, THREADENTRY32, Thread32First, Thread32Next,
-};
-use windows::Win32::System::Threading::{
-    GetCurrentProcess, GetCurrentProcessId, GetProcessHandleCount,
-};
+use windows::Win32::System::Threading::{GetCurrentProcess, GetProcessHandleCount};
 
 fn process_threads() -> usize {
-    let mut count = 0;
-    // SAFETY: Toolhelp enumeration of this process's threads; the snapshot
-    // handle is closed here.
-    unsafe {
-        let snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0).expect("snapshot");
-        let pid = GetCurrentProcessId();
-        let mut entry = THREADENTRY32 {
-            dwSize: size_of::<THREADENTRY32>() as u32,
-            ..Default::default()
-        };
-        let mut more = Thread32First(snapshot, &mut entry).is_ok();
-        while more {
-            if entry.th32OwnerProcessID == pid {
-                count += 1;
-            }
-            more = Thread32Next(snapshot, &mut entry).is_ok();
-        }
-        let _ = windows::Win32::Foundation::CloseHandle(snapshot);
-    }
-    count
+    process_thread_ids().len()
 }
 
 fn process_handles() -> u32 {

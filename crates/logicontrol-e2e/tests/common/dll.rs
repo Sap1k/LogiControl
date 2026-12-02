@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Adapted from DFGT Control commit 426d7007a1d40e4d2de5c5873959620f9066ec1c
-// (via native/tests/ComAbiSmoke.cpp and crates/logicontrol-ffb/tests/loader_smoke.rs).
+// (via native/tests/ComAbiSmoke.cpp and the loader smoke test, now
+// crates/logicontrol-e2e/tests/loader.rs).
 
 //! The provider DLL as DirectInput sees it: `LoadLibraryW`, the two exports
 //! resolved with `GetProcAddress`, a class factory from `DllGetClassObject`,
@@ -38,7 +39,7 @@ use windows::Win32::System::Threading::{
     GetCurrentProcessId, GetThreadDescription, OpenThread, ResumeThread, SuspendThread,
     THREAD_QUERY_LIMITED_INFORMATION, THREAD_SUSPEND_RESUME,
 };
-use windows::core::{BOOL, GUID, HRESULT, HSTRING, Interface, PWSTR, s};
+use windows::core::{BOOL, GUID, HRESULT, HSTRING, Interface, PCSTR, PWSTR, s};
 
 /// The provider's CLSID.
 pub const CLSID: GUID = GUID::from_u128(0x32fc17a4_0050_419a_bb41_59b228b5cff4);
@@ -139,19 +140,54 @@ pub fn locate_dll() -> PathBuf {
     path
 }
 
-/// Reads the machine type of a loaded PE image.
+/// What a loaded PE image's headers and export directory say.
+struct Exports {
+    /// `IMAGE_FILE_HEADER.Machine`.
+    machine: u16,
+    /// `IMAGE_EXPORT_DIRECTORY.NumberOfFunctions`.
+    functions: u32,
+    /// Every exported name, in the directory's (sorted) order.
+    names: Vec<String>,
+}
+
+/// Reads the loaded image's export directory: the machine type and every
+/// exported name.
 ///
 /// # Safety
 ///
 /// `module` must be a loaded PE image.
-unsafe fn machine(module: HMODULE) -> u16 {
+unsafe fn exports(module: HMODULE) -> Exports {
     let base = module.0 as *const u8;
-    // SAFETY: reading the DOS and NT headers of a mapped image at offsets
-    // from the PE/COFF specification.
+    // SAFETY: reading the headers and export directory of a mapped image,
+    // using offsets from the PE/COFF specification.
     unsafe {
-        let nt = base.add(0x3C).cast::<u32>().read_unaligned() as usize;
-        assert_eq!(base.add(nt).cast::<u32>().read_unaligned(), 0x0000_4550);
-        base.add(nt + 4).cast::<u16>().read_unaligned()
+        let read16 = |offset: usize| base.add(offset).cast::<u16>().read_unaligned();
+        let read32 = |offset: usize| base.add(offset).cast::<u32>().read_unaligned();
+        let nt = read32(0x3C) as usize;
+        assert_eq!(read32(nt), 0x0000_4550, "PE signature");
+        let machine = read16(nt + 4);
+        let optional = nt + 24;
+        let directories = match read16(optional) {
+            0x10B => optional + 96,
+            0x20B => optional + 112,
+            other => panic!("optional header magic {other:#x}"),
+        };
+        let export_rva = read32(directories) as usize;
+        assert_ne!(export_rva, 0, "no export directory");
+        let functions = read32(export_rva + 20);
+        let count = read32(export_rva + 24) as usize;
+        let names_rva = read32(export_rva + 32) as usize;
+        let names = (0..count)
+            .map(|i| {
+                let name = base.add(read32(names_rva + 4 * i) as usize);
+                PCSTR(name).to_string().expect("ASCII export name")
+            })
+            .collect();
+        Exports {
+            machine,
+            functions,
+            names,
+        }
     }
 }
 
@@ -173,23 +209,32 @@ pub struct Dll {
 }
 
 impl Dll {
-    /// Loads the DLL built for this target (see [`locate_dll`]).
+    /// Loads the DLL built for this target (see [`locate_dll`]) and checks
+    /// that its architecture is the test's and that it exports exactly
+    /// `DllCanUnloadNow` and `DllGetClassObject`, under their plain names.
     pub fn load() -> Self {
         let path = locate_dll();
         let wide = HSTRING::from(path.as_os_str());
         // SAFETY: loading our own DLL; it runs no code at load time.
         let module = unsafe { LoadLibraryW(&wide) }.expect("LoadLibraryW");
         // SAFETY: `module` is loaded.
-        let machine = unsafe { machine(module) };
+        let exports = unsafe { exports(module) };
         let expected = if cfg!(target_pointer_width = "64") {
             0x8664
         } else {
             0x014C
         };
         assert_eq!(
-            machine, expected,
+            exports.machine, expected,
             "DLL architecture differs from the test's"
         );
+        assert_eq!(exports.functions, 2);
+        assert_eq!(exports.names, ["DllCanUnloadNow", "DllGetClassObject"]);
+        // SAFETY: valid module and NUL-terminated names.
+        unsafe {
+            assert!(GetProcAddress(module, s!("_DllGetClassObject@12")).is_none());
+            assert!(GetProcAddress(module, s!("DllMain")).is_none());
+        }
         // SAFETY: valid module; the signatures are the documented COM exports.
         let (get_class_object, can_unload_now) = unsafe {
             let get =
@@ -216,7 +261,8 @@ impl Dll {
     }
 
     /// A new effect driver, created the way DirectInput creates one: class
-    /// factory, `CreateInstance`, factory released, `GetVersions`.
+    /// factory (with a `LockServer` round trip), `CreateInstance`, factory
+    /// released, `GetVersions`.
     pub fn game(&self) -> Game<'_> {
         // SAFETY: every call goes through the DLL's own exports and vtables
         // with valid arguments; pointers outlive the calls.
@@ -227,8 +273,11 @@ impl Dll {
                 S_OK
             );
             assert!(!factory.is_null());
+            // A live class factory holds the DLL.
+            assert_eq!(self.can_unload_now(), S_FALSE);
             let factory_vtbl = vtbl::<IClassFactory_Vtbl>(factory);
             assert_eq!((factory_vtbl.LockServer)(factory, BOOL::from(true)), S_OK);
+            assert_eq!(self.can_unload_now(), S_FALSE);
             assert_eq!((factory_vtbl.LockServer)(factory, BOOL::from(false)), S_OK);
             let mut driver = core::ptr::null_mut();
             let hr = (factory_vtbl.CreateInstance)(
@@ -246,6 +295,7 @@ impl Dll {
                 ..Default::default()
             };
             assert_eq!((d.GetVersions)(driver, &mut versions), S_OK);
+            assert_eq!(versions.dwFirmwareRevision, 0x1322);
             assert_eq!(versions.dwFFDriverVersion, 0x0002_0000);
             driver
         };
@@ -449,12 +499,11 @@ impl Drop for Game<'_> {
     }
 }
 
-/// Thread IDs of this process's threads named like the DLL's heartbeat thread.
-pub fn heartbeat_thread_ids() -> Vec<u32> {
+/// Thread IDs of every thread of this process (a Toolhelp snapshot).
+pub fn process_thread_ids() -> Vec<u32> {
     let mut found = Vec::new();
-    // SAFETY: plain Toolhelp enumeration of this process's threads; every
-    // handle opened here is closed here, and the description buffer is freed
-    // with LocalFree as GetThreadDescription documents.
+    // SAFETY: plain Toolhelp enumeration of this process's threads; the
+    // snapshot handle is closed here.
     unsafe {
         let snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0).expect("snapshot");
         let pid = GetCurrentProcessId();
@@ -464,26 +513,40 @@ pub fn heartbeat_thread_ids() -> Vec<u32> {
         };
         let mut more = Thread32First(snapshot, &mut entry).is_ok();
         while more {
-            if entry.th32OwnerProcessID == pid
-                && let Ok(thread) =
-                    OpenThread(THREAD_QUERY_LIMITED_INFORMATION, false, entry.th32ThreadID)
-            {
-                if let Ok(description) = GetThreadDescription(thread) {
-                    if description
-                        .to_string()
-                        .is_ok_and(|name| name == HEARTBEAT_THREAD_NAME)
-                    {
-                        found.push(entry.th32ThreadID);
-                    }
-                    let _ = LocalFree(Some(HLOCAL(description.0.cast())));
-                }
-                let _ = CloseHandle(thread);
+            if entry.th32OwnerProcessID == pid {
+                found.push(entry.th32ThreadID);
             }
             more = Thread32Next(snapshot, &mut entry).is_ok();
         }
         let _ = CloseHandle(snapshot);
     }
     found
+}
+
+/// The description (`SetThreadDescription` name) of this process's thread
+/// `id`, if it can be read.
+fn thread_description(id: u32) -> Option<String> {
+    // SAFETY: the thread handle opened here is closed here, and the
+    // description buffer is freed with LocalFree as GetThreadDescription
+    // documents.
+    unsafe {
+        let thread = OpenThread(THREAD_QUERY_LIMITED_INFORMATION, false, id).ok()?;
+        let name = GetThreadDescription(thread).ok().map(|description| {
+            let name = description.to_string().ok();
+            let _ = LocalFree(Some(HLOCAL(description.0.cast())));
+            name
+        });
+        let _ = CloseHandle(thread);
+        name.flatten()
+    }
+}
+
+/// Thread IDs of this process's threads named like the DLL's heartbeat thread.
+pub fn heartbeat_thread_ids() -> Vec<u32> {
+    process_thread_ids()
+        .into_iter()
+        .filter(|&id| thread_description(id).is_some_and(|name| name == HEARTBEAT_THREAD_NAME))
+        .collect()
 }
 
 /// Number of live heartbeat threads of the DLL in this process.
