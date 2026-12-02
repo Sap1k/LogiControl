@@ -189,15 +189,17 @@ layouts! {
     }
 }
 
-/// `DIEFFECT.dwSize` must be at least this (`EffectMarshaller.cpp:126`).
+/// `DIEFFECT.dwSize` must be at least this (the legacy marshaller's check).
 pub const DIEFFECT_SIZE: u32 = size_of::<DIEFFECT>() as u32;
-/// `DIENVELOPE.dwSize` must be at least this (`EffectMarshaller.cpp:167`).
+/// `DIENVELOPE.dwSize` must be at least this (the legacy marshaller's check).
 pub const DIENVELOPE_SIZE: u32 = size_of::<DIENVELOPE>() as u32;
-/// `DIHIDFFINITINFO.dwSize` must be at least this (`LogiControlFfb.cpp:188`).
+/// `DIHIDFFINITINFO.dwSize` must be at least this (the legacy `DeviceID` check).
 pub const DIHIDFFINITINFO_SIZE: u32 = size_of::<DIHIDFFINITINFO>() as u32;
-/// `DIDRIVERVERSIONS.dwSize` must be at least this (`LogiControlFfb.cpp:198`).
+/// `DIDRIVERVERSIONS.dwSize` must be at least this (the legacy `GetVersions`
+/// check).
 pub const DIDRIVERVERSIONS_SIZE: u32 = size_of::<DIDRIVERVERSIONS>() as u32;
-/// `DIDEVICESTATE.dwSize` must be at least this (`LogiControlFfb.cpp:244`).
+/// `DIDEVICESTATE.dwSize` must be at least this (the legacy`
+/// `GetForceFeedbackState` check).
 pub const DIDEVICESTATE_SIZE: u32 = size_of::<DIDEVICESTATE>() as u32;
 /// `cbTypeSpecificParams` must equal exactly one of these for the effect's type.
 pub const DICONSTANTFORCE_SIZE: u32 = size_of::<DICONSTANTFORCE>() as u32;
