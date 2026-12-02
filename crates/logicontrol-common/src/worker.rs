@@ -4,11 +4,12 @@
 //! cancellation and a bounded stop.
 
 use std::fmt;
+use std::sync::Mutex;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
-use crate::{CancelToken, panic_text};
+use crate::{CancelToken, lock, panic_text};
 
 /// The thread body as handed to a custom spawn function: the caller's body
 /// wrapped so that the worker learns when it has finished.
@@ -23,8 +24,9 @@ pub type WorkerBody = Box<dyn FnOnce() + Send + 'static>;
 /// [`StopOutcome::Detached`]. Dropping a `Worker` cancels it without waiting.
 pub struct Worker {
     cancel: CancelToken,
-    /// Disconnected when the body has returned or unwound.
-    done: Receiver<()>,
+    /// Disconnected when the body has returned or unwound. Behind a mutex so
+    /// that a `Worker` is `Sync` and can sit in shared state.
+    done: Mutex<Receiver<()>>,
     /// `None` only after [`Worker::stop`] has taken it.
     thread: Option<JoinHandle<()>>,
 }
@@ -95,7 +97,7 @@ impl Worker {
         }))?;
         Ok(Self {
             cancel,
-            done,
+            done: Mutex::new(done),
             thread: Some(thread),
         })
     }
@@ -107,7 +109,10 @@ impl Worker {
 
     /// Whether the body has returned or unwound. Does not wait.
     pub fn is_finished(&self) -> bool {
-        matches!(self.done.try_recv(), Err(mpsc::TryRecvError::Disconnected))
+        matches!(
+            lock(&self.done).try_recv(),
+            Err(mpsc::TryRecvError::Disconnected)
+        )
     }
 
     /// Cancels the body, waits at most `grace` for it to finish, then joins
@@ -118,7 +123,8 @@ impl Worker {
         let Some(thread) = self.thread.take() else {
             return StopOutcome::Finished;
         };
-        match self.done.recv_timeout(grace) {
+        let finished = lock(&self.done).recv_timeout(grace);
+        match finished {
             Ok(()) | Err(RecvTimeoutError::Disconnected) => match thread.join() {
                 Ok(()) => StopOutcome::Finished,
                 Err(payload) => StopOutcome::Panicked(panic_text(&*payload)),
@@ -154,6 +160,12 @@ mod tests {
 
     /// Long enough never to run out on a loaded machine; only a bound.
     const GENEROUS: Duration = Duration::from_secs(30);
+
+    #[test]
+    fn a_worker_can_be_shared_between_threads() {
+        fn assert_send_sync<T: Send + Sync>() {}
+        assert_send_sync::<Worker>();
+    }
 
     #[test]
     fn stop_joins_a_body_that_honours_cancellation() {

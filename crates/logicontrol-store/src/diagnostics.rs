@@ -11,7 +11,7 @@ use crate::document::to_stored_precision;
 use crate::fields::field;
 use crate::text::truncate_chars;
 use crate::{StoreError, WallClock};
-use logicontrol_common::{DiagnosticSink, Severity, Worker, ignore_poison, lock};
+use logicontrol_common::{DiagnosticSink, Severity, Worker, lock};
 use logicontrol_protocol::control::{DiagnosticEntry, DiagnosticEventPage};
 use logicontrol_protocol::ipc::ErrorKind;
 use std::collections::VecDeque;
@@ -79,8 +79,7 @@ struct Shared {
 /// The writer thread and the queue feeding it.
 struct Log {
     sender: SyncSender<Message>,
-    /// Only Drop takes this lock; it is there because Worker is not Sync.
-    writer: Mutex<Worker>,
+    writer: Worker,
 }
 
 /// In-memory diagnostic ring (256 entries) plus the rotating `broker.log`.
@@ -291,10 +290,7 @@ impl DiagnosticBuffer {
             match Worker::spawn("logicontrol-diagnostic-log", move |_| {
                 writer_loop(thread_shared, directory, receiver)
             }) {
-                Ok(writer) => Some(Log {
-                    sender,
-                    writer: Mutex::new(writer),
-                }),
+                Ok(writer) => Some(Log { sender, writer }),
                 Err(_) => {
                     shared.io_errors.fetch_add(1, Ordering::Relaxed);
                     None
@@ -431,7 +427,7 @@ impl Drop for DiagnosticBuffer {
             drop(sender);
             // A panicked writer has nothing left to report; a detached one
             // finishes (or not) on its own.
-            let _ = ignore_poison(writer.into_inner()).stop(WRITER_GRACE);
+            let _ = writer.stop(WRITER_GRACE);
         }
     }
 }
