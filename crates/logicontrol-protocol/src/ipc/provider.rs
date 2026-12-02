@@ -13,7 +13,7 @@
 use super::hello::{HelloRequest, HelloResponse};
 use super::limits::MAX_DEVICE_PATH_BYTES;
 use super::payload::{PayloadError, expect_len, expect_zero};
-use super::{device_state_flags, opcode, start_flags};
+use super::{DeviceStateFlags, StartFlags, opcode};
 use crate::effect_codec::{decode_effect, encode_effect_into, encoded_len};
 use crate::model::{
     EffectDefinition, EffectPlaybackState, EffectUpdateMask, NOMINAL_MAX, ProviderDeviceCommand,
@@ -116,24 +116,29 @@ pub struct StartEffectRequest {
     pub handle: u32,
     /// Must be at least 1 (`InvalidArgument` otherwise). `u32::MAX` is DirectInput's `INFINITE`.
     pub iterations: u32,
-    /// [`start_flags`] bits; unknown bits are `InvalidArgument`.
+    /// Raw [`StartFlags`] bits; unknown bits are `InvalidArgument`.
     pub flags: u32,
 }
 
 impl StartEffectRequest {
+    /// The flags, or `None` when an unknown bit is set.
+    pub const fn start_flags(&self) -> Option<StartFlags> {
+        StartFlags::from_bits(self.flags)
+    }
+
     /// Whether the broker accepts the arguments (`iterations >= 1`, no unknown flags).
     pub const fn arguments_valid(&self) -> bool {
-        self.iterations >= 1 && self.flags & !start_flags::KNOWN == 0
+        self.iterations >= 1 && self.start_flags().is_some()
     }
 
-    /// Bit 0: stop every other effect of the session first.
+    /// [`StartFlags::SOLO`]: stop every other effect of the session first.
     pub const fn solo(&self) -> bool {
-        self.flags & start_flags::SOLO != 0
+        StartFlags::from_bits_retain(self.flags).contains(StartFlags::SOLO)
     }
 
-    /// Bit 1: restart the effect if it is playing.
+    /// [`StartFlags::RESTART`]: restart the effect if it is playing.
     pub const fn restart(&self) -> bool {
-        self.flags & start_flags::RESTART != 0
+        StartFlags::from_bits_retain(self.flags).contains(StartFlags::RESTART)
     }
 }
 
@@ -334,46 +339,36 @@ impl ProviderRequest {
     }
 }
 
-const KNOWN_DEVICE_STATE_FLAGS: u32 = device_state_flags::PAUSED
-    | device_state_flags::ACTUATORS_ENABLED
-    | device_state_flags::ACTIVE
-    | device_state_flags::READY
-    | device_state_flags::EMERGENCY_STOP;
-
-/// Packs a device state into the QueryDeviceState `flags` word.
-pub const fn device_state_to_flags(state: &ProviderDeviceState) -> u32 {
-    let mut flags = 0;
-    if state.paused {
-        flags |= device_state_flags::PAUSED;
-    }
-    if state.actuators_enabled {
-        flags |= device_state_flags::ACTUATORS_ENABLED;
-    }
-    if state.has_active_effects {
-        flags |= device_state_flags::ACTIVE;
-    }
-    if state.ready {
-        flags |= device_state_flags::READY;
-    }
-    if state.emergency_stop_latched {
-        flags |= device_state_flags::EMERGENCY_STOP;
-    }
-    flags
+/// The QueryDeviceState flags describing `state`.
+pub fn device_state_to_flags(state: &ProviderDeviceState) -> DeviceStateFlags {
+    [
+        (DeviceStateFlags::PAUSED, state.paused),
+        (DeviceStateFlags::ACTUATORS_ENABLED, state.actuators_enabled),
+        (DeviceStateFlags::ACTIVE, state.has_active_effects),
+        (DeviceStateFlags::READY, state.ready),
+        (
+            DeviceStateFlags::EMERGENCY_STOP,
+            state.emergency_stop_latched,
+        ),
+    ]
+    .into_iter()
+    .filter_map(|(flag, set)| set.then_some(flag))
+    .collect()
 }
 
-/// Unpacks a QueryDeviceState `flags` word; `None` when unknown bits are set.
-pub const fn device_state_from_flags(flags: u32, downloaded: u32) -> Option<ProviderDeviceState> {
-    if flags & !KNOWN_DEVICE_STATE_FLAGS != 0 {
-        return None;
-    }
-    Some(ProviderDeviceState {
-        paused: flags & device_state_flags::PAUSED != 0,
-        actuators_enabled: flags & device_state_flags::ACTUATORS_ENABLED != 0,
-        has_active_effects: flags & device_state_flags::ACTIVE != 0,
-        ready: flags & device_state_flags::READY != 0,
-        emergency_stop_latched: flags & device_state_flags::EMERGENCY_STOP != 0,
+/// The device state a QueryDeviceState response describes.
+pub const fn device_state_from_flags(
+    flags: DeviceStateFlags,
+    downloaded: u32,
+) -> ProviderDeviceState {
+    ProviderDeviceState {
+        paused: flags.contains(DeviceStateFlags::PAUSED),
+        actuators_enabled: flags.contains(DeviceStateFlags::ACTUATORS_ENABLED),
+        has_active_effects: flags.contains(DeviceStateFlags::ACTIVE),
+        ready: flags.contains(DeviceStateFlags::READY),
+        emergency_stop_latched: flags.contains(DeviceStateFlags::EMERGENCY_STOP),
         downloaded_effect_count: downloaded,
-    })
+    }
 }
 
 /// The payload of a successful (`status == Ok`) provider-pipe response.
@@ -444,7 +439,7 @@ impl ProviderResponse {
                 out.extend_from_slice(&[u8::from(*state), 0, 0, 0]);
             }
             Self::QueryDeviceState(state) => {
-                put_u32(&mut out, device_state_to_flags(state));
+                put_u32(&mut out, device_state_to_flags(state).bits());
                 put_u32(&mut out, state.downloaded_effect_count);
             }
             Self::Goodbye
@@ -494,9 +489,12 @@ impl ProviderResponse {
             opcode::DEVICE_COMMAND => empty(Self::DeviceCommand),
             opcode::QUERY_DEVICE_STATE => {
                 expect_len(payload, 8)?;
-                device_state_from_flags(u32_at(payload, 0), u32_at(payload, 4))
-                    .map(Self::QueryDeviceState)
-                    .ok_or(PayloadError::FieldOutOfRange { field: "flags" })
+                let flags = DeviceStateFlags::from_bits(u32_at(payload, 0))
+                    .ok_or(PayloadError::FieldOutOfRange { field: "flags" })?;
+                Ok(Self::QueryDeviceState(device_state_from_flags(
+                    flags,
+                    u32_at(payload, 4),
+                )))
             }
             other => Err(PayloadError::UnknownOpcode(other)),
         }
@@ -592,11 +590,16 @@ mod tests {
 
     #[test]
     fn device_state_flags_round_trip() {
-        for flags in 0..32u32 {
-            let state = device_state_from_flags(flags, 7).unwrap();
-            assert_eq!(device_state_to_flags(&state), flags);
+        for bits in 0..32u32 {
+            let flags = DeviceStateFlags::from_bits(bits).unwrap();
+            let state = device_state_from_flags(flags, 7);
+            assert_eq!(device_state_to_flags(&state).bits(), bits);
         }
-        assert_eq!(device_state_from_flags(32, 0), None);
+        assert_eq!(DeviceStateFlags::from_bits(32), None);
+        assert_eq!(
+            ProviderResponse::decode(opcode::QUERY_DEVICE_STATE, &[32, 0, 0, 0, 0, 0, 0, 0]),
+            Err(PayloadError::FieldOutOfRange { field: "flags" })
+        );
     }
 
     #[test]

@@ -709,5 +709,5 @@ fn trigger_flags_are_accepted_and_ignored() {
         DIEP_TRIGGERBUTTON | DIEP_TRIGGERREPEATINTERVAL,
     )
     .expect("trigger flags");
-    assert_eq!(result.mask, EffectUpdateMask::NONE);
+    assert_eq!(result.mask, EffectUpdateMask::empty());
 }

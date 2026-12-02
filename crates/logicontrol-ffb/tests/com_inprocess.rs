@@ -24,7 +24,7 @@ use logicontrol_ffb::hresult::{
     S_FALSE, S_OK, map_result,
 };
 use logicontrol_ffb::{DllCanUnloadNow, DllGetClassObject};
-use logicontrol_protocol::ipc::{ResultCode, start_flags};
+use logicontrol_protocol::ipc::{ResultCode, StartFlags};
 use logicontrol_protocol::model::{
     EffectParameters, EffectPlaybackState, EffectUpdateMask, ProviderDeviceCommand,
     ProviderDeviceState,
@@ -103,7 +103,7 @@ fn check_callbacks(driver: &Driver, fake: &Fake, id: u32, accepted: bool) {
         *c == Call::Start {
             handle: 1,
             iterations: 1,
-            flags: start_flags::RESTART,
+            flags: StartFlags::RESTART.bits(),
         }
     });
     let (hr, _) = driver.status(id, 1);
@@ -870,7 +870,7 @@ fn download_with_start_and_norestart() {
         [Call::Start {
             handle: 1,
             iterations: 1,
-            flags: start_flags::RESTART
+            flags: StartFlags::RESTART.bits()
         }]
     );
     let flags = DIEP_ALLPARAMS | DIEP_START | DIEP_NORESTART;
@@ -1071,12 +1071,12 @@ fn start_stop_destroy_validate_arguments() {
             Call::Start {
                 handle: 4,
                 iterations: u32::MAX,
-                flags: start_flags::SOLO | start_flags::RESTART
+                flags: (StartFlags::SOLO | StartFlags::RESTART).bits()
             },
             Call::Start {
                 handle: 4,
                 iterations: 3,
-                flags: start_flags::RESTART
+                flags: StartFlags::RESTART.bits()
             }
         ]
     );

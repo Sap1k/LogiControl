@@ -12,6 +12,7 @@ pub mod hello;
 pub mod payload;
 pub mod provider;
 
+use bitflags::bitflags;
 use num_enum::{FromPrimitive, IntoPrimitive, TryFromPrimitive};
 
 /// First four bytes of every frame: ASCII `LCv2`.
@@ -20,11 +21,17 @@ pub const PROTOCOL_MAJOR: u16 = 2;
 pub const PROTOCOL_MINOR: u16 = 0;
 pub const HEADER_LEN: usize = 32;
 
-/// Frame header flag bits. Any other bit set is a protocol error.
-pub mod flags {
-    pub const RESPONSE: u16 = 1 << 0;
-    pub const ERROR: u16 = 1 << 1;
-    pub const KNOWN: u16 = RESPONSE | ERROR;
+bitflags! {
+    /// Frame header flag bits. [`frame::FrameHeader::flags`] keeps the raw
+    /// `u16`; requests carry zero, and a response with any other bit set is a
+    /// protocol error ([`FrameFlags::from_bits`] returns `None`).
+    #[derive(Copy, Clone, Eq, PartialEq, Hash, Debug)]
+    pub struct FrameFlags: u16 {
+        /// Set on every response.
+        const RESPONSE = 1 << 0;
+        /// Set on a response exactly when its status is not `Ok`; the payload is an error body.
+        const ERROR = 1 << 1;
+    }
 }
 
 /// Size and timing bounds. Every bound is enforced by the receiver.
@@ -267,20 +274,35 @@ pub mod opcode {
     }
 }
 
-/// `StartEffect` flag bits. Any other bit set makes the request invalid.
-pub mod start_flags {
-    pub const SOLO: u32 = 1 << 0;
-    pub const RESTART: u32 = 1 << 1;
-    pub const KNOWN: u32 = SOLO | RESTART;
+bitflags! {
+    /// `StartEffect` flag bits. The request keeps the raw `u32`
+    /// ([`provider::StartEffectRequest::flags`]) because an unknown bit is
+    /// answered with `InvalidArgument` by the broker, not rejected while decoding.
+    #[derive(Copy, Clone, Eq, PartialEq, Hash, Debug)]
+    pub struct StartFlags: u32 {
+        /// Stop every other effect of the session first.
+        const SOLO = 1 << 0;
+        /// Restart the effect if it is playing.
+        const RESTART = 1 << 1;
+    }
 }
 
-/// `QueryDeviceState` response flag bits.
-pub mod device_state_flags {
-    pub const PAUSED: u32 = 1 << 0;
-    pub const ACTUATORS_ENABLED: u32 = 1 << 1;
-    pub const ACTIVE: u32 = 1 << 2;
-    pub const READY: u32 = 1 << 3;
-    pub const EMERGENCY_STOP: u32 = 1 << 4;
+bitflags! {
+    /// `QueryDeviceState` response flag bits. A response with an unknown bit
+    /// set does not decode.
+    #[derive(Copy, Clone, Eq, PartialEq, Hash, Debug)]
+    pub struct DeviceStateFlags: u32 {
+        /// Device-wide pause is in effect.
+        const PAUSED = 1 << 0;
+        /// Actuators are enabled.
+        const ACTUATORS_ENABLED = 1 << 1;
+        /// At least one effect is playing.
+        const ACTIVE = 1 << 2;
+        /// The bound wheel is ready for output.
+        const READY = 1 << 3;
+        /// Emergency Stop is latched.
+        const EMERGENCY_STOP = 1 << 4;
+    }
 }
 
 #[cfg(test)]

@@ -217,8 +217,8 @@ pub fn decode_effect(bytes: &[u8]) -> Result<EffectDefinition, EffectDecodeError
     if bytes[2] != 0 || bytes[3] != 0 {
         return Err(EffectDecodeError::ReservedNotZero);
     }
-    let kind =
-        ForceEffectKind::try_from(bytes[0]).map_err(|_| EffectDecodeError::UnknownKind(bytes[0]))?;
+    let kind = ForceEffectKind::try_from(bytes[0])
+        .map_err(|_| EffectDecodeError::UnknownKind(bytes[0]))?;
 
     let mut offset = EFFECT_COMMON_LEN;
     let envelope = if flags & EFFECT_FLAG_ENVELOPE != 0 {

@@ -22,7 +22,7 @@ use crate::hresult::{
     S_OK, from_unit, map_error,
 };
 use crate::marshal;
-use logicontrol_protocol::ipc::{limits::MAX_DEVICE_PATH_BYTES, start_flags};
+use logicontrol_protocol::ipc::{StartFlags, limits::MAX_DEVICE_PATH_BYTES};
 use logicontrol_protocol::model::{
     EffectPlaybackState, ProviderDeviceCommand, ProviderDeviceState,
 };
@@ -137,14 +137,10 @@ impl State {
         if connected.is_err() {
             return connected;
         }
-        let mut flags = 0;
-        if solo {
-            flags |= start_flags::SOLO;
-        }
-        if restart {
-            flags |= start_flags::RESTART;
-        }
-        from_unit(self.backend.start_effect(handle, iterations, flags))
+        let mut flags = StartFlags::empty();
+        flags.set(StartFlags::SOLO, solo);
+        flags.set(StartFlags::RESTART, restart);
+        from_unit(self.backend.start_effect(handle, iterations, flags.bits()))
     }
 }
 

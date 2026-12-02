@@ -6,8 +6,8 @@
 //! directions are signed `-10_000..=10_000`, gains and saturations are
 //! `0..=10_000`, times are microseconds.
 
+use bitflags::bitflags;
 use num_enum::{IntoPrimitive, TryFromPrimitive};
-use std::fmt;
 
 /// DirectInput's nominal maximum (`DI_FFNOMINALMAX`).
 pub const NOMINAL_MAX: i32 = 10_000;
@@ -112,66 +112,34 @@ impl ConditionKind {
     }
 }
 
-/// Which parts of an effect an update carries. Bit values are part of the IPC contract.
-#[derive(Copy, Clone, Eq, PartialEq, Hash, Default)]
-pub struct EffectUpdateMask(u16);
+bitflags! {
+    /// Which parts of an effect an update carries. Bit values are part of the
+    /// IPC contract; the wire carries the raw `u16`, and
+    /// [`EffectUpdateMask::from_bits`] returns `None` when an unknown bit is set.
+    #[derive(Copy, Clone, Eq, PartialEq, Hash, Default, Debug)]
+    pub struct EffectUpdateMask: u16 {
+        /// `duration_us`.
+        const DURATION = 1 << 0;
+        /// `start_delay_us`.
+        const START_DELAY = 1 << 1;
+        /// `sample_period_us`.
+        const SAMPLE_PERIOD = 1 << 2;
+        /// `gain`.
+        const GAIN = 1 << 3;
+        /// `direction`.
+        const DIRECTION = 1 << 4;
+        /// `envelope`.
+        const ENVELOPE = 1 << 5;
+        /// The type-specific parameters.
+        const TYPE_SPECIFIC = 1 << 6;
+        /// `axis`.
+        const AXIS = 1 << 7;
+    }
+}
 
 impl EffectUpdateMask {
-    pub const NONE: Self = Self(0);
-    pub const DURATION: Self = Self(1 << 0);
-    pub const START_DELAY: Self = Self(1 << 1);
-    pub const SAMPLE_PERIOD: Self = Self(1 << 2);
-    pub const GAIN: Self = Self(1 << 3);
-    pub const DIRECTION: Self = Self(1 << 4);
-    pub const ENVELOPE: Self = Self(1 << 5);
-    pub const TYPE_SPECIFIC: Self = Self(1 << 6);
-    pub const AXIS: Self = Self(1 << 7);
-    pub const ALL: Self = Self(0x00FF);
-
-    /// Returns `None` when any bit outside [`Self::ALL`] is set.
-    pub const fn from_bits(bits: u16) -> Option<Self> {
-        if bits & !Self::ALL.0 == 0 {
-            Some(Self(bits))
-        } else {
-            None
-        }
-    }
-
-    pub const fn bits(self) -> u16 {
-        self.0
-    }
-
-    pub const fn contains(self, other: Self) -> bool {
-        self.0 & other.0 == other.0
-    }
-
-    pub const fn union(self, other: Self) -> Self {
-        Self(self.0 | other.0)
-    }
-
-    pub const fn is_empty(self) -> bool {
-        self.0 == 0
-    }
-}
-
-impl std::ops::BitOr for EffectUpdateMask {
-    type Output = Self;
-
-    fn bitor(self, rhs: Self) -> Self {
-        self.union(rhs)
-    }
-}
-
-impl std::ops::BitOrAssign for EffectUpdateMask {
-    fn bitor_assign(&mut self, rhs: Self) {
-        *self = self.union(rhs);
-    }
-}
-
-impl fmt::Debug for EffectUpdateMask {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "EffectUpdateMask({:#06x})", self.0)
-    }
+    /// Every defined bit (`0x00FF`): the update replaces the whole definition.
+    pub const ALL: Self = Self::all();
 }
 
 /// Attack/fade envelope. Levels are `0..=10_000`.

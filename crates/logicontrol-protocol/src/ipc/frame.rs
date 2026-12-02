@@ -19,7 +19,9 @@
 //! done by [`RequestIdTracker`] (or by [`RequestHeaderValidator`], which
 //! combines both). [`check_opcode`] is rule 5. Rule 6 is the payload decoders'.
 
-use super::{HEADER_LEN, MAGIC, PROTOCOL_MAJOR, PROTOCOL_MINOR, ResultCode, Role, flags, opcode};
+use super::{
+    FrameFlags, HEADER_LEN, MAGIC, PROTOCOL_MAJOR, PROTOCOL_MINOR, ResultCode, Role, opcode,
+};
 use crate::wire::{u16_at, u32_at, u64_at};
 use std::fmt;
 
@@ -33,7 +35,7 @@ pub struct FrameHeader {
     pub minor: u16,
     /// Operation; see [`super::opcode`].
     pub opcode: u16,
-    /// [`super::flags`] bits; zero in requests.
+    /// Raw [`FrameFlags`] bits; zero in requests.
     pub flags: u16,
     /// Bytes following the header; at most the role's maximum.
     pub payload_len: u32,
@@ -69,15 +71,15 @@ impl FrameHeader {
         payload_len: u32,
     ) -> Self {
         let flags = if status.is_ok() {
-            flags::RESPONSE
+            FrameFlags::RESPONSE
         } else {
-            flags::RESPONSE | flags::ERROR
+            FrameFlags::RESPONSE.union(FrameFlags::ERROR)
         };
         Self {
             major: PROTOCOL_MAJOR,
             minor: PROTOCOL_MINOR,
             opcode,
-            flags,
+            flags: flags.bits(),
             payload_len,
             request_id,
             // `as` because `i32::from` is not const; this is the `repr(i32)` discriminant.
@@ -124,12 +126,12 @@ impl FrameHeader {
 
     /// Whether the `RESPONSE` flag is set.
     pub const fn is_response(&self) -> bool {
-        self.flags & flags::RESPONSE != 0
+        FrameFlags::from_bits_retain(self.flags).contains(FrameFlags::RESPONSE)
     }
 
     /// Whether the `ERROR` flag is set (the payload is an error body).
     pub const fn is_error(&self) -> bool {
-        self.flags & flags::ERROR != 0
+        FrameFlags::from_bits_retain(self.flags).contains(FrameFlags::ERROR)
     }
 }
 
@@ -331,7 +333,7 @@ pub fn check_response_header(
     let status = ResultCode::try_from(header.status).map_err(|_| HeaderError::UnknownStatus {
         status: header.status,
     })?;
-    let flags_ok = header.flags & !flags::KNOWN == 0
+    let flags_ok = FrameFlags::from_bits(header.flags).is_some()
         && header.is_response()
         && header.is_error() != status.is_ok();
     if !flags_ok {
@@ -604,22 +606,22 @@ mod tests {
     #[test]
     fn response_checks() {
         let ok = FrameHeader::response(opcode::SET_GAIN, 4, ResultCode::Ok, 0);
-        assert_eq!(ok.flags, flags::RESPONSE);
+        assert_eq!(ok.flags, FrameFlags::RESPONSE.bits());
         assert_eq!(
             check_response_header(&ok.encode(), Role::Provider, opcode::SET_GAIN, 4),
             Ok((ok, ResultCode::Ok))
         );
         let err = FrameHeader::response(opcode::SET_GAIN, 4, ResultCode::InvalidArgument, 8);
-        assert_eq!(err.flags, flags::RESPONSE | flags::ERROR);
+        assert_eq!(err.flags, (FrameFlags::RESPONSE | FrameFlags::ERROR).bits());
         assert!(check_response_header(&err.encode(), Role::Provider, opcode::SET_GAIN, 4).is_ok());
         let bad_flags = FrameHeader {
-            flags: flags::RESPONSE,
+            flags: FrameFlags::RESPONSE.bits(),
             ..err
         };
         assert_eq!(
             check_response_header(&bad_flags.encode(), Role::Provider, opcode::SET_GAIN, 4),
             Err(HeaderError::ResponseFlagsInvalid {
-                flags: flags::RESPONSE
+                flags: FrameFlags::RESPONSE.bits()
             })
         );
         assert_eq!(

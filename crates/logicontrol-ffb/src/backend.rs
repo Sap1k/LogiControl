@@ -85,7 +85,7 @@ pub trait ProviderBackend: Send {
         definition: &EffectDefinition,
     ) -> Result<u32, ResultCode>;
 
-    /// StartEffect. `flags` uses `logicontrol_protocol::ipc::start_flags`
+    /// StartEffect. `flags` holds `logicontrol_protocol::ipc::StartFlags` bits
     /// (`SOLO`, `RESTART`); `iterations` is at least 1 (`u32::MAX` is passed
     /// through unchanged, as DirectInput's `INFINITE`).
     fn start_effect(&mut self, handle: u32, iterations: u32, flags: u32) -> Result<(), ResultCode>;

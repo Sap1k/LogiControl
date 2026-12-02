@@ -13,7 +13,7 @@ use logicontrol_ffb::hresult::HRESULT;
 use logicontrol_ipc::InstanceName;
 pub use logicontrol_ipc::testing::{Action, RecordedRequest, ScriptedServer};
 use logicontrol_protocol::ipc::ResultCode;
-use logicontrol_protocol::ipc::{Role, device_state_flags, opcode};
+use logicontrol_protocol::ipc::{DeviceStateFlags, Role, opcode};
 use logicontrol_protocol::model::{
     EffectDefinition, EffectPlaybackState, EffectUpdateMask, ProviderDeviceCommand,
     ProviderDeviceState,
@@ -676,8 +676,9 @@ impl Script {
 }
 
 /// QueryDeviceState flags the default broker reports: ready, actuators on.
-pub const BROKER_DEVICE_FLAGS: u32 =
-    device_state_flags::READY | device_state_flags::ACTUATORS_ENABLED;
+pub const BROKER_DEVICE_FLAGS: u32 = DeviceStateFlags::READY
+    .union(DeviceStateFlags::ACTUATORS_ENABLED)
+    .bits();
 
 /// A broker that accepts everything: UpsertEffect allocates handles from 1
 /// (one counter across connections, like the legacy engine), effects report

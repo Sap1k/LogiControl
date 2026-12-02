@@ -2813,6 +2813,7 @@ dependencies = [
 name = "logicontrol-protocol"
 version = "0.3.0"
 dependencies = [
+ "bitflags 2.13.2",
  "logicontrol-common",
  "num_enum",
  "proptest",

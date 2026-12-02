@@ -30,7 +30,7 @@ use logicontrol_ipc::testing::unique_instance;
 use logicontrol_protocol::ipc::frame::FrameHeader;
 use logicontrol_protocol::ipc::hello::HelloRequest;
 use logicontrol_protocol::ipc::provider::{EffectRequest, ProviderRequest};
-use logicontrol_protocol::ipc::{Arch, ErrorKind, ResultCode, Role, opcode, start_flags};
+use logicontrol_protocol::ipc::{Arch, ErrorKind, ResultCode, Role, StartFlags, opcode};
 use logicontrol_protocol::model::{
     EffectDefinition, EffectParameters, EffectPlaybackState, EffectUpdateMask,
     ProviderDeviceCommand,
@@ -213,7 +213,7 @@ fn every_operation_sends_its_opcode_and_payload_and_decodes_the_reply() {
     );
     assert_eq!(backend.upsert_effect(1, partial, &definition), Ok(1));
     assert_eq!(backend.validate_effect(1, partial, &definition), Ok(()));
-    let flags = start_flags::SOLO | start_flags::RESTART;
+    let flags = (StartFlags::SOLO | StartFlags::RESTART).bits();
     assert_eq!(backend.start_effect(1, 3, flags), Ok(()));
     assert_eq!(backend.effect_status(1), Ok(EffectPlaybackState::Playing));
     assert_eq!(backend.stop_effect(1), Ok(()));

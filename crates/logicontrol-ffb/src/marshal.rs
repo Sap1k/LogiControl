@@ -183,7 +183,7 @@ pub unsafe fn marshal_effect(
     let source = unsafe { effect.read_unaligned() };
 
     let mut definition = default_definition(effect_id)?;
-    let mut mask = EffectUpdateMask::NONE;
+    let mut mask = EffectUpdateMask::empty();
 
     if flags & DIEP_DURATION != 0 {
         definition.common.duration_us = source.dwDuration;

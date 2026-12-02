@@ -18,7 +18,7 @@ use logicontrol_protocol::control::{
     UpsertProfileRequest, WheelTuningSettings,
 };
 use logicontrol_protocol::ipc::provider::{ProviderRequest, device_state_from_flags};
-use logicontrol_protocol::ipc::{ErrorKind, ResultCode, opcode};
+use logicontrol_protocol::ipc::{DeviceStateFlags, ErrorKind, ResultCode, opcode};
 use logicontrol_protocol::{ForceTestDirection, WheelModel};
 use logicontrol_service::StartError;
 use std::time::Duration;
@@ -89,7 +89,7 @@ fn provider_query_device_state_reveals_nothing_about_other_sessions() {
     assert_eq!(response.status, ResultCode::Ok);
     let flags = u32::from_le_bytes(response.payload[..4].try_into().unwrap());
     let downloaded = u32::from_le_bytes(response.payload[4..8].try_into().unwrap());
-    let state = device_state_from_flags(flags, downloaded).unwrap();
+    let state = device_state_from_flags(DeviceStateFlags::from_bits(flags).unwrap(), downloaded);
     assert!(!state.has_active_effects);
     assert_eq!(state.downloaded_effect_count, 0);
     assert!(state.ready);

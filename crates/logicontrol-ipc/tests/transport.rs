@@ -15,7 +15,7 @@ use logicontrol_protocol::ipc::error_body::ErrorBody;
 use logicontrol_protocol::ipc::frame::{FrameHeader, HeaderError, OpcodeError};
 use logicontrol_protocol::ipc::hello::{HelloRequest, HelloResponse};
 use logicontrol_protocol::ipc::limits::CONTROL_MAX_PAYLOAD;
-use logicontrol_protocol::ipc::{Arch, ErrorKind, ResultCode, Role, flags, opcode};
+use logicontrol_protocol::ipc::{Arch, ErrorKind, FrameFlags, ResultCode, Role, opcode};
 use std::num::NonZeroU64;
 use std::sync::mpsc::{Receiver, channel};
 use std::sync::{Arc, Mutex};
@@ -174,7 +174,10 @@ fn raw_after_hello(name: &PipeName) -> RawClient {
 
 fn read_error(raw: &mut RawClient) -> (FrameHeader, ErrorBody) {
     let (header, payload) = raw.read_frame(WAIT).unwrap();
-    assert_eq!(header.flags, flags::RESPONSE | flags::ERROR);
+    assert_eq!(
+        header.flags,
+        (FrameFlags::RESPONSE | FrameFlags::ERROR).bits()
+    );
     (header, ErrorBody::decode(&payload).unwrap())
 }
 
