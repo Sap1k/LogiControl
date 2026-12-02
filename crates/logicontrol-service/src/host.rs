@@ -410,14 +410,10 @@ impl HostHandle {
         self.inner.service.connections.open_count()
     }
 
-    /// Test-only: makes the runtime thread panic inside a command, which is
-    /// the runtime's internal-failure path (fail-safe StopAll, `RuntimeFaulted`).
-    #[doc(hidden)]
-    pub fn inject_runtime_panic(&self) {
-        let _ = self.inner.service.runtime.handle().invoke(
-            |_: &mut Coordinator, _| -> () { panic!("injected runtime fault (test hook)") },
-            Duration::from_secs(5),
-        );
+    /// The shared service state (the `testing` hooks).
+    #[cfg(feature = "testing")]
+    pub(crate) fn service(&self) -> &Service {
+        &self.inner.service
     }
 }
 

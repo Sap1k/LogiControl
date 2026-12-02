@@ -2849,6 +2849,7 @@ dependencies = [
  "logicontrol-ipc",
  "logicontrol-protocol",
  "logicontrol-runtime",
+ "logicontrol-service",
  "logicontrol-store",
  "serde",
  "serde_json",

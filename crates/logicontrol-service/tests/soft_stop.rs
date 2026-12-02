@@ -34,7 +34,7 @@ fn publishes(events: &[SteeringEvent]) -> Vec<i32> {
         .collect()
 }
 
-fn soft_stop_harness(hid: FakeHid) -> (Harness, Arc<RecordingSteering>) {
+fn soft_stop_harness(hid: FakeHid) -> (TestBroker, Arc<RecordingSteering>) {
     let observer = Arc::new(RecordingSteering::default());
     let harness = Builder::new(hid).soft_stop(Arc::clone(&observer)).start();
     harness.wait_ready();
@@ -199,46 +199,18 @@ impl HidInputReader for HungReader {
 
 #[test]
 fn a_hung_reader_publishes_nothing_so_the_lock_goes_stale() {
-    let hid = FakeHid::synthetic_wheel();
     let reader = HungReader::default();
     let observer = Arc::new(RecordingSteering::default());
-    let mut builder = Builder::new(hid).soft_stop(Arc::clone(&observer));
-    // Swap in the hung reader through the harness's HID bundle.
-    let clock = logicontrol_common::ManualClock::new(logicontrol_common::Micros::from_secs(1));
-    let (timer, _control) = logicontrol_runtime::ManualTimer::new(clock.clone());
-    let dir = tempfile::tempdir().unwrap();
-    let instance = logicontrol_ipc::testing::unique_instance();
-    let fake = std::mem::take(&mut builder.hid);
-    let shared_clock: Arc<dyn logicontrol_common::Clock> = Arc::new(clock);
-    let mut config = logicontrol_service::HostConfig::new(
-        logicontrol_service::HostHid {
-            enumerator: Arc::new(fake.enumerator.clone()),
-            transports: Arc::new(fake.transports.clone()),
-            calibration: Arc::new(fake.calibration.clone()),
-            input: Arc::new(reader.clone()),
-            notifications: Arc::new(fake.notifications.clone()),
-        },
-        dir.path(),
-        Arc::clone(&shared_clock),
-    );
-    config.instance = Some(instance);
-    config.system_info = Arc::new(logicontrol_service::StaticSystemInfo::default());
-    config.version_info = Arc::new(logicontrol_store::NullVersionInfo);
-    config.soft_stop = logicontrol_service::SoftStop::On {
-        observer: Some(observer.clone()),
-    };
-    config.runtime_timing = logicontrol_service::RuntimeTiming::Custom {
-        clock: shared_clock,
-        timer: Box::new(timer),
-    };
-    config.options = test_options();
-    let host = logicontrol_service::host::start(config).unwrap();
-    assert!(host.wait_for_devices(WAIT, |s| s.ready));
+    let mut broker = Builder::new(FakeHid::synthetic_wheel())
+        .soft_stop(Arc::clone(&observer))
+        .input_reader(Arc::new(reader.clone()))
+        .start();
+    broker.wait_ready();
     std::thread::sleep(Duration::from_millis(300));
     assert!(publishes(&observer.events()).is_empty());
     // Release before shutdown so the reader thread can be joined.
     reader.release();
-    host.shutdown();
+    let host = broker.shutdown();
     assert_eq!(host.thread_stats().live(), 0);
     assert!(publishes(&observer.events()).is_empty());
 }

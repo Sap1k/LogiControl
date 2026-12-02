@@ -9,6 +9,19 @@ license.workspace = true
 repository.workspace = true
 publish.workspace = true
 
+[features]
+default = []
+# The in-process test broker (logicontrol_service::testing) and the
+# HostHandle::inject_runtime_panic hook, for tests in this and other crates.
+# No production dependency enables it.
+testing = [
+    "dep:logicontrol-client",
+    "dep:tempfile",
+    "logicontrol-hid/testing",
+    "logicontrol-ipc/testing",
+    "logicontrol-runtime/testing",
+]
+
 [dependencies]
 logicontrol-common = { workspace = true, features = ["serde"] }
 logicontrol-protocol = { workspace = true, features = ["control"] }
@@ -18,8 +31,10 @@ logicontrol-runtime = { workspace = true }
 logicontrol-devices = { workspace = true }
 logicontrol-store = { workspace = true }
 logicontrol-ipc = { workspace = true }
+logicontrol-client = { workspace = true, optional = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
+tempfile = { workspace = true, optional = true }
 thiserror = { workspace = true }
 uuid = { workspace = true, features = ["v4", "serde"] }
 time = { workspace = true }
@@ -31,6 +46,7 @@ windows = { workspace = true, features = [
 ] }
 
 [dev-dependencies]
+logicontrol-service = { workspace = true, features = ["testing"] }
 logicontrol-runtime = { workspace = true, features = ["testing"] }
 logicontrol-hid = { workspace = true, features = ["testing"] }
 logicontrol-ipc = { workspace = true, features = ["testing"] }

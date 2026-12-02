@@ -17,7 +17,7 @@ use logicontrol_protocol::ipc::{ErrorKind, ResultCode, Role, opcode};
 use logicontrol_protocol::{LifecycleReason, WheelModel};
 use std::time::Duration;
 
-fn two_wheels() -> Harness {
+fn two_wheels() -> TestBroker {
     let hid = FakeHid::synthetic_wheel();
     hid.enumerator
         .add_device(devices::native(WheelModel::G27, "g27"));
@@ -33,7 +33,7 @@ fn two_wheels() -> Harness {
 
 #[test]
 fn hello_bind_upsert_and_start_are_acknowledged() {
-    let harness = Harness::synthetic();
+    let harness = TestBroker::synthetic();
     let mut provider = harness.provider();
     assert_ne!(provider.session_id, 0);
     assert_eq!(provider.bind(DFGT_PATH), ResultCode::Ok);
@@ -63,7 +63,7 @@ fn start_is_rejected_until_device_binding_is_ready() {
 
 #[test]
 fn effect_mutation_is_rejected_before_successful_binding() {
-    let harness = Harness::synthetic();
+    let harness = TestBroker::synthetic();
     let mut provider = harness.provider();
     assert_eq!(
         provider.upsert_constant(1_000),
@@ -73,7 +73,7 @@ fn effect_mutation_is_rejected_before_successful_binding() {
 
 #[test]
 fn start_is_rejected_if_device_is_removed_after_successful_binding() {
-    let harness = Harness::synthetic();
+    let harness = TestBroker::synthetic();
     let mut provider = harness.provider();
     assert_eq!(provider.bind(DFGT_PATH), ResultCode::Ok);
     let handle = provider.upsert_constant(1_000).unwrap();
@@ -85,7 +85,7 @@ fn start_is_rejected_if_device_is_removed_after_successful_binding() {
 
 #[test]
 fn malformed_version_flags_and_payload_are_rejected() {
-    let harness = Harness::synthetic();
+    let harness = TestBroker::synthetic();
     let name = harness.host().provider_pipe().clone();
     // Major 3 Hello: VersionMismatch with the broker's own major in the header.
     let mut raw = RawClient::connect(&name, WAIT).unwrap();
@@ -125,7 +125,7 @@ fn malformed_version_flags_and_payload_are_rejected() {
 
 #[test]
 fn older_minor_client_is_accepted_with_negotiated_minor() {
-    let harness = Harness::synthetic();
+    let harness = TestBroker::synthetic();
     let name = PipeName::for_current_user(Role::Provider, Some(&harness.instance)).unwrap();
     let mut hello = provider_hello();
     hello.proto_minor = 0;
@@ -138,7 +138,7 @@ fn older_minor_client_is_accepted_with_negotiated_minor() {
 
 #[test]
 fn provider_role_cannot_call_control_operations() {
-    let harness = Harness::synthetic();
+    let harness = TestBroker::synthetic();
     let mut provider = harness.provider();
     for op in [
         opcode::GET_OVERVIEW,
@@ -158,7 +158,7 @@ fn provider_role_cannot_call_control_operations() {
 
 #[test]
 fn force_test_requires_the_control_role() {
-    let harness = Harness::synthetic();
+    let harness = TestBroker::synthetic();
     let mut provider = harness.provider();
     let response = provider.raw(opcode::SET_FORCE_TEST, b"{}");
     assert_eq!(response.status, ResultCode::WrongRole);
@@ -166,7 +166,7 @@ fn force_test_requires_the_control_role() {
 
 #[test]
 fn control_role_cannot_issue_provider_operations_or_consume_sessions() {
-    let harness = Harness::synthetic();
+    let harness = TestBroker::synthetic();
     for op in [
         opcode::BIND_DEVICE,
         opcode::HEARTBEAT,
@@ -257,7 +257,7 @@ fn overview_lists_wheels_and_select_is_bounded() {
 
 #[test]
 fn status_and_emergency_stop_are_global_control_operations() {
-    let harness = Harness::synthetic();
+    let harness = TestBroker::synthetic();
     let mut provider = harness.provider();
     provider.play_constant(1_000);
     let mut control = harness.control();

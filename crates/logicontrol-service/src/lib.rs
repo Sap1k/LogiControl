@@ -9,6 +9,8 @@
 //! - [`config`]: [`HostConfig`], [`HostOptions`], the HID backend bundle, the
 //!   [`SteeringSink`] trait and runtime timing injection.
 //! - [`system_info`]: the injectable operating-system / Memory Integrity source.
+//! - `testing` (feature `testing`): an in-process broker on fake HID for
+//!   tests in this and other crates, and the runtime-panic hook.
 //!
 //! Internally:
 //!
@@ -34,6 +36,8 @@
 pub mod config;
 pub mod host;
 pub mod system_info;
+#[cfg(feature = "testing")]
+pub mod testing;
 
 mod control;
 mod events;
