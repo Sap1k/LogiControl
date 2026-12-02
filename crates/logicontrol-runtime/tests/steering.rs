@@ -36,16 +36,13 @@ const MIDDLE: i32 = 8_192;
 fn coordinator(range_lock: bool) -> Coordinator {
     let mut coordinator = Coordinator::default();
     coordinator
-        .set_runtime_settings(
-            Micros::ZERO,
-            RuntimeSettings {
-                range_degrees: 540,
-                boundary_force: BOUNDARY,
-                ..RuntimeSettings::DEFAULT
-            },
-        )
+        .set_runtime_settings(RuntimeSettings {
+            range_degrees: 540,
+            boundary_force: BOUNDARY,
+            ..RuntimeSettings::DEFAULT
+        })
         .expect("valid settings");
-    coordinator.set_range_lock_enabled(Micros::ZERO, range_lock);
+    coordinator.set_range_lock_enabled(range_lock);
     coordinator
 }
 
@@ -360,8 +357,8 @@ fn emergency_stop_releases_the_lock_and_it_reengages_only_on_fresh_samples() {
     rig.input.publish(MAXIMUM_RAW_STEERING_POSITION);
     assert_eq!(Rig::force(&rig.step_now()), HIGH_END_PUSH);
 
-    command(&mut rig.core, &rig.clock, |core, now| {
-        core.mixer_mut().emergency_stop(now);
+    command(&mut rig.core, &rig.clock, |core, _| {
+        core.mixer_mut().emergency_stop();
     });
     assert_eq!(rig.last_force(), Some(0), "Emergency Stop writes zero");
     assert_eq!(rig.core.next_deadline(), None);
@@ -382,8 +379,8 @@ fn emergency_stop_releases_the_lock_and_it_reengages_only_on_fresh_samples() {
     // The last sample goes stale before the reset: no boundary force on reset.
     rig.clock
         .advance(Micros(Coordinator::RANGE_LOCK_STALE_AFTER.0 + 1));
-    command(&mut rig.core, &rig.clock, |core, now| {
-        core.mixer_mut().reset_emergency_stop(now);
+    command(&mut rig.core, &rig.clock, |core, _| {
+        core.mixer_mut().reset_emergency_stop();
     });
     assert_eq!(rig.sink.forces(), [0]);
     assert_eq!(

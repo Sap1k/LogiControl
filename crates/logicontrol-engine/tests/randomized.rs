@@ -274,10 +274,10 @@ fn random_engine_calls_never_panic() {
                 7 => engine.reset(),
                 8 => engine.pause(at),
                 9 => {
-                    let _ = engine.continue_playback(at);
+                    engine.continue_playback(at);
                 }
                 10 => {
-                    let _ = engine.set_actuators_enabled(rng.chance(50));
+                    engine.set_actuators_enabled(rng.chance(50));
                 }
                 11 => {
                     let _ = engine.set_game_gain(rng.wild_i32(0, 10_000));
@@ -307,7 +307,7 @@ fn random_coordinator_calls_never_panic_and_force_stays_in_range() {
     for seed in 1..=60u64 {
         let mut rng = Rng(seed.wrapping_mul(0xA24B_AED4_963E_E407) | 1);
         let mut coordinator = Coordinator::default();
-        coordinator.set_device_ready(Micros::ZERO, true);
+        coordinator.set_device_ready(true);
         // Two sessions that are never opened (0 used to be the first; it is
         // no longer representable, so the never-issued u64::MAX stands in).
         let mut sessions: Vec<SessionId> = vec![
@@ -390,7 +390,7 @@ fn random_coordinator_calls_never_panic_and_force_stays_in_range() {
                 }
                 15 => {
                     let valid = rng.chance(70);
-                    let _ = coordinator.set_runtime_settings(at, random_settings(&mut rng, valid));
+                    let _ = coordinator.set_runtime_settings(random_settings(&mut rng, valid));
                 }
                 16 => {
                     let _ = coordinator.observe_steering_position(at, rng.wild_i32(0, 16_383));
@@ -408,17 +408,17 @@ fn random_coordinator_calls_never_panic_and_force_stays_in_range() {
                     }
                 }
                 18 => match rng.below(6) {
-                    0 => coordinator.emergency_stop(at),
-                    1 | 2 => coordinator.reset_emergency_stop(at),
-                    3 => coordinator.device_removed(at),
-                    4 => coordinator.set_device_ready(at, rng.chance(70)),
+                    0 => coordinator.emergency_stop(),
+                    1 | 2 => coordinator.reset_emergency_stop(),
+                    3 => coordinator.device_removed(),
+                    4 => coordinator.set_device_ready(rng.chance(70)),
                     _ => {
                         if let Some(control) = SessionId::new(rng.below(3)) {
-                            coordinator.release_control_session(at, control);
+                            coordinator.release_control_session(control);
                         }
                     }
                 },
-                19 => Mixer::stop_all(&mut coordinator, at),
+                19 => Mixer::stop_all(&mut coordinator),
                 20 | 21 => {
                     // Device commands from a session that does not own the
                     // wheel: never a firmware StopAll barrier.
@@ -445,8 +445,8 @@ fn random_coordinator_calls_never_panic_and_force_stays_in_range() {
                     }
                 }
                 22 => match rng.below(4) {
-                    0 => coordinator.set_range_lock_enabled(at, rng.chance(70)),
-                    1 => coordinator.clear_steering_position(at),
+                    0 => coordinator.set_range_lock_enabled(rng.chance(70)),
+                    1 => coordinator.clear_steering_position(),
                     _ => Mixer::observe_steering_position(
                         &mut coordinator,
                         at,

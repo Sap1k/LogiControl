@@ -109,7 +109,7 @@ pub trait Mixer: Send {
     fn take_stop_all_barrier(&mut self) -> bool;
 
     /// Stops every effect of every session and requests a StopAll barrier.
-    fn stop_all(&mut self, now: Micros);
+    fn stop_all(&mut self);
 
     fn runtime_settings(&self) -> RuntimeSettings;
 

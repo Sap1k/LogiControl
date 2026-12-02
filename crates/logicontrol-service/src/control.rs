@@ -49,8 +49,8 @@ impl Drop for ControlGuard {
         if !self.service.is_faulted() {
             let session = self.session;
             self.service
-                .cleanup("releasing a control session", move |c, now| {
-                    c.release_control_session(now, session)
+                .cleanup("releasing a control session", move |c, _| {
+                    c.release_control_session(session)
                 });
         }
     }
@@ -183,7 +183,7 @@ fn reapply(service: &Service, wheel: ConfigurationId) {
             .map_err(Failure::coordinator),
         Some(devices) => devices.set_settings(desired).map_err(Failure::coordinator),
         None => service
-            .call(move |c, now| c.set_runtime_settings(now, desired))
+            .call(move |c, _| c.set_runtime_settings(desired))
             .and_then(|r| r.map_err(Failure::coordinator)),
     };
     match applied {
@@ -317,7 +317,7 @@ fn set_runtime_settings(service: &Service, settings: RuntimeSettings) -> Result<
             other => Failure::coordinator(other),
         }),
         None => service
-            .call(move |c, now| c.set_runtime_settings(now, settings))
+            .call(move |c, _| c.set_runtime_settings(settings))
             .and_then(|r| r.map_err(Failure::coordinator)),
     };
     if applied.is_ok() {
@@ -358,8 +358,8 @@ fn telemetry(service: &Service) -> BrokerTelemetryStatus {
 pub(crate) fn emergency_stop(service: &Service) {
     match service
         .runtime
-        .call(service.options.emergency_stop_timeout, |c, now| {
-            c.emergency_stop(now)
+        .call(service.options.emergency_stop_timeout, |c, _| {
+            c.emergency_stop()
         }) {
         Ok(()) => service.log(
             Severity::Warning,
@@ -381,9 +381,7 @@ pub(crate) fn emergency_stop(service: &Service) {
             if !service.is_faulted() {
                 let _ = service
                     .runtime
-                    .call(service.options.cleanup_timeout, |c, now| {
-                        c.emergency_stop(now)
-                    });
+                    .call(service.options.cleanup_timeout, |c, _| c.emergency_stop());
             }
         }
     }
@@ -401,7 +399,7 @@ fn reset_emergency_stop(
             "confirm that the wheel is safe before resetting Emergency Stop",
         ));
     }
-    service.call(|c, now| c.reset_emergency_stop(now))?;
+    service.call(|c, _| c.reset_emergency_stop())?;
     service.host_latched.store(false, Ordering::SeqCst);
     service.log(
         Severity::Warning,

@@ -22,7 +22,7 @@ use logicontrol_protocol::{
 
 fn ready() -> Coordinator {
     let mut coordinator = Coordinator::default();
-    coordinator.set_device_ready(us(0), true);
+    coordinator.set_device_ready(true);
     coordinator
 }
 
@@ -237,7 +237,7 @@ fn device_removal_invalidates_all_handles_and_releases_ownership_and_condition_s
         Ok(())
     );
 
-    coordinator.device_removed(us(0));
+    coordinator.device_removed();
 
     assert_eq!(coordinator.owner_session(), None);
     assert!(!coordinator.has_active_effects());
@@ -270,18 +270,15 @@ fn runtime_settings_apply_to_active_inactive_and_new_sessions() {
         master_gain: 5_000,
         ..RuntimeSettings::DEFAULT
     };
-    assert_eq!(coordinator.set_runtime_settings(us(0), settings), Ok(()));
+    assert_eq!(coordinator.set_runtime_settings(settings), Ok(()));
     assert_eq!(coordinator.runtime_settings(), settings);
     assert_eq!(coordinator.render(us(0)).software_force, 500);
 
     assert_eq!(
-        coordinator.set_runtime_settings(
-            us(0),
-            RuntimeSettings {
-                master_gain: -1,
-                ..settings
-            }
-        ),
+        coordinator.set_runtime_settings(RuntimeSettings {
+            master_gain: -1,
+            ..settings
+        }),
         Err(ResultCode::InvalidArgument)
     );
     assert_eq!(coordinator.runtime_settings(), settings);
@@ -363,9 +360,9 @@ fn provider_arrival_preempts_force_test_and_different_control_cannot_take_it_ove
 #[test]
 fn force_test_stops_for_all_broker_safety_transitions_and_direction_changes() {
     let stops: [fn(&mut Coordinator); 3] = [
-        |coordinator| Mixer::stop_all(coordinator, us(0)),
-        |coordinator| coordinator.device_removed(us(0)),
-        |coordinator| coordinator.emergency_stop(us(0)),
+        |coordinator| Mixer::stop_all(coordinator),
+        |coordinator| coordinator.device_removed(),
+        |coordinator| coordinator.emergency_stop(),
     ];
     for stop in stops {
         let mut coordinator = ready();
@@ -398,7 +395,7 @@ fn emergency_stop_latches_until_explicit_reset_and_rejects_force_producers() {
     let session = coordinator.open_session(us(0), None).unwrap();
     let handle = download_constant(&mut coordinator, session);
 
-    coordinator.emergency_stop(us(0));
+    coordinator.emergency_stop();
 
     assert!(coordinator.is_emergency_stop_latched());
     assert!(coordinator.is_output_inhibited());
@@ -419,7 +416,7 @@ fn emergency_stop_latches_until_explicit_reset_and_rejects_force_producers() {
         Err(ResultCode::EmergencyStopLatched)
     );
 
-    coordinator.reset_emergency_stop(us(0));
+    coordinator.reset_emergency_stop();
     assert!(!coordinator.is_emergency_stop_latched());
     assert_eq!(
         coordinator.start_effect(us(0), session, handle, 1, false, true),

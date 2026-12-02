@@ -362,10 +362,8 @@ fn play_engine(name: &str, trace: &Value, checker: &mut Checker) {
             "stop_all" => engine.stop_all(),
             "reset" => engine.reset(),
             "pause" => engine.pause(now),
-            "continue" => engine.continue_playback(now).expect("continue"),
-            "set_actuators_enabled" => engine
-                .set_actuators_enabled(b(&args["enabled"]))
-                .expect("actuators"),
+            "continue" => engine.continue_playback(now),
+            "set_actuators_enabled" => engine.set_actuators_enabled(b(&args["enabled"])),
             "set_game_gain" => {
                 let actual = engine.set_game_gain(i32v(&args["gain"]));
                 engine_result(&mut ctx, &actual, result);
@@ -449,11 +447,11 @@ fn play_coordinator(name: &str, trace: &Value, checker: &mut Checker) {
         None => Box::new(FixedSettingsPolicy),
     };
     let mut coordinator = Coordinator::new(policy);
-    coordinator.set_device_ready(Micros::ZERO, true);
+    coordinator.set_device_ready(true);
     // The range lock (soft stop) is off by default in the Rust coordinator;
     // the legacy coordinator had no switch.
     if name == "coordinator_range_lock.json" {
-        coordinator.set_range_lock_enabled(Micros::ZERO, true);
+        coordinator.set_range_lock_enabled(true);
     }
 
     for step in trace["steps"].as_array().expect("steps") {
@@ -601,7 +599,7 @@ fn play_coordinator(name: &str, trace: &Value, checker: &mut Checker) {
                 let value = i(&args["command"]["value"]);
                 let actual = if value == 6 {
                     // Legacy provider Emergency Stop: control-role only in v2.
-                    coordinator.emergency_stop(now);
+                    coordinator.emergency_stop();
                     Ok(())
                 } else {
                     match u8::try_from(value)
@@ -619,8 +617,7 @@ fn play_coordinator(name: &str, trace: &Value, checker: &mut Checker) {
                 ctx.result(&actual, expected());
             }
             "set_runtime_settings" => {
-                let actual =
-                    coordinator.set_runtime_settings(now, parse_settings(&args["settings"]));
+                let actual = coordinator.set_runtime_settings(parse_settings(&args["settings"]));
                 ctx.result(&actual, expected());
                 ctx.eq(
                     "runtime_settings",
@@ -652,10 +649,10 @@ fn play_coordinator(name: &str, trace: &Value, checker: &mut Checker) {
                 };
                 ctx.result(&actual, expected());
             }
-            "stop_all" => Mixer::stop_all(&mut coordinator, now),
-            "device_removed" => coordinator.device_removed(now),
-            "emergency_stop" => coordinator.emergency_stop(now),
-            "reset_emergency_stop" => coordinator.reset_emergency_stop(now),
+            "stop_all" => Mixer::stop_all(&mut coordinator),
+            "device_removed" => coordinator.device_removed(),
+            "emergency_stop" => coordinator.emergency_stop(),
+            "reset_emergency_stop" => coordinator.reset_emergency_stop(),
             "query_global_status" => {
                 let status = coordinator.global_status();
                 ctx.eq(

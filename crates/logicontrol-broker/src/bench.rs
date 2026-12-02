@@ -336,7 +336,7 @@ fn setup(runtime: &Runtime) -> Result<SessionId, String> {
     let session = runtime
         .invoke(
             |c: &mut Coordinator, now| {
-                c.set_device_ready(now, true);
+                c.set_device_ready(true);
                 c.open_session(now, Some("bench-runtime"))
             },
             COMMAND_TIMEOUT,

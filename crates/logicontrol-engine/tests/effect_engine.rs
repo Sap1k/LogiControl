@@ -76,7 +76,7 @@ fn condition_slot_survives_pause_and_is_reused_after_stop() {
     let paused = engine.pop_condition_change().unwrap();
     assert_eq!(paused.change.operation(), FirmwareSlotOperation::Stop);
     assert_eq!(paused.slot, start.slot);
-    engine.continue_playback(us(0)).unwrap();
+    engine.continue_playback(us(0));
     let resume = engine.pop_condition_change().unwrap();
     assert_eq!(resume.change.operation(), FirmwareSlotOperation::Start);
     assert_eq!(resume.slot, start.slot);
@@ -161,7 +161,7 @@ fn pause_freezes_effect_time() {
 
     engine.pause(us(2_000));
     assert_eq!(force(&mut engine, 7_000), 0);
-    engine.continue_playback(us(7_000)).unwrap();
+    engine.continue_playback(us(7_000));
     assert_eq!(force(&mut engine, 7_000), 2_000);
 }
 
@@ -213,13 +213,13 @@ fn actuator_mute_stops_conditions_without_advancing_or_releasing_their_slots() {
     let handle = download(&mut engine, spring());
     engine.start(us(0), handle, 1, false, true).unwrap();
     let started = engine.pop_condition_change().unwrap();
-    engine.set_actuators_enabled(false).unwrap();
+    engine.set_actuators_enabled(false);
     let stopped = engine.pop_condition_change().unwrap();
     assert_eq!(stopped.change.operation(), FirmwareSlotOperation::Stop);
     assert_eq!(stopped.slot, started.slot);
     assert!(engine.has_active_effects());
 
-    engine.set_actuators_enabled(true).unwrap();
+    engine.set_actuators_enabled(true);
     let resumed = engine.pop_condition_change().unwrap();
     assert_eq!(resumed.change.operation(), FirmwareSlotOperation::Start);
     assert_eq!(resumed.slot, started.slot);
@@ -399,9 +399,9 @@ fn actuators_off_suppresses_output_while_effect_time_continues() {
     let mut engine = EffectEngine::new();
     let handle = download(&mut engine, ramp(common(10_000), 0, 10_000));
     engine.start(us(0), handle, 1, false, true).unwrap();
-    engine.set_actuators_enabled(false).unwrap();
+    engine.set_actuators_enabled(false);
     assert_eq!(force(&mut engine, 2_000), 0);
-    engine.set_actuators_enabled(true).unwrap();
+    engine.set_actuators_enabled(true);
     assert_eq!(force(&mut engine, 7_000), 7_000);
 }
 

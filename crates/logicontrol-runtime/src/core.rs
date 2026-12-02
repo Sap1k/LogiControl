@@ -323,7 +323,7 @@ impl<M: Mixer> RuntimeCore<M> {
     /// that render (which follows the StopAll barrier in the sink's FIFO).
     pub fn stop_all_now(&mut self, now: Micros) -> Option<(Arc<dyn OutputSink>, BarrierTicket)> {
         self.last_barrier = None;
-        self.mixer.stop_all(now);
+        self.mixer.stop_all();
         self.render_and_publish(now);
         if self.last_barrier.is_none() {
             let stop_all = self.stop_all_command();
@@ -340,7 +340,7 @@ impl<M: Mixer> RuntimeCore<M> {
     /// detached. Returns the detached output so the caller can wait for the
     /// final StopAll.
     pub fn shutdown(&mut self, now: Micros) -> Option<DetachedOutput> {
-        self.mixer.stop_all(now);
+        self.mixer.stop_all();
         self.render_and_publish(now);
         self.collect_mixer_events();
         self.deadline = None;
@@ -404,7 +404,7 @@ impl<M: Mixer> RuntimeCore<M> {
         if let Some(output) = output {
             self.push_event(RuntimeEvent::OutputFaulted { output });
         }
-        self.mixer.stop_all(now);
+        self.mixer.stop_all();
         let snapshot = self.render_and_publish(now);
         let after = self.after(now);
         self.deadline = None;

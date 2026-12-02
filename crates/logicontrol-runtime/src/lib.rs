@@ -20,7 +20,7 @@
 //! on the pump; publish the final autocenter barrier with
 //! [`HidOutputPump::publish_barrier_and_wait`] if the wheel must be confirmed ready.
 //!
-//! Detach: `invoke(|c, now| c.device_removed(now))`, then
+//! Detach: `invoke(|c, _| c.device_removed())`, then
 //! [`RuntimeHandle::detach_output`], then wait for the returned StopAll ticket
 //! and drop the pump.
 //!

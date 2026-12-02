@@ -673,8 +673,7 @@ fn runtime_main<M: Mixer + 'static>(
             let detached = catch_unwind(AssertUnwindSafe(|| core.fail_safe()))
                 .ok()
                 .flatten();
-            let now = shared.clock.now();
-            let _ = catch_unwind(AssertUnwindSafe(|| core.mixer_mut().stop_all(now)));
+            let _ = catch_unwind(AssertUnwindSafe(|| core.mixer_mut().stop_all()));
             if let Some(DetachedOutput { sink, stop_all }) = detached {
                 let _ = sink.wait_for_barrier(stop_all, FAIL_SAFE_FLUSH_TIMEOUT);
             }

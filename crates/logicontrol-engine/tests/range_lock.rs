@@ -40,11 +40,11 @@ fn settings(boundary_force: i32) -> RuntimeSettings {
 /// A coordinator with a 540-degree range, a 3000 boundary force and the switch on.
 fn enabled() -> Coordinator {
     let mut coordinator = Coordinator::default();
-    coordinator.set_device_ready(us(0), true);
+    coordinator.set_device_ready(true);
     coordinator
-        .set_runtime_settings(us(0), settings(BOUNDARY))
+        .set_runtime_settings(settings(BOUNDARY))
         .unwrap();
-    coordinator.set_range_lock_enabled(us(0), true);
+    coordinator.set_range_lock_enabled(true);
     coordinator
 }
 
@@ -65,7 +65,7 @@ fn force(coordinator: &mut Coordinator, now: i64) -> i32 {
 fn off_by_default_and_positions_are_ignored() {
     let mut coordinator = Coordinator::default();
     coordinator
-        .set_runtime_settings(us(0), settings(BOUNDARY))
+        .set_runtime_settings(settings(BOUNDARY))
         .unwrap();
     assert!(!coordinator.is_range_lock_enabled());
     assert_eq!(coordinator.observe_steering_position(us(0), 0), Ok(()));
@@ -92,7 +92,7 @@ fn enabling_and_disabling() {
     );
     assert_eq!(force(&mut coordinator, 0), LEFT_END_PUSH);
 
-    coordinator.set_range_lock_enabled(us(1), false);
+    coordinator.set_range_lock_enabled(false);
     assert!(!coordinator.is_range_lock_enabled());
     assert_eq!(
         coordinator.range_lock_state(),
@@ -104,7 +104,7 @@ fn enabling_and_disabling() {
     coordinator.observe_steering_position(us(1), 0).unwrap();
     assert_eq!(force(&mut coordinator, 1), 0);
 
-    coordinator.set_range_lock_enabled(us(2), true);
+    coordinator.set_range_lock_enabled(true);
     assert_eq!(
         coordinator.range_lock_state(),
         RangeLockState::Released,
@@ -152,14 +152,12 @@ fn hysteresis_at_the_high_end_pushes_back_towards_centre() {
 fn full_range_or_zero_boundary_force_produces_nothing() {
     let mut coordinator = enabled();
     coordinator.observe_steering_position(us(0), 0).unwrap();
-    coordinator
-        .set_runtime_settings(us(0), settings(0))
-        .unwrap();
+    coordinator.set_runtime_settings(settings(0)).unwrap();
     assert_eq!(force(&mut coordinator, 0), 0);
     assert!(!coordinator.has_active_effects());
 
     coordinator
-        .set_runtime_settings(us(0), RuntimeSettings::DEFAULT)
+        .set_runtime_settings(RuntimeSettings::DEFAULT)
         .unwrap();
     assert_eq!(coordinator.range_lock_state(), RangeLockState::Released);
     coordinator.observe_steering_position(us(0), 0).unwrap();
@@ -196,7 +194,7 @@ fn clear_releases_immediately() {
     coordinator
         .observe_steering_position(us(0), 16_383)
         .unwrap();
-    coordinator.clear_steering_position(us(1));
+    coordinator.clear_steering_position();
     assert_eq!(coordinator.range_lock_state(), RangeLockState::Released);
     assert!(!coordinator.has_active_effects());
     assert_eq!(force(&mut coordinator, 1), 0);
@@ -224,7 +222,7 @@ fn out_of_range_positions_are_rejected_without_panicking() {
 fn emergency_stop_releases_and_inhibits() {
     let mut coordinator = enabled();
     coordinator.observe_steering_position(us(0), 0).unwrap();
-    coordinator.emergency_stop(us(0));
+    coordinator.emergency_stop();
     assert_eq!(coordinator.range_lock_state(), RangeLockState::Released);
     coordinator.observe_steering_position(us(0), 0).unwrap();
     assert_eq!(force(&mut coordinator, 0), 0);
@@ -233,8 +231,7 @@ fn emergency_stop_releases_and_inhibits() {
 
 #[test]
 fn runtime_stop_all_and_device_removal_release() {
-    let enders: [fn(&mut Coordinator); 2] =
-        [|c| Mixer::stop_all(c, us(0)), |c| c.device_removed(us(0))];
+    let enders: [fn(&mut Coordinator); 2] = [|c| Mixer::stop_all(c), |c| c.device_removed()];
     for end in enders {
         let mut coordinator = enabled();
         coordinator.observe_steering_position(us(0), 0).unwrap();
@@ -294,9 +291,7 @@ fn no_owner_produces_the_boundary_force() {
 #[test]
 fn boundary_force_never_exceeds_full_scale() {
     let mut coordinator = enabled();
-    coordinator
-        .set_runtime_settings(us(0), settings(10_000))
-        .unwrap();
+    coordinator.set_runtime_settings(settings(10_000)).unwrap();
     for (raw, expected) in [(0, 10_000), (16_383, -10_000)] {
         coordinator.observe_steering_position(us(0), raw).unwrap();
         let value = force(&mut coordinator, 0);
@@ -304,7 +299,7 @@ fn boundary_force_never_exceeds_full_scale() {
         coordinator.observe_steering_position(us(0), 8_192).unwrap();
     }
     assert_eq!(
-        coordinator.set_runtime_settings(us(0), settings(10_001)),
+        coordinator.set_runtime_settings(settings(10_001)),
         Err(ResultCode::InvalidArgument)
     );
 }

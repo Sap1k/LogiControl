@@ -244,13 +244,6 @@ impl Default for EffectEngine {
 impl EffectEngine {
     /// Effect slots per session.
     pub const EFFECT_CAPACITY: usize = MAXIMUM_EFFECTS_PER_SESSION;
-    /// Retained for API compatibility; no longer used. The condition queue
-    /// coalesces per slot, holds at most six changes and never refuses an
-    /// operation.
-    pub const CONDITION_QUEUE_ADMISSION_LIMIT: usize = 63;
-    /// Retained for API compatibility; no longer used (see
-    /// [`Self::CONDITION_QUEUE_ADMISSION_LIMIT`]).
-    pub const CONDITION_QUEUE_RESERVE: usize = 17;
 
     /// Creates an engine with default runtime settings, game gain 10 000,
     /// actuators enabled and not paused.
@@ -432,14 +425,14 @@ impl EffectEngine {
         Ok(())
     }
 
-    /// Stops an effect and releases its condition slot. Never refused.
+    /// Stops an effect and releases its condition slot. Error: `NotFound`.
     pub fn stop(&mut self, handle: u32) -> Result<(), ResultCode> {
         let index = self.find_entry(handle).ok_or(ResultCode::NotFound)?;
         self.finish_entry(index, Playback::Stopped);
         Ok(())
     }
 
-    /// Stops and removes an effect. Never refused.
+    /// Stops and removes an effect. Error: `NotFound`.
     pub fn destroy(&mut self, handle: u32) -> Result<(), ResultCode> {
         let index = self.find_entry(handle).ok_or(ResultCode::NotFound)?;
         self.finish_entry(index, Playback::Stopped);
@@ -476,26 +469,24 @@ impl EffectEngine {
 
     /// Continues after [`Self::pause`]; effect time resumes where it stopped,
     /// and effects started during the pause begin now. Never refused.
-    pub fn continue_playback(&mut self, now: Micros) -> Result<(), ResultCode> {
+    pub fn continue_playback(&mut self, now: Micros) {
         let Some(paused_at) = self.paused_at.take() else {
-            return Ok(());
+            return;
         };
 
         self.time_offset = self
             .time_offset
             .wrapping_add(now.as_micros().wrapping_sub(paused_at));
         self.sync_all_conditions();
-        Ok(())
     }
 
     /// Enables or disables the actuators, stopping or restarting firmware
     /// conditions accordingly. Never refused.
-    pub fn set_actuators_enabled(&mut self, enabled: bool) -> Result<(), ResultCode> {
+    pub fn set_actuators_enabled(&mut self, enabled: bool) {
         if self.actuators_enabled != enabled {
             self.actuators_enabled = enabled;
             self.sync_all_conditions();
         }
-        Ok(())
     }
 
     /// Sets the game's device gain (`0..=10_000`, else `InvalidArgument`) and
@@ -927,7 +918,7 @@ impl crate::api::Mixer for EffectEngine {
         EffectEngine::take_stop_all_barrier(self)
     }
 
-    fn stop_all(&mut self, _now: Micros) {
+    fn stop_all(&mut self) {
         EffectEngine::stop_all(self);
     }
 

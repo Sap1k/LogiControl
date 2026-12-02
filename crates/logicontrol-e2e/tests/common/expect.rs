@@ -298,9 +298,9 @@ impl Mirror {
 
     pub fn with_settings(now: Micros, settings: RuntimeSettings) -> Self {
         let mut coordinator = Coordinator::default();
-        coordinator.set_device_ready(now, true);
+        coordinator.set_device_ready(true);
         coordinator
-            .set_runtime_settings(now, settings)
+            .set_runtime_settings(settings)
             .expect("valid settings");
         let session = coordinator.open_session(now, None).expect("session");
         Self {

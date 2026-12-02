@@ -336,15 +336,12 @@ mod tests {
     fn neutral_position_releases_both_ends() {
         let mut coordinator = Coordinator::default();
         coordinator
-            .set_runtime_settings(
-                Micros(0),
-                logicontrol_protocol::RuntimeSettings {
-                    range_degrees: 540,
-                    ..logicontrol_protocol::RuntimeSettings::DEFAULT
-                },
-            )
+            .set_runtime_settings(logicontrol_protocol::RuntimeSettings {
+                range_degrees: 540,
+                ..logicontrol_protocol::RuntimeSettings::DEFAULT
+            })
             .unwrap();
-        coordinator.set_range_lock_enabled(Micros(0), true);
+        coordinator.set_range_lock_enabled(true);
         for (raw, state) in [
             (0, RangeLockState::LowEndEngaged),
             (

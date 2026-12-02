@@ -16,7 +16,7 @@ use logicontrol_protocol::{
 
 fn ready() -> Coordinator {
     let mut coordinator = Coordinator::default();
-    coordinator.set_device_ready(us(0), true);
+    coordinator.set_device_ready(true);
     coordinator
 }
 
@@ -120,7 +120,7 @@ fn emergency_stop_inhibits_output_stops_everything_and_refuses_until_reset() {
     let _ = drain_changes(&mut coordinator);
     let _ = events(&mut coordinator);
 
-    coordinator.emergency_stop(us(1));
+    coordinator.emergency_stop();
     assert!(coordinator.is_output_inhibited());
     assert!(coordinator.take_stop_all_barrier());
     let changes = drain_changes(&mut coordinator);
@@ -157,7 +157,7 @@ fn emergency_stop_inhibits_output_stops_everything_and_refuses_until_reset() {
         ]
     );
 
-    coordinator.reset_emergency_stop(us(3));
+    coordinator.reset_emergency_stop();
     assert!(!coordinator.is_output_inhibited());
     assert_eq!(
         coordinator.render(us(3)).software_force,
@@ -209,7 +209,7 @@ fn force_test_is_refused_with_provider_open_latched_or_without_device() {
     );
 
     let mut latched = ready();
-    latched.emergency_stop(us(0));
+    latched.emergency_stop();
     assert_eq!(
         latched.set_force_test(us(0), control, ForceTestDirection::Right),
         Err(ResultCode::EmergencyStopLatched)
@@ -229,16 +229,16 @@ fn force_test_ends_with_barrier_on_every_end_condition() {
         ("open session", |c| {
             c.open_session(us(10), None).unwrap();
         }),
-        ("emergency stop", |c| c.emergency_stop(us(10))),
-        ("device removed", |c| c.device_removed(us(10))),
-        ("device not ready", |c| c.set_device_ready(us(10), false)),
+        ("emergency stop", |c| c.emergency_stop()),
+        ("device removed", |c| c.device_removed()),
+        ("device not ready", |c| c.set_device_ready(false)),
         ("lease expiry", |c| {
             let _ = c.render(us(350_001));
         }),
         ("control session gone", |c| {
-            c.release_control_session(us(10), SessionId::new(7).unwrap())
+            c.release_control_session(SessionId::new(7).unwrap())
         }),
-        ("runtime stop all", |c| Mixer::stop_all(c, us(10))),
+        ("runtime stop all", |c| Mixer::stop_all(c)),
     ];
     for (name, end) in enders {
         let mut coordinator = ready();
@@ -262,7 +262,7 @@ fn force_test_ends_with_barrier_on_every_end_condition() {
     coordinator
         .set_force_test(us(0), control, ForceTestDirection::Left)
         .unwrap();
-    coordinator.release_control_session(us(1), SessionId::new(8).unwrap());
+    coordinator.release_control_session(SessionId::new(8).unwrap());
     assert!(coordinator.is_force_test_active());
     assert!(!coordinator.take_stop_all_barrier());
 }
@@ -389,7 +389,7 @@ fn coordinator_settings_change_is_never_refused() {
         master_gain: 1_234,
         ..RuntimeSettings::DEFAULT
     };
-    assert_eq!(coordinator.set_runtime_settings(us(0), changed), Ok(()));
+    assert_eq!(coordinator.set_runtime_settings(changed), Ok(()));
     assert_eq!(coordinator.runtime_settings(), changed);
     let changes = drain_changes(&mut coordinator);
     assert_eq!(changes.len(), 3);
@@ -399,7 +399,7 @@ fn coordinator_settings_change_is_never_refused() {
             .all(|c| c.change.operation() == FirmwareSlotOperation::Start)
     );
     // Safety paths still work and deliver a Stop for every running slot.
-    coordinator.emergency_stop(us(0));
+    coordinator.emergency_stop();
     let changes = drain_changes(&mut coordinator);
     assert_eq!(changes.len(), 3);
     assert!(

@@ -143,7 +143,7 @@ impl Mixer for ScriptedMixer {
         std::mem::take(&mut self.0.lock().stop_all_pending)
     }
 
-    fn stop_all(&mut self, _now: Micros) {
+    fn stop_all(&mut self) {
         let mut state = self.0.lock();
         state.stop_all_calls += 1;
         state.force = 0;

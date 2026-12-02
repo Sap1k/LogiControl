@@ -140,19 +140,16 @@ fn steady_state_ticks_with_steering_samples_do_not_allocate() {
     let input = core.steering_input();
     let sink: Arc<dyn OutputSink> = pump.clone();
     let protocol = wheel.protocol;
-    command(&mut core, &clock, move |core, now| {
+    command(&mut core, &clock, move |core, _| {
         core.attach_output(sink, protocol, None).unwrap();
         let mixer = core.mixer_mut();
         mixer
-            .set_runtime_settings(
-                now,
-                logicontrol_protocol::RuntimeSettings {
-                    range_degrees: 540,
-                    ..logicontrol_protocol::RuntimeSettings::DEFAULT
-                },
-            )
+            .set_runtime_settings(logicontrol_protocol::RuntimeSettings {
+                range_degrees: 540,
+                ..logicontrol_protocol::RuntimeSettings::DEFAULT
+            })
             .unwrap();
-        mixer.set_range_lock_enabled(now, true);
+        mixer.set_range_lock_enabled(true);
     });
     let session = Arc::new(std::sync::Mutex::new(None));
     let slot = Arc::clone(&session);

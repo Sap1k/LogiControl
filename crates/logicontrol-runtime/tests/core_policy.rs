@@ -43,9 +43,9 @@ fn set_settings(
     clock: &logicontrol_common::ManualClock,
     value: RuntimeSettings,
 ) {
-    command(core, clock, move |core, now| {
+    command(core, clock, move |core, _| {
         core.mixer_mut()
-            .set_runtime_settings(now, value)
+            .set_runtime_settings(value)
             .expect("settings");
     });
 }
@@ -197,8 +197,8 @@ fn emergency_stop_disables_idle_autocenter_until_manual_reset() {
     });
     sink.take();
 
-    command(&mut core, &clock, |core, now| {
-        core.mixer_mut().emergency_stop(now)
+    command(&mut core, &clock, |core, _| {
+        core.mixer_mut().emergency_stop()
     });
     assert_eq!(
         sink.take(),
@@ -218,8 +218,8 @@ fn emergency_stop_disables_idle_autocenter_until_manual_reset() {
     command(&mut core, &clock, |_, _| {});
     assert_eq!(sink.take(), vec![Force(0)]);
 
-    command(&mut core, &clock, |core, now| {
-        core.mixer_mut().reset_emergency_stop(now)
+    command(&mut core, &clock, |core, _| {
+        core.mixer_mut().reset_emergency_stop()
     });
     assert_eq!(
         sink.take(),

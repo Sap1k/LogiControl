@@ -299,8 +299,8 @@ impl RuntimeLink {
 impl OutputLink for RuntimeLink {
     fn apply_settings(&self, settings: &RuntimeSettings) -> Result<(), LinkError> {
         let settings = *settings;
-        match self.runtime.call(self.call_timeout, move |c, now| {
-            c.set_runtime_settings(now, settings)
+        match self.runtime.call(self.call_timeout, move |c, _| {
+            c.set_runtime_settings(settings)
         }) {
             Ok(Ok(())) => Ok(()),
             Ok(Err(code)) => Err(LinkError::Unavailable(format!("settings refused: {code}"))),
@@ -403,7 +403,7 @@ impl OutputLink for RuntimeLink {
         if request.reset_effects {
             let _ = self
                 .runtime
-                .call(self.cleanup_timeout, |c, now| c.device_removed(now));
+                .call(self.cleanup_timeout, |c, _| c.device_removed());
         }
         let settings = self
             .runtime
@@ -439,9 +439,10 @@ impl OutputLink for RuntimeLink {
     }
 
     fn device_ready_changed(&self, ready: bool) {
-        if let Err(error) = self.runtime.call(self.call_timeout, move |c, now| {
-            c.set_device_ready(now, ready)
-        }) {
+        if let Err(error) = self
+            .runtime
+            .call(self.call_timeout, move |c, _| c.set_device_ready(ready))
+        {
             self.log(
                 Severity::Warning,
                 format!("the runtime did not take the wheel readiness ({ready}): {error}"),

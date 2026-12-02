@@ -534,8 +534,8 @@ pub fn start(config: HostConfig) -> Result<HostHandle, StartError> {
     .map_err(StartError::Runtime)?;
     let runtime = Arc::new(RuntimeAccess::new(runtime));
     let started = if soft_stop_enabled {
-        runtime.call(options.cleanup_timeout, |c, now| {
-            c.set_range_lock_enabled(now, true)
+        runtime.call(options.cleanup_timeout, |c, _| {
+            c.set_range_lock_enabled(true)
         })
     } else {
         runtime.refresh(options.cleanup_timeout)

@@ -178,7 +178,6 @@ pub struct Coordinator {
     device_ready: bool,
     force_test: Option<ForceTest>,
     events: VecDeque<CoordinatorEvent>,
-    dropped_events: u64,
     policy: Box<dyn SettingsPolicy>,
 }
 
@@ -221,7 +220,7 @@ impl Coordinator {
     /// while it moves; a lock without fresh samples is in an unknown state).
     pub const RANGE_LOCK_STALE_AFTER: Micros = Micros::from_millis(100);
     /// Pending events kept for [`Mixer::drain_events`]; older ones are dropped
-    /// (and counted) when the host does not drain.
+    /// when the host does not drain.
     pub const EVENT_QUEUE_CAPACITY: usize = 256;
 
     /// Creates a coordinator with default runtime settings, no sessions, no
@@ -241,7 +240,6 @@ impl Coordinator {
             device_ready: false,
             force_test: None,
             events: VecDeque::with_capacity(Self::EVENT_QUEUE_CAPACITY),
-            dropped_events: 0,
             policy,
         }
     }
@@ -264,11 +262,6 @@ impl Coordinator {
         self.emergency_stop_latched
     }
 
-    /// Last value given to [`Self::set_device_ready`] (false after [`Self::device_removed`]).
-    pub fn is_device_ready(&self) -> bool {
-        self.device_ready
-    }
-
     /// True while the force test is running (until stop, lease expiry or a safety transition).
     pub fn is_force_test_active(&self) -> bool {
         self.force_test.is_some()
@@ -277,11 +270,6 @@ impl Coordinator {
     /// Open provider sessions (see [`GlobalStatus::session_count`]).
     pub fn session_count(&self) -> u32 {
         self.sessions.iter().flatten().count() as u32
-    }
-
-    /// Events dropped because the host did not drain them in time.
-    pub fn dropped_event_count(&self) -> u64 {
-        self.dropped_events
     }
 
     /// Broker-wide status for the control plane.
@@ -591,9 +579,9 @@ impl Coordinator {
         let engine = &mut self.session_mut(slot).engine;
         match command {
             ProviderDeviceCommand::Pause => engine.pause(now),
-            ProviderDeviceCommand::Continue => engine.continue_playback(now)?,
-            ProviderDeviceCommand::ActuatorsOn => engine.set_actuators_enabled(true)?,
-            ProviderDeviceCommand::ActuatorsOff => engine.set_actuators_enabled(false)?,
+            ProviderDeviceCommand::Continue => engine.continue_playback(now),
+            ProviderDeviceCommand::ActuatorsOn => engine.set_actuators_enabled(true),
+            ProviderDeviceCommand::ActuatorsOff => engine.set_actuators_enabled(false),
             ProviderDeviceCommand::StopAll | ProviderDeviceCommand::Reset => {
                 if command == ProviderDeviceCommand::StopAll {
                     engine.stop_all();
@@ -638,12 +626,7 @@ impl Coordinator {
     /// (SetRuntimeSettings). Checks only the protocol-wide bounds; the service
     /// checks wheel-specific support first. A range of 900 degrees or more
     /// clears the range lock. Error: `InvalidArgument`.
-    pub fn set_runtime_settings(
-        &mut self,
-        now: Micros,
-        settings: RuntimeSettings,
-    ) -> Result<(), ResultCode> {
-        let _ = now;
+    pub fn set_runtime_settings(&mut self, settings: RuntimeSettings) -> Result<(), ResultCode> {
         validate_runtime_settings(&settings).map_err(|_| ResultCode::InvalidArgument)?;
         self.apply_settings(settings);
         Ok(())
@@ -705,8 +688,7 @@ impl Coordinator {
     /// when no position has been observed for more than
     /// [`Self::RANGE_LOCK_STALE_AFTER`] (checked on render). A
     /// `boundary_force` of zero engages the lock without producing force.
-    pub fn set_range_lock_enabled(&mut self, now: Micros, enabled: bool) {
-        let _ = now;
+    pub fn set_range_lock_enabled(&mut self, enabled: bool) {
         self.range_lock.enabled = enabled;
         if !enabled {
             self.range_lock.release();
@@ -725,15 +707,13 @@ impl Coordinator {
 
     /// The steering position is no longer known (device detached, input
     /// reader stopped): releases the range lock immediately.
-    pub fn clear_steering_position(&mut self, now: Micros) {
-        let _ = now;
+    pub fn clear_steering_position(&mut self) {
         self.range_lock.release();
     }
 
     /// Tells the coordinator whether a ready wheel is attached. Starts false.
     /// Becoming not ready ends a running force test (StopAll barrier).
-    pub fn set_device_ready(&mut self, now: Micros, ready: bool) {
-        let _ = now;
+    pub fn set_device_ready(&mut self, ready: bool) {
         self.device_ready = ready;
         if !ready {
             self.end_force_test(true);
@@ -802,8 +782,7 @@ impl Coordinator {
     }
 
     /// A control connection went away: ends its force test (StopAll barrier).
-    pub fn release_control_session(&mut self, now: Micros, control_session: SessionId) {
-        let _ = now;
+    pub fn release_control_session(&mut self, control_session: SessionId) {
         if self
             .force_test
             .is_some_and(|test| test.owner == control_session)
@@ -817,8 +796,7 @@ impl Coordinator {
     /// StopAll barrier is requested and ownership is released. Provider
     /// `open_session` and `start_effect` are refused until
     /// [`Self::reset_emergency_stop`].
-    pub fn emergency_stop(&mut self, now: Micros) {
-        let _ = now;
+    pub fn emergency_stop(&mut self) {
         let was_latched = self.emergency_stop_latched;
         self.emergency_stop_latched = true;
         self.stop_owner();
@@ -829,8 +807,7 @@ impl Coordinator {
     }
 
     /// Clears the Emergency Stop latch. Restarts nothing.
-    pub fn reset_emergency_stop(&mut self, now: Micros) {
-        let _ = now;
+    pub fn reset_emergency_stop(&mut self) {
         if self.emergency_stop_latched {
             self.emergency_stop_latched = false;
             self.push_event(CoordinatorEvent::EmergencyStopChanged { latched: false });
@@ -840,8 +817,7 @@ impl Coordinator {
     /// The wheel went away: ends the force test, resets every session's effects
     /// (all handles become stale), releases ownership, clears the range lock,
     /// marks the device not ready and requests a StopAll barrier. Sessions stay open.
-    pub fn device_removed(&mut self, now: Micros) {
-        let _ = now;
+    pub fn device_removed(&mut self) {
         self.end_force_test(true);
         self.stop_all_barrier_pending = true;
         for session in self.sessions.iter_mut().flatten() {
@@ -1066,7 +1042,6 @@ impl Coordinator {
     fn push_event(&mut self, event: CoordinatorEvent) {
         if self.events.len() >= Self::EVENT_QUEUE_CAPACITY {
             self.events.pop_front();
-            self.dropped_events = self.dropped_events.saturating_add(1);
         }
         self.events.push_back(event);
     }
@@ -1116,8 +1091,7 @@ impl Mixer for Coordinator {
     /// Ends the force test, stops the owner's effects, requests a StopAll
     /// barrier and releases ownership (shutdown, output fault, internal
     /// failure). Non-owners never have active effects.
-    fn stop_all(&mut self, now: Micros) {
-        let _ = now;
+    fn stop_all(&mut self) {
         self.stop_owner();
     }
 

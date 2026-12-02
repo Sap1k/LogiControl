@@ -611,9 +611,7 @@ fn session_loss_and_device_removal_publish_stop_all() {
         .unwrap();
     pump.flush(LONG).unwrap();
     let before = wheel.writes().len();
-    runtime
-        .invoke(|c, now| c.device_removed(now), LONG)
-        .unwrap();
+    runtime.invoke(|c, _| c.device_removed(), LONG).unwrap();
     pump.flush(LONG).unwrap();
     assert_eq!(wheel.writes()[before][0], 0xF3);
     runtime.shutdown();

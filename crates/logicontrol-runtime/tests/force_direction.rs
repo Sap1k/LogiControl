@@ -53,7 +53,7 @@ fn force_test_left_is_above_centre_and_right_below() {
         runtime
             .invoke(
                 move |c, now| {
-                    c.set_device_ready(now, true);
+                    c.set_device_ready(true);
                     c.set_force_test(now, SessionId::new(7).unwrap(), direction)
                 },
                 LONG,
@@ -121,16 +121,13 @@ fn the_soft_stop_pushes_back_towards_centre_and_releases_to_0x80() {
         let pump = wheel.pump();
         let mut coordinator = Coordinator::default();
         coordinator
-            .set_runtime_settings(
-                Micros::ZERO,
-                RuntimeSettings {
-                    range_degrees: 540,
-                    boundary_force: 3_000,
-                    ..RuntimeSettings::DEFAULT
-                },
-            )
+            .set_runtime_settings(RuntimeSettings {
+                range_degrees: 540,
+                boundary_force: 3_000,
+                ..RuntimeSettings::DEFAULT
+            })
             .unwrap();
-        coordinator.set_range_lock_enabled(Micros::ZERO, true);
+        coordinator.set_range_lock_enabled(true);
         let (runtime, timer) = start_manual(coordinator);
         let sink: Arc<dyn OutputSink> = pump.clone();
         runtime.attach_output(sink, wheel.protocol, LONG).unwrap();

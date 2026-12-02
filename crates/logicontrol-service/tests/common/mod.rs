@@ -318,7 +318,7 @@ pub fn is_stop_all(report: &[u8]) -> bool {
 pub fn expected_constant_start(magnitude: i32) -> Vec<u8> {
     let mut coordinator = Coordinator::default();
     let now = Micros(0);
-    coordinator.set_device_ready(now, true);
+    coordinator.set_device_ready(true);
     let session = coordinator.open_session(now, None).unwrap();
     let handle = coordinator
         .upsert_effect(

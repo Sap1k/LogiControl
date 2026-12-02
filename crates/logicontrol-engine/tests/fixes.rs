@@ -67,8 +67,8 @@ fn fix_01_failed_claim_leaves_runtime_settings_exactly_as_they_were() {
         boundary_force: 2_000,
         ..RuntimeSettings::DEFAULT
     };
-    coordinator.set_runtime_settings(us(0), before).unwrap();
-    coordinator.set_range_lock_enabled(us(0), true);
+    coordinator.set_runtime_settings(before).unwrap();
+    coordinator.set_range_lock_enabled(true);
     coordinator.observe_steering_position(us(0), 0).unwrap();
     assert_eq!(
         coordinator.range_lock_state(),
@@ -180,7 +180,7 @@ fn fix_02_every_session_scoped_call_renews_the_lease() {
 #[test]
 fn fix_03_closed_owner_is_gone_at_once_but_its_stops_are_delivered() {
     let mut coordinator = Coordinator::default();
-    coordinator.set_device_ready(us(0), true);
+    coordinator.set_device_ready(true);
     let session = coordinator.open_session(us(0), None).unwrap();
     let handle = upsert(&mut coordinator, session, &spring());
     coordinator
@@ -279,16 +279,13 @@ fn fix_04_non_owner_stop_all_and_reset_touch_only_its_own_effects() {
 fn locked_owner() -> (Coordinator, SessionId) {
     let mut coordinator = Coordinator::default();
     coordinator
-        .set_runtime_settings(
-            us(0),
-            RuntimeSettings {
-                range_degrees: 540,
-                boundary_force: 3_000,
-                ..RuntimeSettings::DEFAULT
-            },
-        )
+        .set_runtime_settings(RuntimeSettings {
+            range_degrees: 540,
+            boundary_force: 3_000,
+            ..RuntimeSettings::DEFAULT
+        })
         .unwrap();
-    coordinator.set_range_lock_enabled(us(0), true);
+    coordinator.set_range_lock_enabled(true);
     let session = coordinator.open_session(us(0), None).unwrap();
     let handle = download_constant(&mut coordinator, session);
     coordinator
@@ -348,7 +345,7 @@ fn fix_05_engine_uses_the_same_rule() {
     engine.pause(us(0));
     // The high (right) end pushes left, back towards centre: negative.
     assert_eq!(engine.render(us(0)).software_force, -2_500);
-    engine.set_actuators_enabled(false).unwrap();
+    engine.set_actuators_enabled(false);
     assert_eq!(engine.render(us(0)).software_force, 0);
 }
 
@@ -384,7 +381,7 @@ fn fix_06_start_during_pause_takes_effect_on_continue() {
 
     // The effects' clocks start at the continue, like already-playing
     // effects resume where they stopped.
-    engine.continue_playback(us(5_000)).unwrap();
+    engine.continue_playback(us(5_000));
     let started = engine.pop_condition_change().unwrap();
     assert_eq!(
         (started.change.operation(), started.handle),
@@ -411,7 +408,7 @@ fn fix_06_start_delay_of_an_effect_started_during_pause_counts_from_continue() {
     let handle = download(&mut engine, delayed);
     engine.pause(us(0));
     engine.start(us(500), handle, 1, false, true).unwrap();
-    engine.continue_playback(us(10_000)).unwrap();
+    engine.continue_playback(us(10_000));
     assert_eq!(engine.render(us(10_999)).software_force, 0);
     assert_eq!(engine.state(handle), Some(EffectPlaybackState::Delayed));
     assert_eq!(engine.render(us(11_000)).software_force, 4_000);
@@ -507,7 +504,7 @@ fn fix_08_kind_change_is_rejected_and_the_effect_keeps_playing() {
 #[test]
 fn fix_09_failed_open_has_no_side_effects() {
     let mut coordinator = Coordinator::default();
-    coordinator.set_device_ready(us(0), true);
+    coordinator.set_device_ready(true);
     for _ in 0..Coordinator::MAXIMUM_SESSIONS {
         coordinator.open_session(us(0), None).unwrap();
     }
@@ -534,16 +531,13 @@ fn fix_09_failed_open_has_no_side_effects() {
 fn fix_10_engaged_range_lock_keeps_the_mixer_active_without_an_owner() {
     let mut coordinator = Coordinator::default();
     coordinator
-        .set_runtime_settings(
-            us(0),
-            RuntimeSettings {
-                range_degrees: 540,
-                boundary_force: 3_000,
-                ..RuntimeSettings::DEFAULT
-            },
-        )
+        .set_runtime_settings(RuntimeSettings {
+            range_degrees: 540,
+            boundary_force: 3_000,
+            ..RuntimeSettings::DEFAULT
+        })
         .unwrap();
-    coordinator.set_range_lock_enabled(us(0), true);
+    coordinator.set_range_lock_enabled(true);
     assert!(!coordinator.has_active_effects());
     coordinator.observe_steering_position(us(0), 0).unwrap();
     assert!(coordinator.has_active_effects());
@@ -553,14 +547,11 @@ fn fix_10_engaged_range_lock_keeps_the_mixer_active_without_an_owner() {
 
     // A zero boundary force produces nothing, so nothing needs rendering.
     coordinator
-        .set_runtime_settings(
-            us(0),
-            RuntimeSettings {
-                range_degrees: 540,
-                boundary_force: 0,
-                ..RuntimeSettings::DEFAULT
-            },
-        )
+        .set_runtime_settings(RuntimeSettings {
+            range_degrees: 540,
+            boundary_force: 0,
+            ..RuntimeSettings::DEFAULT
+        })
         .unwrap();
     assert!(!coordinator.has_active_effects());
 }
@@ -602,10 +593,10 @@ fn fix_12_condition_changes_coalesce_per_slot_and_keep_stop_before_start() {
     assert_eq!(kinds(&mut engine), vec![(Stop, 0, first)]);
 
     // Pause/continue round trip keeps Stop before Start.
-    engine.continue_playback(us(0)).unwrap();
+    engine.continue_playback(us(0));
     let _ = kinds(&mut engine);
     engine.pause(us(1));
-    engine.continue_playback(us(2)).unwrap();
+    engine.continue_playback(us(2));
     assert_eq!(
         kinds(&mut engine),
         vec![(Stop, 0, first), (Start, 0, first)]
