@@ -13,10 +13,18 @@ publish.workspace = true
 # The DirectInput provider DLL depends on this crate with default features only,
 # so serde and friends stay behind `control`.
 default = []
-control = ["dep:serde", "dep:serde_json", "dep:time", "uuid/serde", "logicontrol-common/serde"]
+control = [
+    "dep:logicontrol-common",
+    "dep:serde",
+    "dep:serde_json",
+    "dep:time",
+    "uuid/serde",
+    "logicontrol-common/serde",
+]
 
 [dependencies]
-logicontrol-common = { workspace = true }
+# Only the control records (feature `control`) use the shared IDs.
+logicontrol-common = { workspace = true, optional = true }
 uuid = { workspace = true }
 num_enum = { workspace = true }
 bitflags = { workspace = true }
