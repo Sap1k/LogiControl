@@ -59,9 +59,10 @@ impl Exit {
         match error {
             StartError::AlreadyRunning => Self::AlreadyRunning,
             StartError::DataDirectory(_) | StartError::Store(_) => Self::DataDirectory,
-            StartError::Pipe(_) | StartError::Runtime(_) | StartError::Thread(_) => {
-                Self::StartFailure
-            }
+            StartError::PipeName(_)
+            | StartError::Pipe(_)
+            | StartError::Runtime(_)
+            | StartError::Thread(_) => Self::StartFailure,
         }
     }
 
@@ -124,7 +125,7 @@ mod tests {
             Exit::DataDirectory
         );
         assert_eq!(
-            Exit::from_start_error(&StartError::Pipe("x".into())),
+            Exit::from_start_error(&StartError::Pipe(std::io::Error::other("x"))),
             Exit::StartFailure
         );
         assert_eq!(

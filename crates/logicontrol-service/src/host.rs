@@ -18,6 +18,10 @@
 //!    its first scan may attach a wheel right away.
 //! 7. Start the two accept threads. Clients can connect from here on.
 //!
+//! A failure stops what was already started: in steps 4 to 6 a guard shuts
+//! the runtime down and joins the event thread; in step 7 the host exists,
+//! and dropping its handle runs the ordered shutdown.
+//!
 //! # Shutdown order ([`HostHandle::shutdown`])
 //!
 //! 1. Stop accepting (both accept threads joined, listeners closed).
@@ -52,7 +56,7 @@ use logicontrol_common::{CancelToken, DiagnosticSink, Severity, Worker};
 use logicontrol_common::{ignore_poison, lock};
 use logicontrol_devices::{DeviceManagerConfig, DeviceManagerHandle, DeviceSnapshot, HidBackend};
 use logicontrol_engine::{Coordinator, GlobalStatus};
-use logicontrol_ipc::{AcceptError, BindError, InstanceName, Listener, PipeName};
+use logicontrol_ipc::{AcceptError, BindError, InstanceName, Listener, NameError, PipeName};
 use logicontrol_protocol::control::DiagnosticEntry;
 use logicontrol_protocol::ipc::Role;
 use logicontrol_runtime::{RuntimeError, RuntimeOptions, RuntimeTelemetry};
@@ -68,39 +72,31 @@ use std::sync::{Arc, Condvar, Mutex, Weak};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-/// Why [`start`] failed.
-#[derive(Debug)]
+/// Why [`start`] failed. `Display` is the line the broker prints.
+#[derive(Debug, thiserror::Error)]
 pub enum StartError {
     /// Another broker owns one of the pipes (the broker exits with code 3).
+    #[error("another LogiControl broker is already running")]
     AlreadyRunning,
-    /// A pipe could not be named or created.
-    Pipe(String),
+    /// A pipe name could not be formed for the current user.
+    #[error("the broker pipes could not be created: {0}")]
+    PipeName(NameError),
+    /// A pipe could not be created.
+    #[error("the broker pipes could not be created: {0}")]
+    Pipe(std::io::Error),
     /// The data or log directory could not be created.
+    #[error("the data directory could not be created: {0}")]
     DataDirectory(std::io::Error),
     /// The profile store could not be opened without risking data.
+    #[error("the profile store could not be opened: {0}")]
     Store(StoreError),
     /// The effect runtime could not start.
+    #[error("the effect runtime could not start: {0}")]
     Runtime(RuntimeError),
     /// A thread could not be spawned.
+    #[error("a broker thread could not start: {0}")]
     Thread(std::io::Error),
 }
-
-impl fmt::Display for StartError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::AlreadyRunning => f.write_str("another LogiControl broker is already running"),
-            Self::Pipe(detail) => write!(f, "the broker pipes could not be created: {detail}"),
-            Self::DataDirectory(error) => {
-                write!(f, "the data directory could not be created: {error}")
-            }
-            Self::Store(error) => write!(f, "the profile store could not be opened: {error}"),
-            Self::Runtime(error) => write!(f, "the effect runtime could not start: {error}"),
-            Self::Thread(error) => write!(f, "a broker thread could not start: {error}"),
-        }
-    }
-}
-
-impl std::error::Error for StartError {}
 
 /// Why the host is shutting down.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -434,7 +430,7 @@ impl Drop for HostHandle {
 fn bind(name: &PipeName) -> Result<Listener, StartError> {
     Listener::bind_first(name).map_err(|error| match error {
         BindError::AlreadyRunning => StartError::AlreadyRunning,
-        BindError::Io(error) => StartError::Pipe(error.to_string()),
+        BindError::Io(error) => StartError::Pipe(error),
     })
 }
 
@@ -462,7 +458,37 @@ fn accept_loop(service: Arc<Service>, mut listener: Listener, role: Role, token:
     }
 }
 
-/// Builds and starts the broker (see the module docs for the order).
+/// What [`start`] has started before the host exists. If `start` returns
+/// early, dropping it undoes those parts in the order of the ordered
+/// shutdown: the runtime is shut down (its final StopAll), then the event
+/// thread is joined. [`Started::into_event_worker`] disarms it on success.
+#[derive(Default)]
+struct Started {
+    runtime: Option<Arc<RuntimeAccess>>,
+    event_worker: Option<Worker>,
+}
+
+impl Started {
+    /// Disarms the guard, handing the event thread to the host.
+    fn into_event_worker(mut self) -> Option<Worker> {
+        self.runtime = None;
+        self.event_worker.take()
+    }
+}
+
+impl Drop for Started {
+    fn drop(&mut self) {
+        if let Some(runtime) = self.runtime.take() {
+            runtime.handle().shutdown();
+        }
+        if let Some(worker) = self.event_worker.take() {
+            join_worker(worker);
+        }
+    }
+}
+
+/// Builds and starts the broker (see the module docs for the order). On an
+/// error, everything started so far has been stopped again.
 pub fn start(config: HostConfig) -> Result<HostHandle, StartError> {
     let HostConfig {
         hid,
@@ -483,9 +509,9 @@ pub fn start(config: HostConfig) -> Result<HostHandle, StartError> {
 
     // 1. Single-instance guard: both pipes before anything else.
     let provider_pipe = PipeName::for_current_user(Role::Provider, instance.as_ref())
-        .map_err(|e| StartError::Pipe(e.to_string()))?;
+        .map_err(StartError::PipeName)?;
     let control_pipe = PipeName::for_current_user(Role::Control, instance.as_ref())
-        .map_err(|e| StartError::Pipe(e.to_string()))?;
+        .map_err(StartError::PipeName)?;
     let provider_listener = bind(&provider_pipe)?;
     let control_listener = bind(&control_pipe)?;
 
@@ -512,6 +538,7 @@ pub fn start(config: HostConfig) -> Result<HostHandle, StartError> {
     );
 
     // 4. Runtime.
+    let mut started = Started::default();
     let devices_view = Arc::new(DeviceView::default());
     let coordinator = Coordinator::new(Box::new(StorePolicy::new(
         Arc::clone(&store),
@@ -532,17 +559,15 @@ pub fn start(config: HostConfig) -> Result<HostHandle, StartError> {
     }
     .map_err(StartError::Runtime)?;
     let runtime = Arc::new(RuntimeAccess::new(runtime));
-    let started = if soft_stop_enabled {
+    started.runtime = Some(Arc::clone(&runtime));
+    if soft_stop_enabled {
         runtime.call(options.cleanup_timeout, |c, _| {
             c.set_range_lock_enabled(true)
         })
     } else {
         runtime.refresh(options.cleanup_timeout)
-    };
-    if let Err(error) = started {
-        runtime.handle().shutdown();
-        return Err(StartError::Runtime(error));
     }
+    .map_err(StartError::Runtime)?;
 
     let counters = Arc::new(ThreadCounters::default());
     let steering = match soft_stop {
@@ -609,20 +634,15 @@ pub fn start(config: HostConfig) -> Result<HostHandle, StartError> {
     });
 
     // 5. Event thread.
-    let event_worker = {
-        let service = Arc::clone(&service);
-        let events = runtime.handle().events();
-        counters.spawn_worker(ThreadKind::Event, "logicontrol-events", move |stop| {
-            events::run(service, events, internal_receiver, stop)
-        })
-    };
-    let event_worker = match event_worker {
-        Ok(worker) => worker,
-        Err(error) => {
-            runtime.handle().shutdown();
-            return Err(StartError::Thread(error));
-        }
-    };
+    let events = runtime.handle().events();
+    let event_service = Arc::clone(&service);
+    started.event_worker = Some(
+        counters
+            .spawn_worker(ThreadKind::Event, "logicontrol-events", move |stop| {
+                events::run(event_service, events, internal_receiver, stop)
+            })
+            .map_err(StartError::Thread)?,
+    );
 
     // 6. Device manager.
     let devices = DeviceManagerHandle::spawn(DeviceManagerConfig {
@@ -640,24 +660,18 @@ pub fn start(config: HostConfig) -> Result<HostHandle, StartError> {
         )),
         diagnostics: sink,
         clock,
-    });
-    let devices = match devices {
-        Ok(devices) => devices,
-        Err(error) => {
-            runtime.handle().shutdown();
-            join_worker(event_worker);
-            return Err(StartError::Thread(error));
-        }
-    };
+    })
+    .map_err(StartError::Thread)?;
     devices_view.set(devices.clone());
 
+    // From here on, dropping the handle runs the ordered shutdown.
     let inner = Arc::new(HostInner {
         service: Arc::clone(&service),
         devices,
         provider_pipe,
         control_pipe,
         accept_workers: Mutex::new(Vec::new()),
-        event_worker: Mutex::new(Some(event_worker)),
+        event_worker: Mutex::new(started.into_event_worker()),
         shutdown: Mutex::new(ShutdownState::Running),
         shutdown_changed: Condvar::new(),
     });
@@ -676,13 +690,12 @@ pub fn start(config: HostConfig) -> Result<HostHandle, StartError> {
     ] {
         let service = Arc::clone(&service);
         let name = format!("logicontrol-accept-{}", role.pipe_suffix());
-        match counters.spawn_worker(ThreadKind::Accept, &name, move |token| {
-            accept_loop(service, listener, role, token)
-        }) {
-            Ok(worker) => lock(&handle.inner.accept_workers).push(worker),
-            // Dropping the handle shuts everything started so far down.
-            Err(error) => return Err(StartError::Thread(error)),
-        }
+        let worker = counters
+            .spawn_worker(ThreadKind::Accept, &name, move |token| {
+                accept_loop(service, listener, role, token)
+            })
+            .map_err(StartError::Thread)?;
+        lock(&handle.inner.accept_workers).push(worker);
     }
     service.log(
         Severity::Info,
