@@ -2,9 +2,9 @@
 
 //! IPC v2 constants, opcodes, result codes and error kinds.
 //!
-//! The normative description is `docs/ipc-v2.md`. This module holds only the
-//! frozen numeric contract; frame, handshake and message codecs live in
-//! submodules added next to it.
+//! The normative description is `docs/ipc-v2.md`. This module holds the
+//! numeric values (append-only: never renumber); the frame, Hello,
+//! error-body and provider-message codecs are its submodules.
 
 pub mod error_body;
 pub mod frame;
