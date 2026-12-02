@@ -70,6 +70,7 @@ struct Shared {
     dropped: AtomicU64,
     io_errors: AtomicU64,
     /// Held by the writer around each batch; tests hold it to stall the writer.
+    #[cfg(feature = "testing")]
     io_gate: Mutex<()>,
 }
 
@@ -233,6 +234,7 @@ fn writer_loop(
         file: None,
     };
     while let Ok(first) = receiver.recv() {
+        #[cfg(feature = "testing")]
         let _gate = lock(&shared.io_gate);
         // The file is reopened per batch so external rotation or truncation
         // (and a directory that appears later) is noticed.
@@ -276,6 +278,7 @@ impl DiagnosticBuffer {
             ring: Mutex::new(initial.into()),
             dropped: AtomicU64::new(0),
             io_errors: AtomicU64::new(0),
+            #[cfg(feature = "testing")]
             io_gate: Mutex::new(()),
         });
         let (sender, writer) = match options.log_directory {
@@ -417,8 +420,9 @@ impl DiagnosticBuffer {
         self.shared.io_errors.load(Ordering::Relaxed)
     }
 
-    /// Stalls the writer thread while the guard lives. Test support only.
-    #[doc(hidden)]
+    /// Stalls the writer thread while the guard lives: the writer finishes its
+    /// current batch, then waits before the next one.
+    #[cfg(feature = "testing")]
     pub fn stall_writer_for_tests(&self) -> MutexGuard<'_, ()> {
         lock(&self.shared.io_gate)
     }

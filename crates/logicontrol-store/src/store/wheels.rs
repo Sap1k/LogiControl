@@ -6,7 +6,7 @@ use super::{Commit, ProfileStore, find_wheel, find_wheel_mut, to_profile_set, wh
 use crate::StoreError;
 use crate::alias::alias_hashes;
 use crate::document::{Document, MAX_ALIAS_HASHES, MAX_WHEELS, WheelRecord};
-use crate::fields::{Name, check_settings, field};
+use crate::fields::{Name, check_settings};
 use logicontrol_common::ConfigurationId;
 use logicontrol_protocol::control::{SetWheelDefaultRequest, WheelProfileSet, WheelTuningSettings};
 use logicontrol_protocol::ipc::ErrorKind;
@@ -186,10 +186,11 @@ impl ProfileStore {
         })
     }
 
-    /// Creates a configuration with a caller-chosen ID if it does not exist
-    /// (used for the synthetic fake-HID wheel).
+    /// Creates a configuration with a caller-chosen ID, revision 0 and no
+    /// aliases if it does not exist, so a test can address a known wheel.
     /// Returns true when it was created (and saved). An existing
     /// configuration is left unchanged.
+    #[cfg(feature = "testing")]
     pub fn ensure_wheel(
         &self,
         wheel: ConfigurationId,
@@ -199,7 +200,7 @@ impl ProfileStore {
         if wheel.0.is_nil() {
             return Err(StoreError::new(
                 ErrorKind::MalformedRequest,
-                Some(field::WHEEL),
+                Some(crate::fields::field::WHEEL),
                 "A wheel configuration identifier is required.",
             ));
         }

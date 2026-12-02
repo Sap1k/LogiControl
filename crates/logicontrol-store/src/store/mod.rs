@@ -182,6 +182,7 @@ impl ProfileStore {
     }
 
     /// The full warning, including its kind and the preserved file names.
+    #[cfg(feature = "testing")]
     pub fn store_warning_detail(&self) -> Option<StoreWarning> {
         self.warning.clone()
     }
