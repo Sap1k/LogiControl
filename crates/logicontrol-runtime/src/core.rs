@@ -254,8 +254,8 @@ impl<M: Mixer> RuntimeCore<M> {
     ///
     /// Before any of that, the newest steering sample published through a
     /// [`SteeringInput`] (if any) is fed to
-    /// [`Mixer::observe_steering_position`] (a pending clear is fed as a
-    /// neutral position, see [`SteeringInput::clear`]). If that makes an idle
+    /// [`Mixer::observe_steering_position`] (a pending clear to
+    /// [`Mixer::clear_steering_position`], see [`SteeringInput::clear`]). If that makes an idle
     /// mixer active (the range lock engaged with a boundary force), a tick is
     /// armed for `now`, so this same step renders and publishes it.
     pub fn step(&mut self, now: Micros) -> StepReport {

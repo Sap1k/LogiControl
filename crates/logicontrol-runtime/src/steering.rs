@@ -6,7 +6,8 @@
 //! A [`SteeringInput`] is a lock-free latest-value mailbox: one atomic word
 //! holds the newest unread sample, a pending clear, or nothing. The runtime
 //! takes it at the start of every [`RuntimeCore::step`](crate::RuntimeCore::step)
-//! and feeds it to [`Mixer::observe_steering_position`]. Only the newest
+//! and feeds it to [`Mixer::observe_steering_position`] (a clear to
+//! [`Mixer::clear_steering_position`]). Only the newest
 //! position matters, so there is no queue and samples published between two
 //! steps overwrite each other.
 //!
@@ -42,7 +43,7 @@
 use logicontrol_common::{Clock, Micros};
 use logicontrol_engine::{
     Coordinator, MAXIMUM_RAW_STEERING_POSITION, Mixer, RANGE_LOCK_ENGAGE_HIGH,
-    RANGE_LOCK_ENGAGE_LOW, RANGE_LOCK_RELEASE_HIGH, RANGE_LOCK_RELEASE_LOW,
+    RANGE_LOCK_ENGAGE_LOW,
 };
 use std::fmt;
 use std::sync::atomic::{AtomicI64, AtomicU32, Ordering};
@@ -53,16 +54,6 @@ use crate::timer::TimerWaker;
 /// Minimum spacing between two wake-ups issued by [`SteeringInput::publish`]
 /// (runtime clock). Equal to the coordinator's range-lock staleness time.
 pub const STEERING_WAKE_INTERVAL: Micros = Coordinator::RANGE_LOCK_STALE_AFTER;
-
-/// The position fed to the mixer when the steering position is cleared: the
-/// middle of the release band, which releases an engaged lock at either end
-/// and can never engage it.
-pub(crate) const NEUTRAL_POSITION: i32 = (RANGE_LOCK_RELEASE_LOW + RANGE_LOCK_RELEASE_HIGH) / 2;
-
-const _: () = assert!(RANGE_LOCK_RELEASE_LOW <= NEUTRAL_POSITION);
-const _: () = assert!(NEUTRAL_POSITION <= RANGE_LOCK_RELEASE_HIGH);
-const _: () = assert!(NEUTRAL_POSITION > RANGE_LOCK_ENGAGE_LOW);
-const _: () = assert!(NEUTRAL_POSITION < RANGE_LOCK_ENGAGE_HIGH);
 
 /// Mailbox word: nothing unread.
 const EMPTY: u32 = 0;
@@ -206,11 +197,9 @@ impl SteeringInput {
 
     /// Declares the position unknown (reader stopped, device detached). The runtime tells the mixer to forget it.
     ///
-    /// [`Mixer`] has no "forget" method, so the runtime delivers the forgetting
-    /// as an observation of a neutral position (the middle of the release band)
-    /// at its next step. Under the coordinator's hysteresis that releases an
-    /// engaged lock at either end and can never engage one, so no boundary
-    /// force is rendered from that step on. The runtime is always woken.
+    /// The runtime calls [`Mixer::clear_steering_position`] at its next step,
+    /// which releases an engaged lock at either end, so no boundary force is
+    /// rendered from that step on. The runtime is always woken.
     ///
     /// Guarantee, for a running runtime: the step that follows this call
     /// (started by the wake-up, normally within microseconds) releases the
@@ -236,7 +225,7 @@ pub(crate) fn deliver<M: Mixer>(mixer: &mut M, now: Micros, pending: Pending) ->
             true
         }
         Pending::Clear => {
-            mixer.observe_steering_position(now, NEUTRAL_POSITION);
+            mixer.clear_steering_position();
             false
         }
     }
@@ -307,11 +296,7 @@ mod tests {
     fn wakes_only_in_engage_zones_and_at_most_once_per_interval() {
         let (mailbox, clock, wakes) = mailbox();
         let input = SteeringInput::new(Arc::clone(&mailbox));
-        for raw in [
-            RANGE_LOCK_ENGAGE_LOW + 1,
-            NEUTRAL_POSITION,
-            RANGE_LOCK_ENGAGE_HIGH - 1,
-        ] {
+        for raw in [RANGE_LOCK_ENGAGE_LOW + 1, 8_192, RANGE_LOCK_ENGAGE_HIGH - 1] {
             input.publish(raw);
         }
         assert_eq!(wakes.load(Ordering::SeqCst), 0);
@@ -333,7 +318,7 @@ mod tests {
     }
 
     #[test]
-    fn neutral_position_releases_both_ends() {
+    fn clear_releases_both_ends() {
         let mut coordinator = Coordinator::default();
         coordinator
             .set_runtime_settings(logicontrol_protocol::RuntimeSettings {
