@@ -175,18 +175,13 @@ impl<M: Mixer> RuntimeCore<M> {
     }
 
     /// Increments whenever an output is attached or removed.
-    pub fn output_generation(&self) -> u64 {
+    pub(crate) fn output_generation(&self) -> u64 {
         self.output_generation
     }
 
     /// When the next tick is due; `None` while the mixer is idle.
     pub fn next_deadline(&self) -> Option<Micros> {
         self.deadline
-    }
-
-    /// Commands waiting for the next [`step`](Self::step).
-    pub fn pending_commands(&self) -> usize {
-        self.commands.len()
     }
 
     /// Events dropped because nobody drained them.
@@ -225,23 +220,6 @@ impl<M: Mixer> RuntimeCore<M> {
             command,
             enqueued_at,
         });
-    }
-
-    /// Queues a closure over the mixer (convenience for [`submit`](Self::submit)).
-    pub fn submit_mixer(
-        &mut self,
-        enqueued_at: Micros,
-        f: impl FnOnce(&mut M, Micros) + Send + 'static,
-    ) where
-        M: 'static,
-    {
-        self.submit(
-            enqueued_at,
-            Box::new(move |core: &mut RuntimeCore<M>, now| {
-                f(&mut core.mixer, now);
-                None
-            }),
-        );
     }
 
     /// Removes and yields every pending host event, oldest first.
@@ -349,7 +327,7 @@ impl<M: Mixer> RuntimeCore<M> {
     /// Internal-failure path. Does not touch the mixer (it may be the reason
     /// for the failure): publishes force 0 and a StopAll barrier to the
     /// attached sink and detaches it.
-    pub fn fail_safe(&mut self) -> Option<DetachedOutput> {
+    pub(crate) fn fail_safe(&mut self) -> Option<DetachedOutput> {
         self.deadline = None;
         self.publish_force(0);
         self.detach_output()

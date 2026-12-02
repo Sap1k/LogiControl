@@ -7,7 +7,7 @@ use crate::sink::{BarrierTicket, FaultWaker, FlushError, OutputId, OutputSink};
 use logicontrol_common::lock;
 use logicontrol_engine::ConditionSlotChange;
 use logicontrol_protocol::LogitechCommand;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -27,7 +27,7 @@ pub struct RecordingSink {
     records: Mutex<Vec<SinkRecord>>,
     faulted: AtomicBool,
     waker: Mutex<Option<FaultWakerDebug>>,
-    tickets: Mutex<u64>,
+    tickets: AtomicU64,
 }
 
 struct FaultWakerDebug(FaultWaker);
@@ -45,7 +45,7 @@ impl RecordingSink {
             records: Mutex::new(Vec::new()),
             faulted: AtomicBool::new(false),
             waker: Mutex::new(None),
-            tickets: Mutex::new(0),
+            tickets: AtomicU64::new(0),
         })
     }
 
@@ -111,9 +111,7 @@ impl OutputSink for RecordingSink {
 
     fn publish_barrier(&self, command: LogitechCommand) -> BarrierTicket {
         lock(&self.records).push(SinkRecord::Barrier(command));
-        let mut tickets = lock(&self.tickets);
-        *tickets += 1;
-        BarrierTicket(*tickets)
+        BarrierTicket(self.tickets.fetch_add(1, Ordering::SeqCst) + 1)
     }
 
     fn wait_for_barrier(

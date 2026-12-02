@@ -29,11 +29,37 @@ pub trait TickTimer: Send {
     fn waker(&self) -> TimerWaker;
 }
 
+/// Whether the runtime thread is blocked in [`ManualTimer::wait`], and for what.
+#[derive(Copy, Clone, Eq, PartialEq, Debug, Default)]
+enum Blocked {
+    /// Not blocked (running, or a wait just returned).
+    #[default]
+    No,
+    /// Blocked until the deadline or a wake.
+    Until(Micros),
+    /// Blocked until a wake (idle, no deadline).
+    UntilWoken,
+}
+
+impl Blocked {
+    fn from_deadline(deadline: Option<Micros>) -> Self {
+        deadline.map_or(Self::UntilWoken, Self::Until)
+    }
+
+    /// `Some(deadline)` while blocked, as [`ManualTimerControl::wait_until_blocked`] reports it.
+    fn deadline(self) -> Option<Option<Micros>> {
+        match self {
+            Self::No => None,
+            Self::Until(deadline) => Some(Some(deadline)),
+            Self::UntilWoken => Some(None),
+        }
+    }
+}
+
 #[derive(Debug, Default)]
 struct ManualState {
     woken: bool,
-    /// `Some(deadline)` while the runtime thread is blocked in `wait`.
-    blocked: Option<Option<Micros>>,
+    blocked: Blocked,
     /// Completed waits (incremented on every return).
     waits: u64,
 }
@@ -82,19 +108,20 @@ impl TickTimer for ManualTimer {
         loop {
             if state.woken {
                 state.woken = false;
-                state.blocked = None;
+                state.blocked = Blocked::No;
                 state.waits += 1;
                 shared.changed.notify_all();
                 return WaitOutcome::Woken;
             }
             if deadline.is_some_and(|deadline| shared.clock.now() >= deadline) {
-                state.blocked = None;
+                state.blocked = Blocked::No;
                 state.waits += 1;
                 shared.changed.notify_all();
                 return WaitOutcome::Elapsed;
             }
-            if state.blocked != Some(deadline) {
-                state.blocked = Some(deadline);
+            let blocked = Blocked::from_deadline(deadline);
+            if state.blocked != blocked {
+                state.blocked = blocked;
                 shared.changed.notify_all();
             }
             state = ignore_poison(shared.changed.wait(state));
@@ -124,9 +151,13 @@ impl ManualTimerControl {
         let (state, _) = ignore_poison(self.shared.changed.wait_timeout_while(
             state,
             timeout,
-            |state| state.blocked.is_none() || state.woken,
+            |state| state.blocked == Blocked::No || state.woken,
         ));
-        if state.woken { None } else { state.blocked }
+        if state.woken {
+            None
+        } else {
+            state.blocked.deadline()
+        }
     }
 
     /// Sets the clock and lets a blocked waiter re-check its deadline.
@@ -159,9 +190,9 @@ impl ManualTimerControl {
         let (state, _) = ignore_poison(self.shared.changed.wait_timeout_while(
             state,
             remaining,
-            |state| state.waits == waits || state.blocked.is_none() || state.woken,
+            |state| state.waits == waits || state.blocked == Blocked::No || state.woken,
         ));
-        (state.waits > waits && state.blocked.is_some()).then_some(deadline)
+        (state.waits > waits && state.blocked != Blocked::No).then_some(deadline)
     }
 }
 
