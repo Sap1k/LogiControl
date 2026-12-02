@@ -21,6 +21,7 @@ use logicontrol_engine::{
     RANGE_LOCK_ENGAGE_LOW, RANGE_LOCK_RELEASE_HIGH, RANGE_LOCK_RELEASE_LOW, RangeLockState,
 };
 use logicontrol_protocol::ipc::ResultCode;
+use logicontrol_protocol::ipc::StartFlags;
 use logicontrol_protocol::{ProviderDeviceCommand, RuntimeSettings};
 
 const BOUNDARY: i32 = 3_000;
@@ -52,7 +53,7 @@ fn with_owner(coordinator: &mut Coordinator) -> SessionId {
     let session = coordinator.open_session(us(0), None).unwrap();
     let handle = download_constant(coordinator, session);
     coordinator
-        .start_effect(us(0), session, handle, 1, false, true)
+        .start_effect(us(0), session, handle, 1, StartFlags::RESTART)
         .unwrap();
     session
 }

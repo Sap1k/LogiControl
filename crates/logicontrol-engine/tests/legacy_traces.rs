@@ -329,11 +329,13 @@ fn play_engine(name: &str, trace: &Value, checker: &mut Checker) {
         let result = &step["result"];
         match s(&step["op"]) {
             "upsert" => {
-                let actual = engine.upsert(
-                    u32v(&args["handle"]),
-                    parse_definition(&args["definition"]),
-                    b(&args["validate_only"]),
-                );
+                let handle = u32v(&args["handle"]);
+                let definition = parse_definition(&args["definition"]);
+                let actual = if b(&args["validate_only"]) {
+                    engine.validate(&definition).map(|()| handle)
+                } else {
+                    engine.upsert(handle, definition)
+                };
                 engine_result(&mut ctx, &actual, result);
                 ctx.eq(
                     "assigned_handle",
@@ -346,8 +348,7 @@ fn play_engine(name: &str, trace: &Value, checker: &mut Checker) {
                     now,
                     u32v(&args["handle"]),
                     u32v(&args["iterations"]),
-                    b(&args["solo"]),
-                    b(&args["restart"]),
+                    start_flags(b(&args["solo"]), b(&args["restart"])),
                 );
                 engine_result(&mut ctx, &actual, result);
             }
@@ -501,14 +502,17 @@ fn play_coordinator(name: &str, trace: &Value, checker: &mut Checker) {
                 let mask_bits = u16::try_from(i(&args["update_mask"]["value"])).expect("mask");
                 let definition = parse_definition(&args["definition"]);
                 let actual = match EffectUpdateMask::from_bits(mask_bits) {
-                    Some(mask) => coordinator.upsert_effect(
-                        now,
-                        session(&args["session_id"]),
-                        u32v(&args["handle"]),
-                        mask,
-                        &definition,
-                        b(&args["validate_only"]),
-                    ),
+                    Some(mask) => {
+                        let session = session(&args["session_id"]);
+                        let handle = u32v(&args["handle"]);
+                        if b(&args["validate_only"]) {
+                            coordinator
+                                .validate_effect(now, session, handle, mask, &definition)
+                                .map(|()| handle)
+                        } else {
+                            coordinator.upsert_effect(now, session, handle, mask, &definition)
+                        }
+                    }
                     // Unknown mask bits: rejected while decoding in the service.
                     None => Err(ResultCode::InvalidArgument),
                 };
@@ -525,8 +529,7 @@ fn play_coordinator(name: &str, trace: &Value, checker: &mut Checker) {
                     session(&args["session_id"]),
                     u32v(&args["handle"]),
                     u32v(&args["iterations"]),
-                    b(&args["solo"]),
-                    b(&args["restart"]),
+                    start_flags(b(&args["solo"]), b(&args["restart"])),
                 );
                 ctx.result(&actual, expected());
             }

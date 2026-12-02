@@ -15,6 +15,7 @@ use logicontrol_common::{Micros, SessionId};
 use logicontrol_engine::{ConditionSlotChange, Coordinator, Mixer};
 use logicontrol_hid::report::format_command;
 use logicontrol_protocol::catalog::definition;
+use logicontrol_protocol::ipc::StartFlags;
 use logicontrol_protocol::{
     ClassicWheelProtocol, EffectDefinition, EffectUpdateMask, FirmwareSlot, FirmwareSlotOperation,
     LogitechCommand, RuntimeSettings, WheelModel,
@@ -321,7 +322,6 @@ impl Mirror {
                 existing,
                 EffectUpdateMask::ALL,
                 definition,
-                false,
             )
             .expect("mirror upsert");
         self.handles.insert(game_handle, handle);
@@ -337,8 +337,10 @@ impl Mirror {
     /// `StartEffect` as the DLL sends it (restart always set).
     pub fn start(&mut self, now: Micros, game_handle: u32, iterations: u32, solo: bool) {
         let handle = self.handle(game_handle);
+        let mut flags = StartFlags::RESTART;
+        flags.set(StartFlags::SOLO, solo);
         self.coordinator
-            .start_effect(now, self.session, handle, iterations, solo, true)
+            .start_effect(now, self.session, handle, iterations, flags)
             .expect("mirror start");
     }
 

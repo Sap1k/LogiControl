@@ -23,6 +23,7 @@ use crate::format;
 use logicontrol_common::{CancelToken, SessionId};
 use logicontrol_engine::{Coordinator, FixedSettingsPolicy};
 use logicontrol_protocol::catalog::definition;
+use logicontrol_protocol::ipc::StartFlags;
 use logicontrol_protocol::validate::MAXIMUM_EFFECTS_PER_SESSION;
 use logicontrol_protocol::{
     ClassicWheelProtocol, EffectCommon, EffectDefinition, EffectParameters, EffectUpdateMask,
@@ -349,8 +350,8 @@ fn setup(runtime: &Runtime) -> Result<SessionId, String> {
             .invoke(
                 move |c: &mut Coordinator, now| {
                     let handle =
-                        c.upsert_effect(now, session, 0, EffectUpdateMask::ALL, &effect, false)?;
-                    c.start_effect(now, session, handle, 1, false, false)
+                        c.upsert_effect(now, session, 0, EffectUpdateMask::ALL, &effect)?;
+                    c.start_effect(now, session, handle, 1, StartFlags::empty())
                 },
                 COMMAND_TIMEOUT,
             )

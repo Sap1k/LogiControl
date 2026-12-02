@@ -53,7 +53,7 @@ use crate::condition_queue::ConditionQueue;
 use crate::sine_table::{SINE_TABLE, SINE_TABLE_BITS};
 use crate::timeline::WrappingMicros;
 use logicontrol_common::Micros;
-use logicontrol_protocol::ipc::ResultCode;
+use logicontrol_protocol::ipc::{ResultCode, StartFlags};
 use logicontrol_protocol::validate::{
     MAXIMUM_EFFECTS_PER_SESSION, validate_effect, validate_runtime_settings,
 };
@@ -315,21 +315,12 @@ impl EffectEngine {
 
     /// Creates (`handle == 0`) or replaces an effect. Returns the effect's handle.
     ///
-    /// With `validate_only` the definition is only validated and `handle` is
-    /// returned unchanged. Replacing a started firmware condition queues an
-    /// Update. Errors: `InvalidArgument` (invalid definition, or a replacement
-    /// of a different kind: a DirectInput effect's type is fixed for its
-    /// lifetime), `DeviceFull` (16 effects exist), `NotFound` (stale handle).
-    pub fn upsert(
-        &mut self,
-        handle: u32,
-        definition: EffectDefinition,
-        validate_only: bool,
-    ) -> Result<u32, ResultCode> {
+    /// Replacing a started firmware condition queues an Update. Errors:
+    /// `InvalidArgument` (invalid definition, or a replacement of a different
+    /// kind: a DirectInput effect's type is fixed for its lifetime),
+    /// `DeviceFull` (16 effects exist), `NotFound` (stale handle).
+    pub fn upsert(&mut self, handle: u32, definition: EffectDefinition) -> Result<u32, ResultCode> {
         self.validate(&definition)?;
-        if validate_only {
-            return Ok(handle);
-        }
 
         if handle == 0 {
             let free = self
@@ -363,24 +354,25 @@ impl EffectEngine {
 
     /// Starts (or restarts) an effect at `now`.
     ///
-    /// `iterations == 0` is treated as 1 (legacy engine behaviour). With
-    /// `restart == false` an effect that is already delayed, playing or paused
-    /// is left alone. With `solo` every effect is stopped first (and a StopAll
-    /// barrier requested). While paused the effect is queued to start when
-    /// playback continues: its clock and start delay begin then.
-    /// Errors (nothing changed): `NotFound`, `DeviceFull` (no free condition
-    /// slot), `InternalError` (start time overflow).
+    /// `iterations == 0` is treated as 1 (legacy engine behaviour). Without
+    /// [`StartFlags::RESTART`] an effect that is already delayed, playing or
+    /// paused is left alone. With [`StartFlags::SOLO`] every effect is stopped
+    /// first (and a StopAll barrier requested). Other flag bits are ignored.
+    /// While paused the effect is queued to start when playback continues:
+    /// its clock and start delay begin then. Errors (nothing changed):
+    /// `NotFound`, `DeviceFull` (no free condition slot), `InternalError`
+    /// (start time overflow).
     pub fn start(
         &mut self,
         now: Micros,
         handle: u32,
         iterations: u32,
-        solo: bool,
-        restart: bool,
+        flags: StartFlags,
     ) -> Result<(), ResultCode> {
+        let solo = flags.contains(StartFlags::SOLO);
         let index = self.find_entry(handle).ok_or(ResultCode::NotFound)?;
         let entry = self.entries[index].as_ref().ok_or(ResultCode::NotFound)?;
-        if !restart && entry.playback.is_active() {
+        if !flags.contains(StartFlags::RESTART) && entry.playback.is_active() {
             return Ok(());
         }
 

@@ -17,6 +17,7 @@ mod common;
 use common::*;
 use logicontrol_common::{Micros, SessionId};
 use logicontrol_engine::{Coordinator, MAXIMUM_RAW_STEERING_POSITION};
+use logicontrol_protocol::ipc::StartFlags;
 use logicontrol_protocol::{
     EffectCommon, EffectDefinition, EffectParameters, EffectUpdateMask, ForceTestDirection,
     RuntimeSettings, WheelModel,
@@ -93,9 +94,9 @@ fn a_games_constant_force_with_positive_direction_is_below_centre() {
                         parameters: EffectParameters::Constant { magnitude: 3_000 },
                     };
                     let handle = c
-                        .upsert_effect(now, session, 0, EffectUpdateMask::ALL, &definition, false)
+                        .upsert_effect(now, session, 0, EffectUpdateMask::ALL, &definition)
                         .unwrap();
-                    c.start_effect(now, session, handle, 1, false, true)
+                    c.start_effect(now, session, handle, 1, StartFlags::RESTART)
                 },
                 LONG,
             )

@@ -44,7 +44,7 @@ use crate::condition_queue::ConditionQueue;
 use crate::engine::{EffectEngine, MAXIMUM_RAW_STEERING_POSITION, RangeLockState, compose_output};
 use crate::timeline::WrappingMicros;
 use logicontrol_common::{Micros, SessionId};
-use logicontrol_protocol::ipc::{ResultCode, limits};
+use logicontrol_protocol::ipc::{ResultCode, StartFlags, limits};
 use logicontrol_protocol::validate::validate_runtime_settings;
 use logicontrol_protocol::{
     EffectCommon, EffectDefinition, EffectParameters, EffectPlaybackState, EffectUpdateMask,
@@ -369,9 +369,8 @@ impl Coordinator {
 
     // ----------------------------------------------------------------- effects
 
-    /// Validates (`validate_only`) or stores an effect (ValidateEffect /
-    /// UpsertEffect). Returns the effect's handle (`handle` itself when
-    /// validating or updating).
+    /// Stores an effect (UpsertEffect). Returns the effect's handle (`handle`
+    /// itself when updating).
     ///
     /// `handle == 0` creates an effect and requires `mask == ALL`. Otherwise
     /// the masked fields of `definition` are merged into the stored effect
@@ -385,29 +384,36 @@ impl Coordinator {
         handle: u32,
         mask: EffectUpdateMask,
         definition: &EffectDefinition,
-        validate_only: bool,
     ) -> Result<u32, ResultCode> {
         let slot = self.live_session(now, session)?;
         let engine = &mut self.session_mut(slot).engine;
-        let effective = if handle == 0 {
-            if mask != EffectUpdateMask::ALL {
-                return Err(ResultCode::InvalidArgument);
-            }
-            definition.clone()
-        } else {
-            let existing = engine.definition(handle).ok_or(ResultCode::NotFound)?;
-            merge(existing, definition, mask).ok_or(ResultCode::InvalidArgument)?
-        };
+        let effective = effective_definition(engine, handle, mask, definition)?;
+        engine.upsert(handle, effective)
+    }
 
-        engine.upsert(handle, effective, validate_only)
+    /// Checks what [`Self::upsert_effect`] with the same arguments would
+    /// store, without storing it (ValidateEffect). Renews the lease.
+    /// Errors: `SessionLost`, `InvalidArgument`, `NotFound`.
+    pub fn validate_effect(
+        &mut self,
+        now: Micros,
+        session: SessionId,
+        handle: u32,
+        mask: EffectUpdateMask,
+        definition: &EffectDefinition,
+    ) -> Result<(), ResultCode> {
+        let slot = self.live_session(now, session)?;
+        let engine = &self.session(slot).engine;
+        engine.validate(&effective_definition(engine, handle, mask, definition)?)
     }
 
     /// Starts an effect (StartEffect). The first session to start an effect
     /// while the wheel is unowned claims it (see [`SettingsPolicy`]).
     ///
-    /// Errors, in order of checking: `EmergencyStopLatched`, `SessionLost`,
-    /// `InvalidArgument` (`iterations == 0`, or the claimed profile was
-    /// rejected), `OtherApplicationHasPriority`, then the engine's `NotFound`,
+    /// `flags` as for [`EffectEngine::start`]. Errors, in order of checking:
+    /// `EmergencyStopLatched`, `SessionLost`, `InvalidArgument`
+    /// (`iterations == 0`, or the claimed profile was rejected),
+    /// `OtherApplicationHasPriority`, then the engine's `NotFound`,
     /// `DeviceFull` and `InternalError`. A failed claim leaves ownership and
     /// runtime settings exactly as they were.
     pub fn start_effect(
@@ -416,8 +422,7 @@ impl Coordinator {
         session: SessionId,
         handle: u32,
         iterations: u32,
-        solo: bool,
-        restart: bool,
+        flags: StartFlags,
     ) -> Result<(), ResultCode> {
         if self.emergency_stop_latched {
             return Err(ResultCode::EmergencyStopLatched);
@@ -433,7 +438,7 @@ impl Coordinator {
                 return self
                     .session_mut(slot)
                     .engine
-                    .start(now, handle, iterations, solo, restart);
+                    .start(now, handle, iterations, flags);
             }
             Some(_) => return Err(ResultCode::OtherApplicationHasPriority),
             None => {}
@@ -457,7 +462,7 @@ impl Coordinator {
         let result = self
             .session_mut(slot)
             .engine
-            .start(now, handle, iterations, solo, restart);
+            .start(now, handle, iterations, flags);
         match result {
             Ok(()) => {
                 if let Some(settings) = profile {
@@ -1122,6 +1127,26 @@ impl Mixer for Coordinator {
     fn observe_steering_position(&mut self, now: Micros, raw_position: i32) {
         let _ = Coordinator::observe_steering_position(self, now, raw_position);
     }
+}
+
+/// The definition an upsert of `definition` with `mask` stores: a new effect
+/// (`handle == 0`, which requires `mask == ALL`) or the merge into the stored
+/// one. Errors: `InvalidArgument`, `NotFound`.
+fn effective_definition(
+    engine: &EffectEngine,
+    handle: u32,
+    mask: EffectUpdateMask,
+    definition: &EffectDefinition,
+) -> Result<EffectDefinition, ResultCode> {
+    if handle == 0 {
+        if mask != EffectUpdateMask::ALL {
+            return Err(ResultCode::InvalidArgument);
+        }
+        return Ok(definition.clone());
+    }
+
+    let existing = engine.definition(handle).ok_or(ResultCode::NotFound)?;
+    merge(existing, definition, mask).ok_or(ResultCode::InvalidArgument)
 }
 
 /// Merges the masked fields of `update` into `existing` (legacy `TryMerge`).

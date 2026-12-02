@@ -13,6 +13,7 @@ use logicontrol_hid::testing::{
     FakeTransportControl, FakeTransportFactory, OutputLog, OutputPath, devices,
 };
 use logicontrol_protocol::catalog::definition;
+use logicontrol_protocol::ipc::StartFlags;
 use logicontrol_protocol::{
     ClassicWheelProtocol, EffectCommon, EffectDefinition, EffectParameters, EffectUpdateMask,
     LogitechCommand, RuntimeSettings, WheelModel,
@@ -200,14 +201,7 @@ pub fn download_constant(
         .open_session(now, Some("C:\\game.exe"))
         .expect("open session");
     let handle = coordinator
-        .upsert_effect(
-            now,
-            session,
-            0,
-            EffectUpdateMask::ALL,
-            &constant(magnitude),
-            false,
-        )
+        .upsert_effect(now, session, 0, EffectUpdateMask::ALL, &constant(magnitude))
         .expect("upsert");
     (session, handle)
 }
@@ -220,7 +214,7 @@ pub fn play_constant(
 ) -> (SessionId, u32) {
     let (session, handle) = download_constant(coordinator, now, magnitude);
     coordinator
-        .start_effect(now, session, handle, 1, false, true)
+        .start_effect(now, session, handle, 1, StartFlags::RESTART)
         .expect("start");
     (session, handle)
 }

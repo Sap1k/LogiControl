@@ -8,6 +8,7 @@ mod common;
 
 use common::*;
 use logicontrol_engine::{Coordinator, Mixer};
+use logicontrol_protocol::ipc::StartFlags;
 use logicontrol_protocol::{EffectUpdateMask, Waveform};
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
@@ -72,10 +73,10 @@ fn steady_state_render_does_not_allocate() {
     ];
     for definition in &definitions {
         let handle = coordinator
-            .upsert_effect(us(0), session, 0, EffectUpdateMask::ALL, definition, false)
+            .upsert_effect(us(0), session, 0, EffectUpdateMask::ALL, definition)
             .unwrap();
         coordinator
-            .start_effect(us(0), session, handle, 1, false, true)
+            .start_effect(us(0), session, handle, 1, StartFlags::RESTART)
             .unwrap();
     }
     let _ = drain_changes(&mut coordinator);

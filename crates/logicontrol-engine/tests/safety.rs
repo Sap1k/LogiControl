@@ -9,6 +9,7 @@ use logicontrol_common::{Micros, SessionId};
 use logicontrol_engine::{Coordinator, CoordinatorEvent, EffectEngine, Mixer, SettingsPolicy};
 use logicontrol_protocol::FirmwareSlotOperation;
 use logicontrol_protocol::ipc::ResultCode;
+use logicontrol_protocol::ipc::StartFlags;
 use logicontrol_protocol::{
     ConditionKind, EffectCommon, EffectPlaybackState, EffectUpdateMask, ForceTestDirection,
     ProviderDeviceCommand, RuntimeSettings, Waveform,
@@ -28,10 +29,10 @@ fn events(coordinator: &mut Coordinator) -> Vec<CoordinatorEvent> {
 
 fn start_spring(coordinator: &mut Coordinator, session: SessionId) -> u32 {
     let handle = coordinator
-        .upsert_effect(us(0), session, 0, EffectUpdateMask::ALL, &spring(), false)
+        .upsert_effect(us(0), session, 0, EffectUpdateMask::ALL, &spring())
         .unwrap();
     coordinator
-        .start_effect(us(0), session, handle, 1, false, true)
+        .start_effect(us(0), session, handle, 1, StartFlags::RESTART)
         .unwrap();
     handle
 }
@@ -41,7 +42,7 @@ fn software_force_is_clamped_after_all_gains() {
     let mut engine = EffectEngine::new();
     for _ in 0..16 {
         let handle = download(&mut engine, constant(common(INFINITE), 10_000));
-        engine.start(us(0), handle, 1, false, true).unwrap();
+        engine.start(us(0), handle, 1, StartFlags::RESTART).unwrap();
     }
     let snapshot = engine.render(us(0));
     assert_eq!(snapshot.software_force, 10_000);
@@ -63,7 +64,7 @@ fn software_force_is_clamped_after_all_gains() {
             ..common(INFINITE)
         };
         let handle = download(&mut engine, constant(effect_common, 10_000));
-        engine.start(us(0), handle, 1, false, true).unwrap();
+        engine.start(us(0), handle, 1, StartFlags::RESTART).unwrap();
     }
     let snapshot = engine.render(us(0));
     assert_eq!(snapshot.software_force, -10_000);
@@ -78,7 +79,7 @@ fn lease_expiry_resets_owner_requests_barrier_and_releases_ownership() {
         .unwrap();
     let handle = download_constant(&mut coordinator, owner);
     coordinator
-        .start_effect(us(0), owner, handle, 1, false, true)
+        .start_effect(us(0), owner, handle, 1, StartFlags::RESTART)
         .unwrap();
     assert!(!coordinator.take_stop_all_barrier());
     let _ = events(&mut coordinator);
@@ -113,7 +114,7 @@ fn emergency_stop_inhibits_output_stops_everything_and_refuses_until_reset() {
     let session = coordinator.open_session(us(0), None).unwrap();
     let constant_handle = download_constant(&mut coordinator, session);
     coordinator
-        .start_effect(us(0), session, constant_handle, 1, false, true)
+        .start_effect(us(0), session, constant_handle, 1, StartFlags::RESTART)
         .unwrap();
     let spring_handle = start_spring(&mut coordinator, session);
     let _ = coordinator.render(us(0));
@@ -137,7 +138,7 @@ fn emergency_stop_inhibits_output_stops_everything_and_refuses_until_reset() {
         Err(ResultCode::EmergencyStopLatched)
     );
     assert_eq!(
-        coordinator.start_effect(us(2), session, constant_handle, 1, false, true),
+        coordinator.start_effect(us(2), session, constant_handle, 1, StartFlags::RESTART),
         Err(ResultCode::EmergencyStopLatched)
     );
     assert_eq!(
@@ -178,7 +179,7 @@ fn no_provider_command_can_latch_emergency_stop() {
     let session = coordinator.open_session(us(0), None).unwrap();
     let handle = download_constant(&mut coordinator, session);
     coordinator
-        .start_effect(us(0), session, handle, 1, false, true)
+        .start_effect(us(0), session, handle, 1, StartFlags::RESTART)
         .unwrap();
     for value in 0..=u8::MAX {
         if let Ok(command) = ProviderDeviceCommand::try_from(value) {
@@ -339,7 +340,7 @@ fn condition_queue_never_refuses_and_keeps_only_meaningful_changes() {
     let mut handles = Vec::new();
     for _ in 0..3 {
         let handle = download(&mut engine, spring());
-        engine.start(us(0), handle, 1, false, true).unwrap();
+        engine.start(us(0), handle, 1, StartFlags::RESTART).unwrap();
         handles.push(handle);
     }
     for gain in (0..10_000).rev() {
@@ -350,7 +351,7 @@ fn condition_queue_never_refuses_and_keeps_only_meaningful_changes() {
         engine.set_runtime_settings(RuntimeSettings::DEFAULT),
         Ok(())
     );
-    assert_eq!(engine.upsert(handles[0], spring(), false), Ok(handles[0]));
+    assert_eq!(engine.upsert(handles[0], spring()), Ok(handles[0]));
 
     // Three Starts, each carrying the latest parameters (game gain 0).
     let changes: Vec<_> = std::iter::from_fn(|| engine.pop_condition_change()).collect();
@@ -419,18 +420,18 @@ fn many_ownership_cycles_without_draining_never_overflow() {
     let a = coordinator.open_session(us(0), None).unwrap();
     let b = coordinator.open_session(us(0), None).unwrap();
     let ha = coordinator
-        .upsert_effect(us(0), a, 0, EffectUpdateMask::ALL, &spring(), false)
+        .upsert_effect(us(0), a, 0, EffectUpdateMask::ALL, &spring())
         .unwrap();
     let hb = coordinator
-        .upsert_effect(us(0), b, 0, EffectUpdateMask::ALL, &spring(), false)
+        .upsert_effect(us(0), b, 0, EffectUpdateMask::ALL, &spring())
         .unwrap();
     for _ in 0..30 {
         coordinator
-            .start_effect(us(0), a, ha, 1, false, true)
+            .start_effect(us(0), a, ha, 1, StartFlags::RESTART)
             .unwrap();
         coordinator.stop_effect(us(0), a, ha).unwrap();
         coordinator
-            .start_effect(us(0), b, hb, 1, false, true)
+            .start_effect(us(0), b, hb, 1, StartFlags::RESTART)
             .unwrap();
         coordinator.stop_effect(us(0), b, hb).unwrap();
     }
@@ -441,11 +442,11 @@ fn many_ownership_cycles_without_draining_never_overflow() {
 
     // With a final Start pending, the Stop precedes it.
     coordinator
-        .start_effect(us(0), a, ha, 1, false, true)
+        .start_effect(us(0), a, ha, 1, StartFlags::RESTART)
         .unwrap();
     coordinator.stop_effect(us(0), a, ha).unwrap();
     coordinator
-        .start_effect(us(0), b, hb, 1, false, true)
+        .start_effect(us(0), b, hb, 1, StartFlags::RESTART)
         .unwrap();
     let changes: Vec<_> = drain_changes(&mut coordinator)
         .into_iter()
@@ -466,7 +467,12 @@ fn start_time_overflow_is_an_error_not_a_panic() {
     delayed.common.start_delay_us = 10;
     let handle = download(&mut engine, delayed);
     assert_eq!(
-        engine.start(Micros(i64::MAX - 5), handle, 1, true, true),
+        engine.start(
+            Micros(i64::MAX - 5),
+            handle,
+            1,
+            StartFlags::SOLO | StartFlags::RESTART
+        ),
         Err(ResultCode::InternalError)
     );
     assert_eq!(engine.state(handle), Some(EffectPlaybackState::Downloaded));
@@ -499,7 +505,7 @@ fn rejected_profile_refuses_the_claim_without_changing_settings() {
     let session = coordinator.open_session(us(0), None).unwrap();
     let handle = download_constant(&mut coordinator, session);
     assert_eq!(
-        coordinator.start_effect(us(0), session, handle, 1, false, true),
+        coordinator.start_effect(us(0), session, handle, 1, StartFlags::RESTART),
         Err(ResultCode::InvalidArgument)
     );
     assert_eq!(coordinator.owner_session(), None);
@@ -526,7 +532,7 @@ fn profile_settings_and_ownership_are_reported_as_events() {
     let session = coordinator.open_session(us(0), Some("C:\\a.exe")).unwrap();
     let handle = download_constant(&mut coordinator, session);
     coordinator
-        .start_effect(us(0), session, handle, 1, false, true)
+        .start_effect(us(0), session, handle, 1, StartFlags::RESTART)
         .unwrap();
     assert_eq!(coordinator.render(us(0)).software_force, 400);
     coordinator.stop_effect(us(0), session, handle).unwrap();
@@ -579,7 +585,7 @@ fn iterations_zero_is_invalid_through_the_coordinator() {
     let session = coordinator.open_session(us(0), None).unwrap();
     let handle = download_constant(&mut coordinator, session);
     assert_eq!(
-        coordinator.start_effect(us(0), session, handle, 0, false, true),
+        coordinator.start_effect(us(0), session, handle, 0, StartFlags::RESTART),
         Err(ResultCode::InvalidArgument)
     );
     assert_eq!(coordinator.owner_session(), None);
@@ -606,7 +612,7 @@ fn condition_preparation_uses_the_class_gain_for_each_kind() {
             ..common(INFINITE)
         };
         let handle = download(&mut engine, condition(effect_common, kind, 10_000, -10_000));
-        engine.start(us(0), handle, 1, false, true).unwrap();
+        engine.start(us(0), handle, 1, StartFlags::RESTART).unwrap();
         let parameters = engine
             .pop_condition_change()
             .unwrap()
@@ -641,7 +647,7 @@ fn periodic_gain_applies_to_periodic_and_custom_only() {
         let mut engine = EffectEngine::new();
         engine.set_runtime_settings(settings).unwrap();
         let handle = download(&mut engine, definition);
-        engine.start(us(0), handle, 1, false, true).unwrap();
+        engine.start(us(0), handle, 1, StartFlags::RESTART).unwrap();
         assert_eq!(engine.render(us(0)).software_force, expected);
     }
 }

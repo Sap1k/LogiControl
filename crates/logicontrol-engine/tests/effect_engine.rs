@@ -9,6 +9,7 @@ mod common;
 use common::*;
 use logicontrol_engine::{Coordinator, EffectEngine};
 use logicontrol_protocol::FirmwareSlotOperation;
+use logicontrol_protocol::ipc::StartFlags;
 use logicontrol_protocol::ipc::{ResultCode, limits};
 use logicontrol_protocol::validate::MAXIMUM_EFFECTS_PER_SESSION;
 use logicontrol_protocol::{
@@ -49,11 +50,20 @@ fn broker_and_protocol_ipc_boundaries_match() {
 fn condition_slots_allocate_lowest_free_and_reject_fourth() {
     let mut engine = EffectEngine::new();
     let handles: Vec<u32> = (0..4).map(|_| download(&mut engine, spring())).collect();
-    assert_eq!(engine.start(us(0), handles[0], 1, false, true), Ok(()));
-    assert_eq!(engine.start(us(0), handles[1], 1, false, true), Ok(()));
-    assert_eq!(engine.start(us(0), handles[2], 1, false, true), Ok(()));
     assert_eq!(
-        engine.start(us(0), handles[3], 1, false, true),
+        engine.start(us(0), handles[0], 1, StartFlags::RESTART),
+        Ok(())
+    );
+    assert_eq!(
+        engine.start(us(0), handles[1], 1, StartFlags::RESTART),
+        Ok(())
+    );
+    assert_eq!(
+        engine.start(us(0), handles[2], 1, StartFlags::RESTART),
+        Ok(())
+    );
+    assert_eq!(
+        engine.start(us(0), handles[3], 1, StartFlags::RESTART),
         Err(ResultCode::DeviceFull)
     );
 
@@ -69,7 +79,7 @@ fn condition_slot_survives_pause_and_is_reused_after_stop() {
     let mut engine = EffectEngine::new();
     let first = download(&mut engine, spring());
     let second = download(&mut engine, spring());
-    engine.start(us(0), first, 1, false, true).unwrap();
+    engine.start(us(0), first, 1, StartFlags::RESTART).unwrap();
     let start = engine.pop_condition_change().unwrap();
 
     engine.pause(us(0));
@@ -84,7 +94,7 @@ fn condition_slot_survives_pause_and_is_reused_after_stop() {
     engine.stop(first).unwrap();
     let stop = engine.pop_condition_change().unwrap();
     assert_eq!(stop.change.operation(), FirmwareSlotOperation::Stop);
-    engine.start(us(0), second, 1, false, true).unwrap();
+    engine.start(us(0), second, 1, StartFlags::RESTART).unwrap();
     let reused = engine.pop_condition_change().unwrap();
     assert_eq!(reused.slot, start.slot);
 }
@@ -96,7 +106,7 @@ fn sine_uses_direct_input_quarter_phases() {
         &mut engine,
         periodic(common(4_000), Waveform::Sine, 10_000, 0, 0, 4_000),
     );
-    engine.start(us(0), handle, 1, false, true).unwrap();
+    engine.start(us(0), handle, 1, StartFlags::RESTART).unwrap();
 
     in_range(force(&mut engine, 0), -3, 3);
     in_range(force(&mut engine, 1_000), 9_995, 10_000);
@@ -120,7 +130,7 @@ fn every_periodic_waveform_uses_direct_input_quarter_phases() {
             &mut engine,
             periodic(common(4_000), waveform, 10_000, 0, 0, 4_000),
         );
-        engine.start(us(0), handle, 1, false, true).unwrap();
+        engine.start(us(0), handle, 1, StartFlags::RESTART).unwrap();
         for (quarter, expected) in expected.iter().enumerate() {
             let value = force(&mut engine, quarter as i64 * 1_000);
             in_range(value, expected - 3, expected + 3);
@@ -139,7 +149,7 @@ fn infinite_periodic_effect_preserves_phase_across_fixed_point_rollover() {
             &mut engine,
             periodic(common(INFINITE), Waveform::Sine, 10_000, 0, 0, PERIOD),
         );
-        engine.start(us(0), handle, 1, false, true).unwrap();
+        engine.start(us(0), handle, 1, StartFlags::RESTART).unwrap();
         engine.render(us(elapsed)).software_force
     }
 
@@ -156,7 +166,7 @@ fn infinite_periodic_effect_preserves_phase_across_fixed_point_rollover() {
 fn pause_freezes_effect_time() {
     let mut engine = EffectEngine::new();
     let handle = download(&mut engine, ramp(common(10_000), 0, 10_000));
-    engine.start(us(0), handle, 1, false, true).unwrap();
+    engine.start(us(0), handle, 1, StartFlags::RESTART).unwrap();
     assert_eq!(force(&mut engine, 2_000), 2_000);
 
     engine.pause(us(2_000));
@@ -169,7 +179,7 @@ fn pause_freezes_effect_time() {
 fn stop_all_retains_downloads_and_reset_invalidates_handles() {
     let mut engine = EffectEngine::new();
     let handle = download(&mut engine, constant(common(10_000), 1_000));
-    engine.start(us(0), handle, 1, false, true).unwrap();
+    engine.start(us(0), handle, 1, StartFlags::RESTART).unwrap();
     engine.stop_all();
     assert_eq!(engine.state(handle), Some(EffectPlaybackState::Stopped));
     engine.reset();
@@ -183,7 +193,7 @@ fn custom_effect_uses_sample_and_hold() {
         &mut engine,
         custom(common_with_period(4_000, 1_000), &[100, 200, 300, 400]),
     );
-    engine.start(us(0), handle, 1, false, true).unwrap();
+    engine.start(us(0), handle, 1, StartFlags::RESTART).unwrap();
     assert_eq!(force(&mut engine, 1_999), 200);
 }
 
@@ -196,7 +206,7 @@ fn delayed_condition_reserves_slot_but_does_not_activate_firmware_early() {
         ..common(10_000)
     };
     let handle = download(&mut engine, delayed);
-    engine.start(us(0), handle, 1, false, true).unwrap();
+    engine.start(us(0), handle, 1, StartFlags::RESTART).unwrap();
     assert!(engine.pop_condition_change().is_none());
     assert_eq!(engine.render(us(0)).condition_slot_mask, 0b1);
     engine.render(us(4_999));
@@ -211,7 +221,7 @@ fn delayed_condition_reserves_slot_but_does_not_activate_firmware_early() {
 fn actuator_mute_stops_conditions_without_advancing_or_releasing_their_slots() {
     let mut engine = EffectEngine::new();
     let handle = download(&mut engine, spring());
-    engine.start(us(0), handle, 1, false, true).unwrap();
+    engine.start(us(0), handle, 1, StartFlags::RESTART).unwrap();
     let started = engine.pop_condition_change().unwrap();
     engine.set_actuators_enabled(false);
     let stopped = engine.pop_condition_change().unwrap();
@@ -242,7 +252,7 @@ fn condition_gain_updates_are_applied_in_documented_order() {
         .unwrap();
     engine.set_game_gain(5_000).unwrap();
     let handle = download(&mut engine, definition);
-    engine.start(us(0), handle, 1, false, true).unwrap();
+    engine.start(us(0), handle, 1, StartFlags::RESTART).unwrap();
     let change = engine.pop_condition_change().unwrap();
     let parameters = change.change.parameters().unwrap();
     assert_eq!(parameters.positive_coefficient, 2_000);
@@ -273,7 +283,7 @@ fn soft_range_overrides_slot_zero_at_boundary_and_restores_current_mix_on_releas
         })
         .unwrap();
     let handle = download(&mut engine, constant(common(INFINITE), 1_250));
-    engine.start(us(0), handle, 1, false, true).unwrap();
+    engine.start(us(0), handle, 1, StartFlags::RESTART).unwrap();
     assert_eq!(force(&mut engine, 0), 1_250);
 
     // Deviation from the legacy test: the end-stop pushes back towards centre
@@ -283,7 +293,7 @@ fn soft_range_overrides_slot_zero_at_boundary_and_restores_current_mix_on_releas
     assert_eq!(engine.observe_steering_position(16_127), Ok(()));
     assert_eq!(force(&mut engine, 0), -3_000);
     engine
-        .upsert(handle, constant(common(INFINITE), 2_500), false)
+        .upsert(handle, constant(common(INFINITE), 2_500))
         .unwrap();
     assert_eq!(force(&mut engine, 0), -3_000);
     engine.observe_steering_position(15_359).unwrap();
@@ -300,13 +310,15 @@ fn dynamic_periodic_update_preserves_phase_unless_explicitly_restarted() {
     let mut engine = EffectEngine::new();
     let sine = periodic(common(10_000), Waveform::Sine, 10_000, 0, 0, 4_000);
     let handle = download(&mut engine, sine);
-    engine.start(us(0), handle, 1, false, true).unwrap();
+    engine.start(us(0), handle, 1, StartFlags::RESTART).unwrap();
     in_range(force(&mut engine, 1_000), 9_995, 10_000);
 
     let half = periodic(common(10_000), Waveform::Sine, 5_000, 0, 0, 4_000);
-    engine.upsert(handle, half, false).unwrap();
+    engine.upsert(handle, half).unwrap();
     in_range(force(&mut engine, 1_000), 4_995, 5_000);
-    engine.start(us(1_000), handle, 1, false, true).unwrap();
+    engine
+        .start(us(1_000), handle, 1, StartFlags::RESTART)
+        .unwrap();
     in_range(force(&mut engine, 1_000), -3, 3);
 }
 
@@ -323,7 +335,7 @@ fn envelope_rearticulates_for_every_iteration() {
         ..common(1_000)
     };
     let handle = download(&mut engine, constant(effect_common, 10_000));
-    engine.start(us(0), handle, 2, false, true).unwrap();
+    engine.start(us(0), handle, 2, StartFlags::RESTART).unwrap();
     assert_eq!(force(&mut engine, 250), 5_000);
     assert_eq!(force(&mut engine, 1_250), 5_000);
     assert_eq!(force(&mut engine, 2_000), 0);
@@ -335,9 +347,11 @@ fn solo_stops_other_effects_before_condition_slot_allocation() {
     let mut engine = EffectEngine::new();
     let first = download(&mut engine, spring());
     let solo = download(&mut engine, spring());
-    engine.start(us(0), first, 1, false, true).unwrap();
+    engine.start(us(0), first, 1, StartFlags::RESTART).unwrap();
     let first_start = engine.pop_condition_change().unwrap();
-    engine.start(us(0), solo, 1, true, true).unwrap();
+    engine
+        .start(us(0), solo, 1, StartFlags::SOLO | StartFlags::RESTART)
+        .unwrap();
 
     let first_stop = engine.pop_condition_change().unwrap();
     assert_eq!(first_stop.change.operation(), FirmwareSlotOperation::Stop);
@@ -356,7 +370,7 @@ fn ramp_delay_midpoint_finite_end_and_iterations_follow_monotonic_time() {
         ..common(4_000)
     };
     let handle = download(&mut engine, ramp(ramp_common, -10_000, 10_000));
-    engine.start(us(0), handle, 2, false, true).unwrap();
+    engine.start(us(0), handle, 2, StartFlags::RESTART).unwrap();
 
     assert_eq!(force(&mut engine, 1_999), 0);
     assert_eq!(force(&mut engine, 2_000), -10_000);
@@ -386,7 +400,7 @@ fn software_gain_order_includes_offset_direction_class_game_and_master_then_clam
         &mut engine,
         periodic(periodic_common, Waveform::Square, 8_000, 2_000, 0, 4_000),
     );
-    engine.start(us(0), handle, 1, false, true).unwrap();
+    engine.start(us(0), handle, 1, StartFlags::RESTART).unwrap();
 
     let snapshot = engine.render(us(0));
     assert_eq!(snapshot.software_force, -625);
@@ -398,7 +412,7 @@ fn software_gain_order_includes_offset_direction_class_game_and_master_then_clam
 fn actuators_off_suppresses_output_while_effect_time_continues() {
     let mut engine = EffectEngine::new();
     let handle = download(&mut engine, ramp(common(10_000), 0, 10_000));
-    engine.start(us(0), handle, 1, false, true).unwrap();
+    engine.start(us(0), handle, 1, StartFlags::RESTART).unwrap();
     engine.set_actuators_enabled(false);
     assert_eq!(force(&mut engine, 2_000), 0);
     engine.set_actuators_enabled(true);
@@ -410,8 +424,8 @@ fn software_mix_tracks_unclamped_peak_and_clip_ratio_inputs() {
     let mut engine = EffectEngine::new();
     let first = download(&mut engine, constant(common(INFINITE), 10_000));
     let second = download(&mut engine, constant(common(INFINITE), 10_000));
-    engine.start(us(0), first, 1, false, true).unwrap();
-    engine.start(us(0), second, 1, false, true).unwrap();
+    engine.start(us(0), first, 1, StartFlags::RESTART).unwrap();
+    engine.start(us(0), second, 1, StartFlags::RESTART).unwrap();
 
     let snapshot = engine.render(us(0));
     assert_eq!(snapshot.software_force, 10_000);
@@ -427,14 +441,17 @@ fn natural_condition_completion_releases_its_slot_for_lowest_free_reuse() {
     finite.common = common(1_000);
     let finite = download(&mut engine, finite);
     let next = download(&mut engine, spring());
-    engine.start(us(0), finite, 1, false, true).unwrap();
+    engine.start(us(0), finite, 1, StartFlags::RESTART).unwrap();
     let started = engine.pop_condition_change().unwrap();
     engine.render(us(1_000));
     let stopped = engine.pop_condition_change().unwrap();
     assert_eq!(stopped.change.operation(), FirmwareSlotOperation::Stop);
     assert_eq!(stopped.slot, started.slot);
 
-    assert_eq!(engine.start(us(1_000), next, 1, false, true), Ok(()));
+    assert_eq!(
+        engine.start(us(1_000), next, 1, StartFlags::RESTART),
+        Ok(())
+    );
     let reused = engine.pop_condition_change().unwrap();
     assert_eq!(reused.slot, started.slot);
 }

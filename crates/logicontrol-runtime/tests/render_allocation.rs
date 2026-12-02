@@ -9,6 +9,7 @@ mod common;
 use common::*;
 use logicontrol_common::{Clock, Micros};
 use logicontrol_engine::Coordinator;
+use logicontrol_protocol::ipc::StartFlags;
 use logicontrol_protocol::{
     ConditionKind, ConditionParameters, EffectDefinition, EffectParameters, EffectUpdateMask,
     WheelModel,
@@ -91,10 +92,10 @@ fn steady_state_ticks_do_not_allocate() {
         };
         let mixer = core.mixer_mut();
         let handle = mixer
-            .upsert_effect(now, session, 0, EffectUpdateMask::ALL, &spring, false)
+            .upsert_effect(now, session, 0, EffectUpdateMask::ALL, &spring)
             .unwrap();
         mixer
-            .start_effect(now, session, handle, 1, false, true)
+            .start_effect(now, session, handle, 1, StartFlags::RESTART)
             .unwrap();
         *slot.lock().unwrap() = Some(session);
     });

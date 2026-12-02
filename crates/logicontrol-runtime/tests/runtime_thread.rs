@@ -9,6 +9,7 @@ use logicontrol_common::Micros;
 use logicontrol_engine::Coordinator;
 use logicontrol_hid::HidError;
 use logicontrol_hid::testing::GateMode;
+use logicontrol_protocol::ipc::StartFlags;
 use logicontrol_protocol::{EffectPlaybackState, FirmwareSlot, FirmwareSlotOperation, WheelModel};
 use logicontrol_runtime::testing::RecordingSink;
 use logicontrol_runtime::{
@@ -35,7 +36,7 @@ fn runtime_sustains_five_hundred_hertz_and_acknowledges_commands_immediately() {
         .unwrap();
     runtime
         .invoke(
-            move |c, now| c.start_effect(now, session, handle, 1, false, true),
+            move |c, now| c.start_effect(now, session, handle, 1, StartFlags::RESTART),
             LONG,
         )
         .unwrap()

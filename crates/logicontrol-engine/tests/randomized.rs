@@ -8,6 +8,7 @@ mod common;
 use common::*;
 use logicontrol_common::{Micros, SessionId};
 use logicontrol_engine::{Coordinator, EffectEngine, Mixer, RangeLockState};
+use logicontrol_protocol::ipc::StartFlags;
 use logicontrol_protocol::{
     ConditionKind, ConditionParameters, EffectCommon, EffectDefinition, EffectEnvelope,
     EffectParameters, EffectUpdateMask, ForceTestDirection, ProviderDeviceCommand, RuntimeSettings,
@@ -218,9 +219,9 @@ fn engine_software_force_stays_in_range_for_random_valid_effects() {
         let count = rng.range(1, 16);
         for _ in 0..count {
             let handle = engine
-                .upsert(0, random_definition(&mut rng, true), false)
+                .upsert(0, random_definition(&mut rng, true))
                 .expect("valid definition");
-            let _ = engine.start(us(0), handle, rng.range(1, 4) as u32, false, true);
+            let _ = engine.start(us(0), handle, rng.range(1, 4) as u32, StartFlags::RESTART);
         }
         let mut now = 0i64;
         for _ in 0..200 {
@@ -253,16 +254,22 @@ fn random_engine_calls_never_panic() {
             match rng.below(16) {
                 0 | 1 => {
                     let valid = rng.chance(80);
-                    if let Ok(new) =
-                        engine.upsert(handle, random_definition(&mut rng, valid), rng.chance(10))
+                    let definition = random_definition(&mut rng, valid);
+                    let upserted = if rng.chance(10) {
+                        engine.validate(&definition).map(|()| handle)
+                    } else {
+                        engine.upsert(handle, definition)
+                    };
+                    if let Ok(new) = upserted
                         && new != 0
                     {
                         handles.push(new);
                     }
                 }
                 2 | 3 => {
-                    let _ =
-                        engine.start(at, handle, rng.wild_u32(), rng.chance(10), rng.chance(70));
+                    let iterations = rng.wild_u32();
+                    let flags = start_flags(rng.chance(10), rng.chance(70));
+                    let _ = engine.start(at, handle, iterations, flags);
                 }
                 4 => {
                     let _ = engine.stop(handle);
@@ -347,27 +354,24 @@ fn random_coordinator_calls_never_panic_and_force_stays_in_range() {
                             .unwrap_or(EffectUpdateMask::ALL)
                     };
                     let valid = rng.chance(80);
-                    if let Ok(new) = coordinator.upsert_effect(
-                        at,
-                        session,
-                        handle,
-                        mask,
-                        &random_definition(&mut rng, valid),
-                        rng.chance(10),
-                    ) && new != 0
+                    let definition = random_definition(&mut rng, valid);
+                    let upserted = if rng.chance(10) {
+                        coordinator
+                            .validate_effect(at, session, handle, mask, &definition)
+                            .map(|()| handle)
+                    } else {
+                        coordinator.upsert_effect(at, session, handle, mask, &definition)
+                    };
+                    if let Ok(new) = upserted
+                        && new != 0
                     {
                         handles.push(new);
                     }
                 }
                 8 | 9 => {
-                    let _ = coordinator.start_effect(
-                        at,
-                        session,
-                        handle,
-                        rng.wild_u32(),
-                        rng.chance(10),
-                        rng.chance(70),
-                    );
+                    let iterations = rng.wild_u32();
+                    let flags = start_flags(rng.chance(10), rng.chance(70));
+                    let _ = coordinator.start_effect(at, session, handle, iterations, flags);
                 }
                 10 => {
                     let _ = coordinator.stop_effect(at, session, handle);

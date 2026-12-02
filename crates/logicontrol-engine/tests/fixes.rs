@@ -13,6 +13,7 @@ use logicontrol_engine::{
 };
 use logicontrol_protocol::FirmwareSlotOperation;
 use logicontrol_protocol::ipc::ResultCode;
+use logicontrol_protocol::ipc::StartFlags;
 use logicontrol_protocol::{
     ConditionKind, EffectCommon, EffectDefinition, EffectPlaybackState, EffectUpdateMask,
     ForceTestDirection, ProviderDeviceCommand, RuntimeSettings, Waveform,
@@ -33,7 +34,7 @@ fn events(coordinator: &mut Coordinator) -> Vec<CoordinatorEvent> {
 
 fn upsert(coordinator: &mut Coordinator, session: SessionId, definition: &EffectDefinition) -> u32 {
     coordinator
-        .upsert_effect(us(0), session, 0, EffectUpdateMask::ALL, definition, false)
+        .upsert_effect(us(0), session, 0, EffectUpdateMask::ALL, definition)
         .unwrap()
 }
 
@@ -80,7 +81,7 @@ fn fix_01_failed_claim_leaves_runtime_settings_exactly_as_they_were() {
     // The profile (range 900, which would clear the range lock) is applied
     // during the attempt; the start then fails.
     assert_eq!(
-        coordinator.start_effect(us(0), session, handle + 99, 1, false, true),
+        coordinator.start_effect(us(0), session, handle + 99, 1, StartFlags::RESTART),
         Err(ResultCode::NotFound)
     );
     assert_eq!(coordinator.runtime_settings(), before);
@@ -97,7 +98,7 @@ fn fix_01_failed_claim_leaves_runtime_settings_exactly_as_they_were() {
 
     // A successful claim applies it and reports it.
     coordinator
-        .start_effect(us(0), session, handle, 1, false, true)
+        .start_effect(us(0), session, handle, 1, StartFlags::RESTART)
         .unwrap();
     assert_eq!(coordinator.runtime_settings(), PROFILE);
     assert_eq!(
@@ -117,7 +118,7 @@ fn fix_02_claim_starts_with_a_full_lease() {
     // Idle (no heartbeat) for longer than the lease, then claim.
     let claim = 400_000;
     coordinator
-        .start_effect(us(claim), session, handle, 1, false, true)
+        .start_effect(us(claim), session, handle, 1, StartFlags::RESTART)
         .unwrap();
     assert_eq!(coordinator.render(us(claim + 2_000)).software_force, 1_000);
     assert_eq!(coordinator.owner_session(), Some(session));
@@ -139,12 +140,11 @@ fn fix_02_every_session_scoped_call_renews_the_lease() {
                 h,
                 EffectUpdateMask::GAIN,
                 &constant(common(INFINITE), 1_000),
-                false,
             )
             .unwrap();
         }),
         ("start (no restart)", |c, s, h, t| {
-            c.start_effect(us(t), s, h, 1, false, false).unwrap();
+            c.start_effect(us(t), s, h, 1, StartFlags::empty()).unwrap();
         }),
         ("set gain", |c, s, _, t| {
             c.set_gain(us(t), s, 10_000).unwrap()
@@ -165,7 +165,7 @@ fn fix_02_every_session_scoped_call_renews_the_lease() {
         let session = coordinator.open_session(us(0), None).unwrap();
         let handle = download_constant(&mut coordinator, session);
         coordinator
-            .start_effect(us(0), session, handle, 1, false, true)
+            .start_effect(us(0), session, handle, 1, StartFlags::RESTART)
             .unwrap();
         call(&mut coordinator, session, handle, 300_000);
         coordinator.render(us(300_000 + lease));
@@ -184,7 +184,7 @@ fn fix_03_closed_owner_is_gone_at_once_but_its_stops_are_delivered() {
     let session = coordinator.open_session(us(0), None).unwrap();
     let handle = upsert(&mut coordinator, session, &spring());
     coordinator
-        .start_effect(us(0), session, handle, 1, false, true)
+        .start_effect(us(0), session, handle, 1, StartFlags::RESTART)
         .unwrap();
     assert_eq!(kinds(&mut coordinator), vec![(Start, 0, handle)]);
 
@@ -214,7 +214,7 @@ fn fix_03_expired_owner_is_gone_at_once_but_its_stops_are_delivered() {
     let session = coordinator.open_session(us(0), None).unwrap();
     let handle = upsert(&mut coordinator, session, &spring());
     coordinator
-        .start_effect(us(0), session, handle, 1, false, true)
+        .start_effect(us(0), session, handle, 1, StartFlags::RESTART)
         .unwrap();
     let _ = drain_changes(&mut coordinator);
     coordinator.render(us(Coordinator::OWNER_LEASE.as_micros() + 1));
@@ -236,7 +236,7 @@ fn fix_04_non_owner_stop_all_and_reset_touch_only_its_own_effects() {
         let other = coordinator.open_session(us(0), None).unwrap();
         let spring_handle = upsert(&mut coordinator, owner, &spring());
         coordinator
-            .start_effect(us(0), owner, spring_handle, 1, false, true)
+            .start_effect(us(0), owner, spring_handle, 1, StartFlags::RESTART)
             .unwrap();
         let other_handle = download_constant(&mut coordinator, other);
         let _ = drain_changes(&mut coordinator);
@@ -263,7 +263,7 @@ fn fix_04_non_owner_stop_all_and_reset_touch_only_its_own_effects() {
     let owner = coordinator.open_session(us(0), None).unwrap();
     let handle = upsert(&mut coordinator, owner, &spring());
     coordinator
-        .start_effect(us(0), owner, handle, 1, false, true)
+        .start_effect(us(0), owner, handle, 1, StartFlags::RESTART)
         .unwrap();
     let _ = drain_changes(&mut coordinator);
     coordinator
@@ -289,7 +289,7 @@ fn locked_owner() -> (Coordinator, SessionId) {
     let session = coordinator.open_session(us(0), None).unwrap();
     let handle = download_constant(&mut coordinator, session);
     coordinator
-        .start_effect(us(0), session, handle, 1, false, true)
+        .start_effect(us(0), session, handle, 1, StartFlags::RESTART)
         .unwrap();
     (coordinator, session)
 }
@@ -340,7 +340,7 @@ fn fix_05_engine_uses_the_same_rule() {
         })
         .unwrap();
     let handle = download(&mut engine, constant(common(INFINITE), 1_000));
-    engine.start(us(0), handle, 1, false, true).unwrap();
+    engine.start(us(0), handle, 1, StartFlags::RESTART).unwrap();
     engine.observe_steering_position(16_383).unwrap();
     engine.pause(us(0));
     // The high (right) end pushes left, back towards centre: negative.
@@ -358,10 +358,10 @@ fn fix_06_start_during_pause_takes_effect_on_continue() {
     let spring_handle = download(&mut engine, spring());
     engine.pause(us(1_000));
     engine
-        .start(us(2_000), ramp_handle, 1, false, true)
+        .start(us(2_000), ramp_handle, 1, StartFlags::RESTART)
         .unwrap();
     engine
-        .start(us(2_000), spring_handle, 1, false, true)
+        .start(us(2_000), spring_handle, 1, StartFlags::RESTART)
         .unwrap();
     assert_eq!(engine.state(ramp_handle), Some(EffectPlaybackState::Paused));
     assert_eq!(
@@ -407,7 +407,9 @@ fn fix_06_start_delay_of_an_effect_started_during_pause_counts_from_continue() {
     );
     let handle = download(&mut engine, delayed);
     engine.pause(us(0));
-    engine.start(us(500), handle, 1, false, true).unwrap();
+    engine
+        .start(us(500), handle, 1, StartFlags::RESTART)
+        .unwrap();
     engine.continue_playback(us(10_000));
     assert_eq!(engine.render(us(10_999)).software_force, 0);
     assert_eq!(engine.state(handle), Some(EffectPlaybackState::Delayed));
@@ -423,7 +425,7 @@ fn fix_06_coordinator_start_during_pause() {
         .device_command(us(0), session, ProviderDeviceCommand::Pause)
         .unwrap();
     coordinator
-        .start_effect(us(0), session, handle, 1, false, true)
+        .start_effect(us(0), session, handle, 1, StartFlags::RESTART)
         .unwrap();
     assert_eq!(coordinator.render(us(1_000)).software_force, 0);
     assert!(drain_changes(&mut coordinator).is_empty());
@@ -441,7 +443,7 @@ fn fix_07_restart_into_delay_stops_the_firmware_condition_for_the_delay() {
     let mut delayed = spring();
     delayed.common.start_delay_us = 5_000;
     let handle = download(&mut engine, delayed);
-    engine.start(us(0), handle, 1, false, true).unwrap();
+    engine.start(us(0), handle, 1, StartFlags::RESTART).unwrap();
     assert!(engine.pop_condition_change().is_none());
     engine.render(us(5_000));
     assert_eq!(
@@ -449,7 +451,9 @@ fn fix_07_restart_into_delay_stops_the_firmware_condition_for_the_delay() {
         Start
     );
 
-    engine.start(us(6_000), handle, 1, false, true).unwrap();
+    engine
+        .start(us(6_000), handle, 1, StartFlags::RESTART)
+        .unwrap();
     assert_eq!(engine.state(handle), Some(EffectPlaybackState::Delayed));
     let stopped = engine.pop_condition_change().unwrap();
     assert_eq!((stopped.change.operation(), stopped.slot), (Stop, 0));
@@ -466,15 +470,15 @@ fn fix_07_restart_into_delay_stops_the_firmware_condition_for_the_delay() {
 fn fix_08_kind_change_is_rejected_and_the_effect_keeps_playing() {
     let mut engine = EffectEngine::new();
     let handle = download(&mut engine, spring());
-    engine.start(us(0), handle, 1, false, true).unwrap();
+    engine.start(us(0), handle, 1, StartFlags::RESTART).unwrap();
     let _ = engine.pop_condition_change();
     let damper = condition(common(INFINITE), ConditionKind::Damper, 1_000, 1_000);
     assert_eq!(
-        engine.upsert(handle, damper.clone(), false),
+        engine.upsert(handle, damper.clone()),
         Err(ResultCode::InvalidArgument)
     );
     assert_eq!(
-        engine.upsert(handle, constant(common(INFINITE), 1), false),
+        engine.upsert(handle, constant(common(INFINITE), 1)),
         Err(ResultCode::InvalidArgument)
     );
     assert_eq!(engine.definition(handle), Some(&spring()));
@@ -487,14 +491,7 @@ fn fix_08_kind_change_is_rejected_and_the_effect_keeps_playing() {
     let session = coordinator.open_session(us(0), None).unwrap();
     let handle = upsert(&mut coordinator, session, &spring());
     assert_eq!(
-        coordinator.upsert_effect(
-            us(0),
-            session,
-            handle,
-            EffectUpdateMask::ALL,
-            &damper,
-            false
-        ),
+        coordinator.upsert_effect(us(0), session, handle, EffectUpdateMask::ALL, &damper),
         Err(ResultCode::InvalidArgument)
     );
 }
@@ -568,7 +565,7 @@ fn fix_11_kept_each_iteration_replays_envelope_and_phase() {
         &mut engine,
         periodic(common(3_000), Waveform::Sine, 10_000, 0, 0, 4_000),
     );
-    engine.start(us(0), handle, 2, false, true).unwrap();
+    engine.start(us(0), handle, 2, StartFlags::RESTART).unwrap();
     for t in [0, 700, 1_000, 2_999] {
         let first = engine.render(us(t)).software_force;
         let second = engine.render(us(t + 3_000)).software_force;
@@ -588,7 +585,7 @@ fn fix_12_condition_changes_coalesce_per_slot_and_keep_stop_before_start() {
 
     // Start then pause before the runtime drained: the Start was never
     // delivered, only the (harmless) Stop remains.
-    engine.start(us(0), first, 1, false, true).unwrap();
+    engine.start(us(0), first, 1, StartFlags::RESTART).unwrap();
     engine.pause(us(0));
     assert_eq!(kinds(&mut engine), vec![(Stop, 0, first)]);
 
@@ -604,8 +601,8 @@ fn fix_12_condition_changes_coalesce_per_slot_and_keep_stop_before_start() {
 
     // Start then Update: one Start with the latest parameters, in the order
     // the slots were first touched.
-    engine.start(us(2), second, 1, false, true).unwrap();
-    engine.start(us(2), third, 1, false, true).unwrap();
+    engine.start(us(2), second, 1, StartFlags::RESTART).unwrap();
+    engine.start(us(2), third, 1, StartFlags::RESTART).unwrap();
     engine.set_game_gain(5_000).unwrap();
     let changes = drain_changes(&mut engine);
     let summary: Vec<_> = changes
@@ -620,7 +617,9 @@ fn fix_12_condition_changes_coalesce_per_slot_and_keep_stop_before_start() {
     );
 
     // Solo: every Stop precedes the Start that reuses a slot.
-    engine.start(us(3), second, 1, true, true).unwrap();
+    engine
+        .start(us(3), second, 1, StartFlags::SOLO | StartFlags::RESTART)
+        .unwrap();
     assert_eq!(
         kinds(&mut engine),
         vec![
@@ -672,9 +671,9 @@ fn a_negative_direction_does_not_turn_a_spring_into_a_repelling_one() {
 
     let prepared = |direction: i32| {
         let mut engine = EffectEngine::new();
-        let handle = engine.upsert(0, spring(direction), false).expect("upsert");
+        let handle = engine.upsert(0, spring(direction)).expect("upsert");
         engine
-            .start(Micros(0), handle, 1, false, false)
+            .start(Micros(0), handle, 1, StartFlags::empty())
             .expect("start");
         engine.render(Micros(0));
         let change = engine.pop_condition_change().expect("a condition change");
