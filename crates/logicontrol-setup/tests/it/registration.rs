@@ -2,9 +2,7 @@
 
 //! register / status / unregister on the in-memory registry.
 
-mod common;
-
-use common::*;
+use crate::common::*;
 use logicontrol_protocol::provider_registry as pr;
 use logicontrol_setup::Plan;
 use logicontrol_setup::engine::{
@@ -54,7 +52,7 @@ fn status_of(
 
 #[test]
 fn install_status_uninstall_from_empty_leaves_no_trace() {
-    let (_dir, state) = common::state();
+    let (_dir, state) = crate::common::state();
     let mut registry = MemoryRegistry::new();
     let start = registry.snapshot();
     assert_eq!(
@@ -111,7 +109,7 @@ fn install_status_uninstall_from_empty_leaves_no_trace() {
 
 #[test]
 fn neighbours_are_untouched_and_only_created_parents_are_removed() {
-    let (_dir, state) = common::state();
+    let (_dir, state) = crate::common::state();
     let mut registry = with_neighbours();
     let start = registry.snapshot();
     let report = register(&mut registry, &state, X64, X86, false).unwrap();
@@ -135,7 +133,7 @@ fn neighbours_are_untouched_and_only_created_parents_are_removed() {
 
 #[test]
 fn foreign_provider_is_refused_then_replaced_and_restored() {
-    let (_dir, state) = common::state();
+    let (_dir, state) = crate::common::state();
     let mut registry = with_neighbours();
     let ff = plan::force_feedback_key(Hive::LocalMachine, 0xC29B);
     registry.seed(&ff, "CLSID", RegValue::string(OTHER_CLSID));
@@ -231,7 +229,7 @@ fn foreign_provider_is_refused_then_replaced_and_restored() {
 #[test]
 fn live_legacy_registration_is_refused_stale_one_is_replaced() {
     // Live: the old C++ DLL still exists.
-    let (_dir, state) = common::state();
+    let (_dir, state) = crate::common::state();
     let mut registry = MemoryRegistry::new();
     seed_legacy(&mut registry, "C:\\repo\\out\\LogiControl.Ffb.dll");
     let start = registry.snapshot();
@@ -259,7 +257,7 @@ fn live_legacy_registration_is_refused_stale_one_is_replaced() {
     assert_eq!(registry.snapshot(), start, "legacy registration put back");
 
     // Stale: its DLL is gone, so install replaces it without the flag.
-    let (_dir, state) = common::state();
+    let (_dir, state) = crate::common::state();
     let mut registry = MemoryRegistry::new();
     seed_legacy(&mut registry, "C:\\missing\\LogiControl.Ffb.dll");
     let start = registry.snapshot();
@@ -283,7 +281,7 @@ fn live_legacy_registration_is_refused_stale_one_is_replaced() {
 
 #[test]
 fn third_party_changes_are_left_alone_and_reported() {
-    let (_dir, state) = common::state();
+    let (_dir, state) = crate::common::state();
     let mut registry = MemoryRegistry::new();
     register(&mut registry, &state, X64, X86, false).unwrap();
     let ff = plan::force_feedback_key(Hive::LocalMachine, 0xC29A);
@@ -352,7 +350,7 @@ fn third_party_changes_are_left_alone_and_reported() {
 }
 
 fn count_writes() -> usize {
-    let (_dir, state) = common::state();
+    let (_dir, state) = crate::common::state();
     let mut registry = with_neighbours();
     register(&mut registry, &state, X64, X86, false).unwrap();
     registry.write_count()
@@ -377,7 +375,7 @@ fn every_failing_write_rolls_back_to_the_start() {
 
 fn fail_at(index: usize) {
     {
-        let (_dir, state) = common::state();
+        let (_dir, state) = crate::common::state();
         let mut registry = with_neighbours();
         let start = registry.snapshot();
         registry.set_fault_hook(Box::new(move |n| {
@@ -401,7 +399,7 @@ fn fail_at(index: usize) {
 
 #[test]
 fn failed_update_rolls_back_to_the_previous_registration() {
-    let (_dir, state) = common::state();
+    let (_dir, state) = crate::common::state();
     let mut registry = MemoryRegistry::new();
     register(&mut registry, &state, X64, X86, false).unwrap();
     let before = registry.snapshot();
@@ -429,7 +427,7 @@ fn failed_update_rolls_back_to_the_previous_registration() {
 fn failing_rollback_is_reported_and_uninstall_recovers() {
     let total = count_writes();
     for index in [1, total / 3, total - 1] {
-        let (_dir, state) = common::state();
+        let (_dir, state) = crate::common::state();
         let mut registry = with_neighbours();
         let start = registry.snapshot();
         // Fail the chosen write and every later one, so the undo fails too.
@@ -465,7 +463,7 @@ fn failing_rollback_is_reported_and_uninstall_recovers() {
 
 #[test]
 fn double_install_is_idempotent_and_path_change_updates_only_owned_values() {
-    let (_dir, state) = common::state();
+    let (_dir, state) = crate::common::state();
     let mut registry = with_neighbours();
     let start = registry.snapshot();
     register(&mut registry, &state, X64, X86, false).unwrap();
@@ -559,7 +557,7 @@ fn damaged_or_missing_state_is_refused_without_changes() {
         ),
     ];
     for (name, damage) in cases {
-        let (_dir, state) = common::state();
+        let (_dir, state) = crate::common::state();
         let mut registry = MemoryRegistry::new();
         register(&mut registry, &state, X64, X86, false).unwrap();
         damage(&state);
@@ -585,7 +583,7 @@ fn damaged_or_missing_state_is_refused_without_changes() {
     }
 
     // Missing manifest while registered: refuse; nothing removed.
-    let (_dir, state) = common::state();
+    let (_dir, state) = crate::common::state();
     let mut registry = MemoryRegistry::new();
     register(&mut registry, &state, X64, X86, false).unwrap();
     std::fs::remove_file(state.manifest_path()).unwrap();
@@ -599,7 +597,7 @@ fn damaged_or_missing_state_is_refused_without_changes() {
 
 #[test]
 fn tampering_messages_are_specific() {
-    let (_dir, state) = common::state();
+    let (_dir, state) = crate::common::state();
     let mut registry = MemoryRegistry::new();
     register(&mut registry, &state, X64, X86, false).unwrap();
     std::fs::write(state.manifest_path(), b"[]").unwrap();
@@ -613,7 +611,7 @@ fn tampering_messages_are_specific() {
 
 #[test]
 fn partial_uninstall_keeps_the_rest_for_a_retry() {
-    let (_dir, state) = common::state();
+    let (_dir, state) = crate::common::state();
     let mut registry = with_neighbours();
     let start = registry.snapshot();
     register(&mut registry, &state, X64, X86, false).unwrap();
@@ -639,7 +637,7 @@ fn partial_uninstall_keeps_the_rest_for_a_retry() {
 
 #[test]
 fn status_reports_each_repair_reason() {
-    let (_dir, state) = common::state();
+    let (_dir, state) = crate::common::state();
     let mut registry = MemoryRegistry::new();
     register(&mut registry, &state, X64, X86, false).unwrap();
 
@@ -664,7 +662,7 @@ fn status_reports_each_repair_reason() {
     assert_eq!(status.wheels[3].hives[1].mismatched_values, 1);
 
     // The registered DLL disappeared.
-    let (_dir, state) = common::state();
+    let (_dir, state) = crate::common::state();
     let mut registry = MemoryRegistry::new();
     register(&mut registry, &state, "C:\\missing\\x64.dll", X86, false).unwrap();
     let status = status_of(&registry, &state, None);

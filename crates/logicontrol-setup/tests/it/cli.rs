@@ -3,9 +3,7 @@
 //! The command line, driven through a fake host (in-memory registry, temp
 //! directories, synthetic DLL headers).
 
-mod common;
-
-use common::*;
+use crate::common::*;
 use logicontrol_setup::cli::{self, CommandResult, Host, Outcome};
 use logicontrol_setup::discovery;
 use logicontrol_setup::registry::Registry;

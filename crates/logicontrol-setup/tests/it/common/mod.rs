@@ -3,8 +3,6 @@
 //! Shared test helpers. Everything runs on the in-memory registry and temp
 //! directories; the real registry is never touched.
 
-#![allow(dead_code)]
-
 use logicontrol_setup::plan;
 use logicontrol_setup::registry::memory::MemoryRegistry;
 use logicontrol_setup::state::StateDir;
