@@ -13,45 +13,34 @@ use std::str::FromStr;
 pub const INSTANCE_ENV_VAR: &str = "LOGICONTROL_IPC_INSTANCE";
 
 /// Common pipe-name prefix for protocol v2 (renamed on every major bump).
-pub const PIPE_BASE_NAME: &str = "LogiControl.v2";
+const PIPE_BASE_NAME: &str = "LogiControl.v2";
 
 const PIPE_NAMESPACE: &str = r"\\.\pipe\";
 
 /// Why a pipe name could not be built.
-#[derive(Clone, Eq, PartialEq, Debug)]
+#[derive(Clone, Eq, PartialEq, Debug, thiserror::Error)]
 pub enum NameError {
     /// The instance name does not match `[a-z0-9-]{1,32}`.
+    #[error(
+        "IPC instance name {value:?} does not match [a-z0-9-]{{1,{max}}}",
+        max = MAX_INSTANCE_NAME_BYTES
+    )]
     InvalidInstance {
         /// The rejected value (as received, possibly lossily decoded).
         value: String,
     },
     /// The current user's SID could not be read from the process token.
+    #[error("the current user's SID is unavailable{}", error_suffix(.os_error))]
     UserSidUnavailable {
         /// Win32 error code, when known.
         os_error: Option<i32>,
     },
 }
 
-impl fmt::Display for NameError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::InvalidInstance { value } => write!(
-                f,
-                "IPC instance name {value:?} does not match [a-z0-9-]{{1,{MAX_INSTANCE_NAME_BYTES}}}"
-            ),
-            Self::UserSidUnavailable {
-                os_error: Some(code),
-            } => {
-                write!(f, "the current user's SID is unavailable (error {code})")
-            }
-            Self::UserSidUnavailable { os_error: None } => {
-                f.write_str("the current user's SID is unavailable")
-            }
-        }
-    }
+/// ` (error {code})`, or nothing when the code is unknown.
+fn error_suffix(os_error: &Option<i32>) -> String {
+    os_error.map_or_else(String::new, |code| format!(" (error {code})"))
 }
-
-impl std::error::Error for NameError {}
 
 /// A validated test-instance name: `[a-z0-9-]{1,32}`.
 #[derive(Clone, Eq, PartialEq, Hash, Debug)]
@@ -96,6 +85,7 @@ impl InstanceName {
         }
     }
 
+    /// The validated name.
     pub fn as_str(&self) -> &str {
         &self.0
     }
@@ -174,10 +164,12 @@ impl PipeName {
         Self::for_current_user(role, instance.as_ref())
     }
 
+    /// The pipe's role.
     pub fn role(&self) -> Role {
         self.role
     }
 
+    /// The test instance, or None for the production name.
     pub fn instance(&self) -> Option<&InstanceName> {
         self.instance.as_ref()
     }
@@ -241,6 +233,22 @@ mod tests {
             Ok(Some(InstanceName::new("dev-2").unwrap()))
         );
         assert!(InstanceName::from_env_value(Some(OsString::from("Prod"))).is_err());
+    }
+
+    #[test]
+    fn name_errors_keep_their_text() {
+        assert_eq!(
+            InstanceName::new("Bad").unwrap_err().to_string(),
+            r#"IPC instance name "Bad" does not match [a-z0-9-]{1,32}"#
+        );
+        assert_eq!(
+            NameError::UserSidUnavailable { os_error: Some(5) }.to_string(),
+            "the current user's SID is unavailable (error 5)"
+        );
+        assert_eq!(
+            NameError::UserSidUnavailable { os_error: None }.to_string(),
+            "the current user's SID is unavailable"
+        );
     }
 
     #[test]
