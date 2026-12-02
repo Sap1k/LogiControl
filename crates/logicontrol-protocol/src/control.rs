@@ -4,17 +4,23 @@
 //!
 //! Wire form: UTF-8 JSON, camelCase field names, timestamps as RFC 3339,
 //! UUIDs as lowercase hyphenated strings, every enum as a camelCase string.
-//! Readers ignore unknown fields so minor versions can add fields.
+//! Readers ignore unknown fields so minor versions can add fields. The
+//! records are also what `profiles.v2.json` and export files store, so a
+//! field may be added (with a serde default) but never renamed, retyped or
+//! removed.
 //!
-//! This module is a frozen contract: fields may be added (with a serde
-//! default), but existing fields must not be renamed, retyped or removed.
+//! The control-pipe operations themselves are listed once, at the end of the
+//! module: [`ControlRequest`] ties each opcode to its request body and reply
+//! type, and [`AnyControlRequest`] decodes any of them by opcode.
 
 use crate::catalog::WheelDefinition;
 use crate::ipc::ErrorKind;
+use crate::ipc::opcode;
 use crate::model::{
     DeviceLifecycleState, ForceTestDirection, RuntimeSettings, WheelIdentityStatus, WheelModel,
 };
 use logicontrol_common::{ConfigurationId, DeviceId, Severity};
+use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
 use uuid::Uuid;
@@ -546,7 +552,8 @@ pub struct ForceTestLease {
     pub lease_ms: u32,
 }
 
-#[derive(Copy, Clone, Eq, PartialEq, Hash, Debug, Serialize, Deserialize)]
+/// An empty ResetEmergencyStop payload means the default, `confirm: false`.
+#[derive(Copy, Clone, Eq, PartialEq, Hash, Debug, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ResetEmergencyStopRequest {
     /// Must be true: the user confirmed the wheel is safe.
@@ -577,6 +584,351 @@ pub struct BrokerInfo {
     /// When false, the soft-stop tuning values are stored but have no effect.
     #[serde(default)]
     pub soft_stop_enabled: bool,
+}
+
+// ---------------------------------------------------------------------------
+// Typed control requests.
+
+/// How a control request's payload is shaped.
+#[derive(Copy, Clone, Eq, PartialEq, Hash, Debug)]
+pub enum RequestBody {
+    /// The request has no body; a non-empty payload is malformed.
+    Empty,
+    /// The request has no body and any payload is ignored unread
+    /// (Emergency Stop must never wait on a parse).
+    Ignored,
+    /// A JSON body is required; an empty payload is malformed JSON.
+    Json,
+    /// An empty payload means the body's `Default`. Encoding always sends JSON.
+    JsonOrEmpty,
+    /// An empty payload means the body's `Default`. Encoding sends an empty
+    /// payload for the default and JSON otherwise.
+    DefaultAsEmpty,
+}
+
+/// How a successful control reply's payload is shaped.
+#[derive(Copy, Clone, Eq, PartialEq, Hash, Debug)]
+pub enum ReplyBody {
+    /// The reply is empty (`Response = ()`); a client ignores any payload.
+    Empty,
+    /// The reply is one JSON record.
+    Json,
+    /// The reply is one JSON record, or empty for "unchanged" / "nothing
+    /// newer" (`Response = Option<record>`, empty = `None`).
+    OptionalJson,
+}
+
+/// Why a control payload cannot be encoded or decoded.
+#[derive(Debug, thiserror::Error)]
+pub enum ControlCodecError {
+    /// The opcode is not a control request (unknown, or another role's).
+    /// The broker answers `Unsupported` / `UnsupportedOperation`.
+    #[error("opcode {0:#06x} is not supported")]
+    UnknownOpcode(u16),
+    /// A request without a body ([`RequestBody::Empty`]) carried a payload.
+    #[error("this request takes no payload")]
+    UnexpectedPayload,
+    /// JSON (de)serialisation failed. `Display` is serde_json's message alone,
+    /// so callers can add their own context.
+    #[error("{0}")]
+    Json(serde_json::Error),
+}
+
+/// One control-pipe operation: its opcode, the shape of its payload and of
+/// its successful reply, and the codecs for both. Implemented by one type per
+/// opcode (unit structs for requests without a body, newtypes over the body
+/// record otherwise); [`AnyControlRequest`] is the union of all of them.
+///
+/// A failed reply (`status != Ok`) carries an
+/// [`crate::ipc::error_body::ErrorBody`] instead and is not decoded here.
+pub trait ControlRequest: Sized {
+    /// The opcode (`0x0100..`, see [`crate::ipc::opcode`]).
+    const OPCODE: u16;
+    /// How the request payload is shaped.
+    const BODY: RequestBody;
+    /// How a successful reply is shaped.
+    const REPLY: ReplyBody;
+    /// A successful reply: the JSON record, `Option<record>` for
+    /// [`ReplyBody::OptionalJson`], or `()` for [`ReplyBody::Empty`].
+    type Response;
+
+    /// Encodes the request payload according to [`Self::BODY`].
+    fn encode(&self) -> Result<Vec<u8>, ControlCodecError>;
+    /// Decodes a request payload received with [`Self::OPCODE`].
+    fn decode(payload: &[u8]) -> Result<Self, ControlCodecError>;
+    /// Encodes a successful reply according to [`Self::REPLY`].
+    fn encode_response(response: &Self::Response) -> Result<Vec<u8>, ControlCodecError>;
+    /// Decodes the payload of a successful reply.
+    fn decode_response(payload: &[u8]) -> Result<Self::Response, ControlCodecError>;
+}
+
+fn to_json<T: Serialize>(value: &T) -> Result<Vec<u8>, ControlCodecError> {
+    serde_json::to_vec(value).map_err(ControlCodecError::Json)
+}
+
+fn from_json<T: DeserializeOwned>(payload: &[u8]) -> Result<T, ControlCodecError> {
+    serde_json::from_slice(payload).map_err(ControlCodecError::Json)
+}
+
+fn from_json_or_default<T: DeserializeOwned + Default>(
+    payload: &[u8],
+) -> Result<T, ControlCodecError> {
+    if payload.is_empty() {
+        Ok(T::default())
+    } else {
+        from_json(payload)
+    }
+}
+
+fn to_json_unless_default<T: Serialize + Default + PartialEq>(
+    value: &T,
+) -> Result<Vec<u8>, ControlCodecError> {
+    if *value == T::default() {
+        Ok(Vec::new())
+    } else {
+        to_json(value)
+    }
+}
+
+fn expect_no_payload(payload: &[u8]) -> Result<(), ControlCodecError> {
+    if payload.is_empty() {
+        Ok(())
+    } else {
+        Err(ControlCodecError::UnexpectedPayload)
+    }
+}
+
+fn ignore_payload(_payload: &[u8]) -> Result<(), ControlCodecError> {
+    Ok(())
+}
+
+fn encode_no_reply(_response: &()) -> Result<Vec<u8>, ControlCodecError> {
+    Ok(Vec::new())
+}
+
+fn decode_optional<T: DeserializeOwned>(payload: &[u8]) -> Result<Option<T>, ControlCodecError> {
+    if payload.is_empty() {
+        Ok(None)
+    } else {
+        from_json(payload).map(Some)
+    }
+}
+
+fn encode_optional<T: Serialize>(response: &Option<T>) -> Result<Vec<u8>, ControlCodecError> {
+    response.as_ref().map_or_else(|| Ok(Vec::new()), to_json)
+}
+
+/// Generates, from one list, a [`ControlRequest`] type per opcode and
+/// [`AnyControlRequest`]. Entry syntax:
+/// `Name(Body?) = OPCODE, body_kind => reply_kind(Record?);` where
+/// `body_kind` is `empty`, `ignored`, `json`, `json_or_empty` or
+/// `default_as_empty` and `reply_kind` is `empty()`, `json(T)` or `optional(T)`.
+macro_rules! control_requests {
+    (@body empty) => { RequestBody::Empty };
+    (@body ignored) => { RequestBody::Ignored };
+    (@body json) => { RequestBody::Json };
+    (@body json_or_empty) => { RequestBody::JsonOrEmpty };
+    (@body default_as_empty) => { RequestBody::DefaultAsEmpty };
+
+    (@check_unit empty) => { expect_no_payload };
+    (@check_unit ignored) => { ignore_payload };
+
+    (@encode_body json) => { to_json };
+    (@encode_body json_or_empty) => { to_json };
+    (@encode_body default_as_empty) => { to_json_unless_default };
+    (@decode_body json) => { from_json };
+    (@decode_body json_or_empty) => { from_json_or_default };
+    (@decode_body default_as_empty) => { from_json_or_default };
+
+    (@reply empty) => { ReplyBody::Empty };
+    (@reply json) => { ReplyBody::Json };
+    (@reply optional) => { ReplyBody::OptionalJson };
+    (@response empty ()) => { () };
+    (@response json ($record:ty)) => { $record };
+    (@response optional ($record:ty)) => { Option<$record> };
+    (@encode_reply empty) => { encode_no_reply };
+    (@encode_reply json) => { to_json };
+    (@encode_reply optional) => { encode_optional };
+    // An empty reply ignores whatever payload arrived, as the client always has.
+    (@decode_reply empty) => { ignore_payload };
+    (@decode_reply json) => { from_json };
+    (@decode_reply optional) => { decode_optional };
+
+    (@one [$($doc:tt)*] $name:ident () $op:ident $body:ident $reply:ident ($($record:ty)?)) => {
+        $($doc)*
+        #[derive(Copy, Clone, Eq, PartialEq, Hash, Debug, Default)]
+        pub struct $name;
+
+        impl ControlRequest for $name {
+            const OPCODE: u16 = opcode::$op;
+            const BODY: RequestBody = control_requests!(@body $body);
+            const REPLY: ReplyBody = control_requests!(@reply $reply);
+            type Response = control_requests!(@response $reply ($($record)?));
+
+            fn encode(&self) -> Result<Vec<u8>, ControlCodecError> {
+                Ok(Vec::new())
+            }
+
+            fn decode(payload: &[u8]) -> Result<Self, ControlCodecError> {
+                let check = control_requests!(@check_unit $body);
+                check(payload).map(|()| Self)
+            }
+
+            fn encode_response(response: &Self::Response) -> Result<Vec<u8>, ControlCodecError> {
+                let encode = control_requests!(@encode_reply $reply);
+                encode(response)
+            }
+
+            fn decode_response(payload: &[u8]) -> Result<Self::Response, ControlCodecError> {
+                let decode = control_requests!(@decode_reply $reply);
+                decode(payload)
+            }
+        }
+    };
+
+    (@one [$($doc:tt)*] $name:ident ($request:ty) $op:ident $body:ident $reply:ident ($($record:ty)?)) => {
+        $($doc)*
+        #[derive(Clone, Eq, PartialEq, Debug)]
+        pub struct $name(pub $request);
+
+        impl ControlRequest for $name {
+            const OPCODE: u16 = opcode::$op;
+            const BODY: RequestBody = control_requests!(@body $body);
+            const REPLY: ReplyBody = control_requests!(@reply $reply);
+            type Response = control_requests!(@response $reply ($($record)?));
+
+            fn encode(&self) -> Result<Vec<u8>, ControlCodecError> {
+                let encode = control_requests!(@encode_body $body);
+                encode(&self.0)
+            }
+
+            fn decode(payload: &[u8]) -> Result<Self, ControlCodecError> {
+                let decode = control_requests!(@decode_body $body);
+                decode(payload).map(Self)
+            }
+
+            fn encode_response(response: &Self::Response) -> Result<Vec<u8>, ControlCodecError> {
+                let encode = control_requests!(@encode_reply $reply);
+                encode(response)
+            }
+
+            fn decode_response(payload: &[u8]) -> Result<Self::Response, ControlCodecError> {
+                let decode = control_requests!(@decode_reply $reply);
+                decode(payload)
+            }
+        }
+    };
+
+    ($(
+        $(#[doc = $doc:literal])+
+        $name:ident($($request:ty)?) = $op:ident, $body:ident => $reply:ident($($record:ty)?);
+    )+) => {
+        $(control_requests!(
+            @one [$(#[doc = $doc])+] $name ($($request)?) $op $body $reply ($($record)?)
+        );)+
+
+        /// Any control-pipe request, one variant per opcode, each holding that
+        /// opcode's [`ControlRequest`] type. The broker decodes a frame with
+        /// [`AnyControlRequest::decode`] and matches on the variant.
+        #[derive(Clone, Eq, PartialEq, Debug)]
+        pub enum AnyControlRequest {
+            $(
+                $(#[doc = $doc])+
+                $name($name),
+            )+
+        }
+
+        impl AnyControlRequest {
+            /// Every control opcode, in the order of the variants.
+            pub const OPCODES: &'static [u16] = &[$(opcode::$op),+];
+
+            /// Decodes the payload of a control request with `opcode`.
+            /// Opcodes that are not control requests (including Hello,
+            /// Goodbye and every provider opcode) are
+            /// [`ControlCodecError::UnknownOpcode`].
+            pub fn decode(opcode: u16, payload: &[u8]) -> Result<Self, ControlCodecError> {
+                match opcode {
+                    $(opcode::$op => $name::decode(payload).map(Self::$name),)+
+                    other => Err(ControlCodecError::UnknownOpcode(other)),
+                }
+            }
+
+            /// The opcode of this request.
+            pub const fn opcode(&self) -> u16 {
+                match self {
+                    $(Self::$name(_) => opcode::$op,)+
+                }
+            }
+
+            /// Encodes the request payload.
+            pub fn encode(&self) -> Result<Vec<u8>, ControlCodecError> {
+                match self {
+                    $(Self::$name(request) => request.encode(),)+
+                }
+            }
+        }
+
+        $(
+            impl From<$name> for AnyControlRequest {
+                fn from(request: $name) -> Self {
+                    Self::$name(request)
+                }
+            }
+        )+
+    };
+}
+
+control_requests! {
+    /// GetOverview (`0x0100`): the overview. With a revision in
+    /// `if_changed_since` the reply is empty (`None`) when nothing changed;
+    /// the default request travels as an empty payload.
+    GetOverview(OverviewRequest) = GET_OVERVIEW, default_as_empty => optional(Overview);
+    /// SelectWheel (`0x0101`): selects a wheel (device ID zero = automatic).
+    SelectWheel(SelectWheelRequest) = SELECT_WHEEL, json => json(Overview);
+    /// GetProfiles (`0x0102`): one saved wheel's default settings and profiles.
+    GetProfiles(WheelConfigurationRequest) = GET_PROFILES, json => json(WheelProfileSet);
+    /// ValidateProfile (`0x0103`): checks a profile without saving it.
+    ValidateProfile(UpsertProfileRequest) = VALIDATE_PROFILE, json => json(ValidationReport);
+    /// UpsertProfile (`0x0104`): creates or updates a profile.
+    UpsertProfile(UpsertProfileRequest) = UPSERT_PROFILE, json => json(GameProfileInfo);
+    /// DeleteProfile (`0x0105`).
+    DeleteProfile(DeleteProfileRequest) = DELETE_PROFILE, json => empty();
+    /// SetWheelDefault (`0x0106`): a saved wheel's default settings.
+    SetWheelDefault(SetWheelDefaultRequest) = SET_WHEEL_DEFAULT, json => json(WheelProfileSet);
+    /// ImportProfiles (`0x0107`): imports, or previews, an export document.
+    ImportProfiles(ImportRequest) = IMPORT_PROFILES, json => json(ImportSummary);
+    /// RemoveWheelConfiguration (`0x0108`): forgets a saved wheel.
+    RemoveWheelConfiguration(WheelConfigurationRequest) = REMOVE_WHEEL_CONFIGURATION, json => empty();
+    /// GetRecentApplications (`0x0109`).
+    GetRecentApplications() = GET_RECENT_APPLICATIONS, empty => json(Vec<RecentApplicationInfo>);
+    /// StartInputMonitor (`0x010A`).
+    StartInputMonitor() = START_INPUT_MONITOR, empty => empty();
+    /// GetInputSnapshot (`0x010B`): the reply is empty (`None`) when no
+    /// snapshot newer than `after_sequence` exists. An empty payload means
+    /// `after_sequence = 0`.
+    GetInputSnapshot(InputSnapshotRequest) = GET_INPUT_SNAPSHOT, json_or_empty => optional(InputSnapshot);
+    /// StopInputMonitor (`0x010C`).
+    StopInputMonitor() = STOP_INPUT_MONITOR, empty => empty();
+    /// GetDiagnostics (`0x010D`): the support snapshot.
+    GetDiagnostics() = GET_DIAGNOSTICS, empty => json(DiagnosticSnapshot);
+    /// GetDiagnosticEvents (`0x010E`): one page of the event ring.
+    GetDiagnosticEvents(DiagnosticPageRequest) = GET_DIAGNOSTIC_EVENTS, json => json(DiagnosticEventPage);
+    /// GetTelemetry (`0x010F`).
+    GetTelemetry() = GET_TELEMETRY, empty => json(BrokerTelemetryStatus);
+    /// GetRuntimeSettings (`0x0110`): the live tuning (`0..=10_000` gains).
+    GetRuntimeSettings() = GET_RUNTIME_SETTINGS, empty => json(RuntimeSettings);
+    /// SetRuntimeSettings (`0x0111`).
+    SetRuntimeSettings(RuntimeSettings) = SET_RUNTIME_SETTINGS, json => empty();
+    /// EmergencyStop (`0x0112`): always succeeds; any payload is ignored.
+    EmergencyStop() = EMERGENCY_STOP, ignored => empty();
+    /// ResetEmergencyStop (`0x0113`): an empty payload means `confirm: false`.
+    ResetEmergencyStop(ResetEmergencyStopRequest) = RESET_EMERGENCY_STOP, json_or_empty => empty();
+    /// SetForceTest (`0x0114`): starts, renews or stops the force test.
+    SetForceTest(ForceTestRequest) = SET_FORCE_TEST, json => json(ForceTestLease);
+    /// Shutdown (`0x0115`): an empty payload means no reason.
+    Shutdown(ShutdownRequest) = SHUTDOWN, json_or_empty => empty();
+    /// GetBrokerInfo (`0x0116`).
+    GetBrokerInfo() = GET_BROKER_INFO, empty => json(BrokerInfo);
 }
 
 #[cfg(test)]
@@ -720,5 +1072,290 @@ mod tests {
         assert_eq!(request.device_id, DeviceId(3));
         let request: OverviewRequest = serde_json::from_str("{}").unwrap();
         assert_eq!(request.if_changed_since, None);
+    }
+
+    fn wheel() -> ConfigurationId {
+        ConfigurationId(Uuid::from_u128(0x0123_4567_89AB_CDEF_0123_4567_89AB_CDEF))
+    }
+
+    fn upsert() -> UpsertProfileRequest {
+        UpsertProfileRequest {
+            wheel_configuration_id: wheel(),
+            id: Some(Uuid::from_u128(7)),
+            name: "Racer".into(),
+            executable_path: r"C:\Games\racer.exe".into(),
+            product_name: "Racer".into(),
+            publisher: "Studio".into(),
+            settings: WheelTuningSettings::DEFAULT,
+        }
+    }
+
+    /// One request per control opcode, with non-default bodies.
+    fn every_request() -> Vec<AnyControlRequest> {
+        vec![
+            GetOverview(OverviewRequest {
+                if_changed_since: Some(41),
+            })
+            .into(),
+            SelectWheel(SelectWheelRequest {
+                device_id: DeviceId(3),
+            })
+            .into(),
+            GetProfiles(WheelConfigurationRequest {
+                wheel_configuration_id: wheel(),
+            })
+            .into(),
+            ValidateProfile(upsert()).into(),
+            UpsertProfile(upsert()).into(),
+            DeleteProfile(DeleteProfileRequest {
+                wheel_configuration_id: wheel(),
+                profile_id: Uuid::from_u128(7),
+            })
+            .into(),
+            SetWheelDefault(SetWheelDefaultRequest {
+                wheel_configuration_id: wheel(),
+                settings: WheelTuningSettings {
+                    range_degrees: 540,
+                    ..WheelTuningSettings::DEFAULT
+                },
+            })
+            .into(),
+            ImportProfiles(ImportRequest {
+                wheel_configuration_id: wheel(),
+                document: ProfileExportDocument {
+                    schema_version: ProfileExportDocument::SCHEMA_VERSION,
+                    model: WheelModel::G27,
+                    profiles: vec![ExportedProfile {
+                        name: "Racer".into(),
+                        executable_path: String::new(),
+                        executable_name: "racer.exe".into(),
+                        product_name: String::new(),
+                        publisher: String::new(),
+                        settings: WheelTuningSettings::DEFAULT,
+                    }],
+                },
+                conflict: ImportConflictPolicy::Replace,
+                dry_run: true,
+            })
+            .into(),
+            RemoveWheelConfiguration(WheelConfigurationRequest {
+                wheel_configuration_id: wheel(),
+            })
+            .into(),
+            GetRecentApplications.into(),
+            StartInputMonitor.into(),
+            GetInputSnapshot(InputSnapshotRequest { after_sequence: 9 }).into(),
+            StopInputMonitor.into(),
+            GetDiagnostics.into(),
+            GetDiagnosticEvents(DiagnosticPageRequest {
+                offset: 2,
+                count: 50,
+                min_severity: Some(Severity::Warning),
+            })
+            .into(),
+            GetTelemetry.into(),
+            GetRuntimeSettings.into(),
+            SetRuntimeSettings(RuntimeSettings {
+                range_degrees: 540,
+                ..RuntimeSettings::DEFAULT
+            })
+            .into(),
+            EmergencyStop.into(),
+            ResetEmergencyStop(ResetEmergencyStopRequest { confirm: true }).into(),
+            SetForceTest(ForceTestRequest {
+                wheel_configuration_id: wheel(),
+                direction: ForceTestDirection::Right,
+                model: WheelModel::DrivingForceGT,
+                vendor_id: 0x046D,
+                product_id: 0xC29A,
+                revision: 0x1326,
+            })
+            .into(),
+            Shutdown(ShutdownRequest {
+                reason: "update".into(),
+            })
+            .into(),
+            GetBrokerInfo.into(),
+        ]
+    }
+
+    #[test]
+    fn every_control_request_round_trips() {
+        let requests = every_request();
+        let opcodes: Vec<u16> = requests.iter().map(AnyControlRequest::opcode).collect();
+        assert_eq!(opcodes, AnyControlRequest::OPCODES);
+        // Exactly the control-only opcodes: Hello and Goodbye belong to the transport.
+        let control_only: Vec<u16> = (0..=u16::MAX)
+            .filter(|op| opcode::is_control(*op) && *op != opcode::HELLO && *op != opcode::GOODBYE)
+            .collect();
+        assert_eq!(opcodes, control_only);
+        for request in requests {
+            let payload = request.encode().unwrap();
+            let decoded = AnyControlRequest::decode(request.opcode(), &payload).unwrap();
+            assert_eq!(decoded, request, "{:#06x}", request.opcode());
+        }
+    }
+
+    #[test]
+    fn request_bodies_are_the_dto_json() {
+        // The typed requests put the existing records on the wire unchanged.
+        let request = SelectWheel(SelectWheelRequest {
+            device_id: DeviceId(3),
+        });
+        assert_eq!(request.encode().unwrap(), br#"{"deviceId":3}"#);
+        assert_eq!(GetTelemetry.encode().unwrap(), b"");
+        assert_eq!(SelectWheel::OPCODE, opcode::SELECT_WHEEL);
+        assert_eq!(SelectWheel::BODY, RequestBody::Json);
+        assert_eq!(SelectWheel::REPLY, ReplyBody::Json);
+    }
+
+    #[test]
+    fn unknown_and_foreign_opcodes_are_refused() {
+        for op in [
+            0x0F00,
+            opcode::HELLO,
+            opcode::GOODBYE,
+            opcode::HEARTBEAT,
+            opcode::START_EFFECT,
+            opcode::GET_BROKER_INFO + 1,
+        ] {
+            assert!(
+                matches!(
+                    AnyControlRequest::decode(op, &[]),
+                    Err(ControlCodecError::UnknownOpcode(found)) if found == op
+                ),
+                "{op:#06x}"
+            );
+        }
+        assert_eq!(
+            ControlCodecError::UnknownOpcode(0x0F00).to_string(),
+            "opcode 0x0f00 is not supported"
+        );
+    }
+
+    #[test]
+    fn body_on_a_bodyless_request_is_refused() {
+        for op in [
+            opcode::GET_RECENT_APPLICATIONS,
+            opcode::START_INPUT_MONITOR,
+            opcode::STOP_INPUT_MONITOR,
+            opcode::GET_DIAGNOSTICS,
+            opcode::GET_TELEMETRY,
+            opcode::GET_RUNTIME_SETTINGS,
+            opcode::GET_BROKER_INFO,
+        ] {
+            assert!(
+                matches!(
+                    AnyControlRequest::decode(op, b"{}"),
+                    Err(ControlCodecError::UnexpectedPayload)
+                ),
+                "{op:#06x}"
+            );
+            assert!(AnyControlRequest::decode(op, &[]).is_ok());
+        }
+        assert_eq!(
+            ControlCodecError::UnexpectedPayload.to_string(),
+            "this request takes no payload"
+        );
+        // Emergency Stop ignores its payload, whatever it is.
+        assert_eq!(
+            AnyControlRequest::decode(opcode::EMERGENCY_STOP, b"not json").unwrap(),
+            EmergencyStop.into()
+        );
+        assert_eq!(EmergencyStop::BODY, RequestBody::Ignored);
+    }
+
+    #[test]
+    fn required_bodies_reject_empty_and_malformed_json() {
+        for payload in [&b""[..], b"{", b"[]"] {
+            assert!(matches!(
+                AnyControlRequest::decode(opcode::SELECT_WHEEL, payload),
+                Err(ControlCodecError::Json(_))
+            ));
+        }
+        // Unknown fields are ignored, as for every control record.
+        assert_eq!(
+            SelectWheel::decode(br#"{"deviceId":3,"futureField":1}"#).unwrap(),
+            SelectWheel(SelectWheelRequest {
+                device_id: DeviceId(3)
+            })
+        );
+    }
+
+    #[test]
+    fn optional_bodies_default_when_empty() {
+        assert_eq!(
+            AnyControlRequest::decode(opcode::GET_OVERVIEW, &[]).unwrap(),
+            GetOverview(OverviewRequest::default()).into()
+        );
+        assert_eq!(
+            AnyControlRequest::decode(opcode::GET_INPUT_SNAPSHOT, &[]).unwrap(),
+            GetInputSnapshot(InputSnapshotRequest { after_sequence: 0 }).into()
+        );
+        assert_eq!(
+            AnyControlRequest::decode(opcode::RESET_EMERGENCY_STOP, &[]).unwrap(),
+            ResetEmergencyStop(ResetEmergencyStopRequest { confirm: false }).into()
+        );
+        assert_eq!(
+            AnyControlRequest::decode(opcode::SHUTDOWN, &[]).unwrap(),
+            Shutdown(ShutdownRequest::default()).into()
+        );
+        // GetOverview sends its default as an empty payload; the others always send JSON.
+        assert_eq!(
+            GetOverview(OverviewRequest::default()).encode().unwrap(),
+            b""
+        );
+        assert_eq!(
+            GetOverview(OverviewRequest {
+                if_changed_since: Some(4)
+            })
+            .encode()
+            .unwrap(),
+            br#"{"ifChangedSince":4}"#
+        );
+        assert_eq!(
+            GetInputSnapshot(InputSnapshotRequest::default())
+                .encode()
+                .unwrap(),
+            br#"{"afterSequence":0}"#
+        );
+        assert_eq!(
+            Shutdown(ShutdownRequest::default()).encode().unwrap(),
+            br#"{"reason":""}"#
+        );
+    }
+
+    #[test]
+    fn reply_shapes() {
+        // Optional replies: empty means "unchanged" / "nothing newer".
+        assert_eq!(GetOverview::REPLY, ReplyBody::OptionalJson);
+        assert_eq!(GetOverview::encode_response(&None).unwrap(), b"");
+        assert_eq!(GetOverview::decode_response(&[]).unwrap(), None);
+        assert_eq!(GetInputSnapshot::decode_response(&[]).unwrap(), None);
+        // Empty replies ignore any payload.
+        assert_eq!(DeleteProfile::encode_response(&()).unwrap(), b"");
+        assert!(DeleteProfile::decode_response(b"anything").is_ok());
+        assert!(EmergencyStop::decode_response(&[]).is_ok());
+        // JSON replies round-trip and reject an empty payload.
+        let lease = ForceTestLease { lease_ms: 350 };
+        let bytes = SetForceTest::encode_response(&lease).unwrap();
+        assert_eq!(bytes, br#"{"leaseMs":350}"#);
+        assert_eq!(SetForceTest::decode_response(&bytes).unwrap(), lease);
+        assert!(matches!(
+            SetForceTest::decode_response(&[]),
+            Err(ControlCodecError::Json(_))
+        ));
+        let settings = GetRuntimeSettings::encode_response(&RuntimeSettings::DEFAULT).unwrap();
+        assert_eq!(
+            GetRuntimeSettings::decode_response(&settings).unwrap(),
+            RuntimeSettings::DEFAULT
+        );
+        let none: Vec<RecentApplicationInfo> = Vec::new();
+        let bytes = GetRecentApplications::encode_response(&none).unwrap();
+        assert_eq!(bytes, b"[]");
+        assert_eq!(
+            GetRecentApplications::decode_response(&bytes).unwrap(),
+            none
+        );
     }
 }

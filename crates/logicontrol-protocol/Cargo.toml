@@ -13,7 +13,7 @@ publish.workspace = true
 # The DirectInput provider DLL depends on this crate with default features only,
 # so serde and friends stay behind `control`.
 default = []
-control = ["dep:serde", "dep:time", "uuid/serde", "logicontrol-common/serde"]
+control = ["dep:serde", "dep:serde_json", "dep:time", "uuid/serde", "logicontrol-common/serde"]
 
 [dependencies]
 logicontrol-common = { workspace = true }
@@ -22,6 +22,7 @@ num_enum = { workspace = true }
 bitflags = { workspace = true }
 thiserror = { workspace = true }
 serde = { workspace = true, optional = true }
+serde_json = { workspace = true, optional = true }
 time = { workspace = true, optional = true }
 
 [dev-dependencies]
