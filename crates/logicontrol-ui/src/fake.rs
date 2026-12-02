@@ -6,7 +6,7 @@
 //! [`FakeBroker`] holds the shared state; [`FakeBroker::connect`] returns a
 //! [`FakeClient`] (one per "connection", so input-monitor and force-test
 //! ownership behave as on the real pipe). The rules follow `docs/ipc-v2.md`
-//! and the legacy profile store: profile validation with specific
+//! and the profile store (`logicontrol-store`): profile validation with specific
 //! `ErrorKind`s, `ValidateProfile`, all-or-nothing imports with a dry run,
 //! overview revisions, the input monitor, the Emergency Stop latch and the
 //! force-test refusals and lease. Scripting hooks inject errors, latency,
@@ -1510,7 +1510,7 @@ impl ControlApi for NoBroker {
     }
 }
 
-/// Realistic demo records (previously E1's mock data).
+/// Realistic demo records: wheels, profiles, recent applications, events.
 pub mod demo {
     use super::*;
 

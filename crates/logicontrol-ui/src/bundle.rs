@@ -3,8 +3,7 @@
 //! Support bundle: privacy redaction and the ZIP archive handed to the host's
 //! file-save effect.
 //!
-//! The redaction rules come from the legacy `PrivacyRedactor` and
-//! `SupportBundleExporter`: the Windows user name becomes `[user]`, anything
+//! Redaction: the Windows user name becomes `[user]`, anything
 //! that looks like a Windows path becomes `[redacted path]`, GUID-like text
 //! becomes `[redacted identifier]`; executable and INF paths keep only their
 //! file name, device paths and configuration IDs are removed.
@@ -26,7 +25,8 @@ pub const REDACTED_ID: &str = "[redacted identifier]";
 pub const REDACTED_DEVICE_PATH: &str = "[redacted device path]";
 pub const REDACTED_USER: &str = "[user]";
 
-/// Same patterns as the legacy `PrivacyRedactor`.
+/// A drive (`X:\`) or UNC (`\\`) path, up to the end of the line or a
+/// character that cannot be part of a path.
 static WINDOWS_PATH: LazyLock<Option<Regex>> =
     LazyLock::new(|| Regex::new(r#"(?i)(?:[a-z]:\\|\\\\)[^\r\n"<>|]*"#).ok());
 static GUID_LIKE: LazyLock<Option<Regex>> = LazyLock::new(|| {

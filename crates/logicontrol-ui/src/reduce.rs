@@ -83,7 +83,7 @@ pub struct Startup {
     pub auto_launch: bool,
 }
 
-/// Broker process events raised by the host (E3).
+/// Broker process and tray events raised by the host.
 #[derive(Clone, Eq, PartialEq, Debug)]
 pub enum HostEvent {
     /// A broker process is up (launched by us or found running).

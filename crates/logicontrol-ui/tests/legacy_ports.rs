@@ -1,11 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! Ports of `tests/LogiControl.UI.Tests/UiPresentationTests.cs`.
-//!
-//! - `SidebarSelectionMatchesTheVisiblePage` -> `present::tests::page_presentation_round_trips`
-//!   (unit test next to the mapping) and `sidebar_selection_matches_the_visible_page` below.
-//! - `ApplicationSearchMatchesFriendlyMetadataAndExecutableName` -> below.
-//! - `SupportBundleRedactsPathsAndStableIdentifiersByDefault` -> below.
+//! Presentation rules: the sidebar selection follows the visible page (also
+//! `present::tests::page_presentation_round_trips`), application search
+//! matches friendly metadata and the executable name, and the support bundle
+//! redacts paths and stable identifiers by default.
 
 use std::io::{Cursor, Read};
 

@@ -1613,7 +1613,8 @@ mod tests {
         assert_eq!(monogram(""), "");
     }
 
-    /// Port of `UiPresentationTests.ApplicationSearchMatchesFriendlyMetadataAndExecutableName`.
+    /// Search matches the product name, the publisher and the executable
+    /// name, case-insensitively; blank text matches everything.
     #[test]
     fn application_search_matches_friendly_metadata_and_executable_name() {
         let app = RecentApplicationInfo {
@@ -1629,8 +1630,8 @@ mod tests {
         assert!(matches_search(&app, "  "));
     }
 
-    /// Port of `UiPresentationTests.SidebarSelectionMatchesTheVisiblePage`:
-    /// every state page maps to exactly one Slint page and back.
+    /// Every state page maps to exactly one Slint page and back, so the
+    /// sidebar selection matches the visible page.
     #[test]
     fn page_presentation_round_trips() {
         let pages = [

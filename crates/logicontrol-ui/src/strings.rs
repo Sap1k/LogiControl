@@ -81,7 +81,7 @@ pub fn selection_manual(wheel: &str) -> String {
     format!("LogiControl drives only the wheel you chose: {wheel}.")
 }
 
-// ---- Wheel lifecycle (ported from MainViewModel.LifecycleText/FriendlyReason) ----
+// ---- Wheel lifecycle ------------------------------------------------------------
 
 /// Short status for a wheel that is not ready yet.
 pub fn lifecycle_text(state: DeviceLifecycleState) -> &'static str {
