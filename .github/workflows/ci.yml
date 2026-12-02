@@ -3,9 +3,10 @@
 # Continuous integration for the Rust workspace. See docs/releasing.md.
 #
 # Jobs (all start in parallel):
-#   check (x64)    fmt, hardware guard, clippy + tests for x86_64, UI screenshots
-#   check (x86)    fmt, hardware guard, clippy + tests of the crates linked into
-#                  the 32-bit provider DLL, i686 workspace build
+#   check (x64)    fmt, hardware and provider-DLL dependency guards, clippy +
+#                  tests for x86_64, UI screenshots
+#   check (x86)    fmt, the same guards, clippy + tests of the crates linked
+#                  into the 32-bit provider DLL
 #   cargo-deny     advisories / bans, licences, sources (Linux, metadata only)
 #   package        release build, tools/release/package.ps1 and smoke-test.ps1
 #
@@ -22,7 +23,6 @@ on:
   push:
     branches:
       - main
-      - "rewrite/**"
   # Weekly: the toolchain channel is "stable" and the advisory database moves,
   # so a quiet branch can break without a commit.
   schedule:
@@ -102,14 +102,6 @@ jobs:
         if: matrix.arch == 'x64'
         continue-on-error: true
         run: |
-          $metadata = cargo metadata --no-deps --locked --format-version 1 | ConvertFrom-Json
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $ui = $metadata.packages | Where-Object name -eq 'logicontrol-ui'
-          $example = $ui.targets | Where-Object { $_.name -eq 'screenshot' -and $_.kind -contains 'example' }
-          if (-not $example) {
-            Write-Host 'logicontrol-ui has no screenshot example; skipping.'
-            exit 0
-          }
           cargo run -p logicontrol-ui --example screenshot --locked
           if ($LASTEXITCODE -ne 0) {
             Write-Host "::warning::The UI screenshot example failed with exit code $LASTEXITCODE."

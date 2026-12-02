@@ -98,7 +98,7 @@ DFGT evidence was produced by the earlier .NET/C++ implementation.
 
 | Crate | Role |
 |---|---|
-| `logicontrol-common` | `Micros`, `Clock`, `CancelToken`, IDs, `DiagnosticSink`; no I/O |
+| `logicontrol-common` | `Micros` and its clocks (`Clock`, `ManualClock`, `MonotonicClock`), `CancelToken`, `Worker` (background thread with bounded stop), `lock`/`ignore_poison`, `panic_text`, IDs (`SessionId`, `DeviceId`, `ConfigurationId`), `DiagnosticSink`; no files, devices or handles |
 | `logicontrol-protocol` | Wheel catalog, report encoders, effect model and validator, effect codec, IPC v2 frames and messages, control records (feature `control`), provider registry data; deterministic, no I/O |
 | `logicontrol-hid` | HID traits, Win32 backend (feature `win32`), fakes (feature `testing`), calibration tracker, input parsing |
 | `logicontrol-engine` | Effect engine and session coordinator; pure, time passed in |
@@ -125,7 +125,9 @@ Dependency rules:
   any test, example or benchmark names the Win32 backend.
 - The provider DLL depends only on `logicontrol-common`,
   `logicontrol-protocol` (default features: no serde, no `control`),
-  `logicontrol-ipc`, `windows` and `windows-core`. These three crates,
+  `logicontrol-ipc`, `windows`, `windows-core`, `thiserror`, `num_enum` and
+  `bitflags`. `tools/build/check.ps1` fails the build if serde, serde_json or
+  time enters the DLL's dependency closure. These three workspace crates,
   `logicontrol-ffb` itself and `logicontrol-e2e` (which loads the 32-bit
   DLL) must build and pass their tests on `i686-pc-windows-msvc` as well
   (the x86 set in `tools/build/check.ps1`).
@@ -179,7 +181,7 @@ The toolchain comes from `rust-toolchain.toml` (stable, with both Windows
 targets). Building needs Visual Studio Build Tools with the C++ workload.
 
 ```powershell
-.\tools\build\check.ps1            # fmt, hardware guard, clippy -D warnings, tests, x64 and x86
+.\tools\build\check.ps1            # fmt, hardware and DLL-dependency guards, clippy -D warnings and tests (x64 workspace, x86 DLL set)
 .\tools\build\check.ps1 -SkipX86   # x64 half only
 .\tools\build\check.ps1 -Package logicontrol-engine -SkipX86   # one crate
 ```
