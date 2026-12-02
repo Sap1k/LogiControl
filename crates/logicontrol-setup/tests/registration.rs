@@ -15,7 +15,9 @@ use logicontrol_setup::plan;
 use logicontrol_setup::registry::Registry;
 use logicontrol_setup::registry::memory::MemoryRegistry;
 use logicontrol_setup::state::{ManifestState, StateDir, StateError};
-use logicontrol_setup::status::{self, InstallState, Ownership, StatusInputs, StatusReport};
+use logicontrol_setup::status::{
+    self, ForeignKind, InstallState, Ownership, StatusInputs, StatusReport,
+};
 use logicontrol_setup::value::{Hive, RegValue, View};
 
 fn options(replace: bool) -> RegisterOptions<'static> {
@@ -169,9 +171,14 @@ fn foreign_provider_is_refused_then_replaced_and_restored() {
         status
             .foreign
             .iter()
-            .any(|f| f.kind == "wheelProvider" && f.current == OTHER_CLSID)
+            .any(|f| f.kind == ForeignKind::WheelProvider && f.current == OTHER_CLSID)
     );
-    assert!(status.foreign.iter().any(|f| f.kind == "unknownEffects"));
+    assert!(
+        status
+            .foreign
+            .iter()
+            .any(|f| f.kind == ForeignKind::UnknownEffects)
+    );
     assert!(status.details.iter().any(|d| d.contains("backed up first")));
 
     let Err(RegisterError::Conflict(conflicts)) = register(&mut registry, &state, X64, X86, false)

@@ -63,14 +63,70 @@ pub const RESULT_FORMAT: &str = "logicontrol-setup.result";
 /// `formatVersion` of the result document.
 pub const RESULT_FORMAT_VERSION: u32 = 1;
 
+/// What one [`Change`] did. Serialized in camelCase (`wroteValue`, ...); the
+/// control panel parses these names.
+#[derive(Copy, Clone, Eq, PartialEq, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ChangeAction {
+    /// `install` wrote a value.
+    WroteValue,
+    /// `install` created a key.
+    CreatedKey,
+    /// `install` backed up and removed another provider's effect subkey.
+    RemovedForeignEffect,
+    /// `uninstall` wrote a value's earlier data back.
+    RestoredValue,
+    /// `uninstall` removed a value that did not exist before installation.
+    RemovedValue,
+    /// `uninstall` found a value already removed.
+    ValueAlreadyGone,
+    /// `uninstall` kept a value someone changed after installation.
+    LeftValueAlone,
+    /// `uninstall` recreated another provider's effect subkey.
+    RestoredSubtree,
+    /// `uninstall` did not recreate an effect subkey because something
+    /// exists there now.
+    LeftSubtreeAlone,
+    /// `uninstall` deleted a key installation created.
+    DeletedKey,
+    /// `uninstall` found a created key already gone.
+    KeyAlreadyGone,
+    /// `uninstall` kept a created key that now holds someone else's entries.
+    LeftKeyAlone,
+}
+
+impl ChangeAction {
+    /// The serialized name, as in the result document.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::WroteValue => "wroteValue",
+            Self::CreatedKey => "createdKey",
+            Self::RemovedForeignEffect => "removedForeignEffect",
+            Self::RestoredValue => "restoredValue",
+            Self::RemovedValue => "removedValue",
+            Self::ValueAlreadyGone => "valueAlreadyGone",
+            Self::LeftValueAlone => "leftValueAlone",
+            Self::RestoredSubtree => "restoredSubtree",
+            Self::LeftSubtreeAlone => "leftSubtreeAlone",
+            Self::DeletedKey => "deletedKey",
+            Self::KeyAlreadyGone => "keyAlreadyGone",
+            Self::LeftKeyAlone => "leftKeyAlone",
+        }
+    }
+}
+
+impl std::fmt::Display for ChangeAction {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
 /// One registry change (or deliberate non-change) in a result.
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Change {
-    /// `wroteValue`, `createdKey`, `removedForeignEffect`, `restoredValue`,
-    /// `removedValue`, `valueAlreadyGone`, `leftValueAlone`, `restoredSubtree`,
-    /// `leftSubtreeAlone`, `deletedKey`, `keyAlreadyGone`, `leftKeyAlone`.
-    pub action: &'static str,
+    /// What was done.
+    pub action: ChangeAction,
     /// The key.
     pub key: KeyLocation,
     /// Value name, for value changes (`""` = default value).
@@ -81,12 +137,27 @@ pub struct Change {
     pub reason: Option<String>,
 }
 
+/// Which kind of [`Conflict`] a [`ConflictInfo`] describes. Serialized in
+/// camelCase (`comServer`, ...).
+#[derive(Copy, Clone, Eq, PartialEq, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ConflictKind {
+    /// [`Conflict::ComServer`].
+    ComServer,
+    /// [`Conflict::UnmanagedLogiControl`].
+    UnmanagedLogicontrol,
+    /// [`Conflict::OtherProvider`].
+    OtherProvider,
+    /// [`Conflict::ForeignEffects`].
+    ForeignEffects,
+}
+
 /// A conflict in a result.
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ConflictInfo {
-    /// `comServer`, `unmanagedLogicontrol`, `otherProvider`, `foreignEffects`.
-    pub kind: &'static str,
+    /// What kind of entry is in the way.
+    pub kind: ConflictKind,
     /// Where.
     pub key: KeyLocation,
     /// What is there now.
@@ -711,16 +782,18 @@ fn conflict_info(conflict: &Conflict) -> ConflictInfo {
             current,
             stale,
             ..
-        } => ("comServer", key, current.clone(), *stale),
+        } => (ConflictKind::ComServer, key, current.clone(), *stale),
         Conflict::UnmanagedLogiControl { key, stale } => (
-            "unmanagedLogicontrol",
+            ConflictKind::UnmanagedLogicontrol,
             key,
             pr::PROVIDER_CLSID_STRING.to_owned(),
             *stale,
         ),
-        Conflict::OtherProvider { key, clsid } => ("otherProvider", key, clsid.clone(), false),
+        Conflict::OtherProvider { key, clsid } => {
+            (ConflictKind::OtherProvider, key, clsid.clone(), false)
+        }
         Conflict::ForeignEffects { key, subkeys } => {
-            ("foreignEffects", key, subkeys.join(", "), false)
+            (ConflictKind::ForeignEffects, key, subkeys.join(", "), false)
         }
     };
     ConflictInfo {
@@ -865,11 +938,11 @@ fn run_install(args: &Args, host: &mut dyn Host) -> CommandResult {
             for key in &report.created_keys {
                 result
                     .changes
-                    .push(change("createdKey", key, None, None, None));
+                    .push(change(ChangeAction::CreatedKey, key, None, None, None));
             }
             for key in &report.removed_subtrees {
                 result.changes.push(change(
-                    "removedForeignEffect",
+                    ChangeAction::RemovedForeignEffect,
                     key,
                     None,
                     None,
@@ -877,9 +950,13 @@ fn run_install(args: &Args, host: &mut dyn Host) -> CommandResult {
                 ));
             }
             for (key, name, value) in &report.written {
-                result
-                    .changes
-                    .push(change("wroteValue", key, Some(name), Some(value), None));
+                result.changes.push(change(
+                    ChangeAction::WroteValue,
+                    key,
+                    Some(name),
+                    Some(value),
+                    None,
+                ));
             }
         }
         Err(error) => install_error(&mut result, error),
@@ -966,7 +1043,7 @@ fn install_error(result: &mut CommandResult, error: RegisterError) {
 }
 
 fn change(
-    action: &'static str,
+    action: ChangeAction,
     key: &KeyLocation,
     name: Option<&str>,
     value: Option<&RegValue>,
@@ -1044,19 +1121,27 @@ fn run_uninstall(args: &Args, host: &mut dyn Host) -> CommandResult {
         match outcome {
             ValueOutcome::Removed => {
                 removed += 1;
-                result
-                    .changes
-                    .push(change("removedValue", key, Some(name), None, None));
+                result.changes.push(change(
+                    ChangeAction::RemovedValue,
+                    key,
+                    Some(name),
+                    None,
+                    None,
+                ));
             }
             ValueOutcome::Restored(prior) => {
                 restored.push(format!("{key} {shown}"));
-                result
-                    .changes
-                    .push(change("restoredValue", key, Some(name), Some(prior), None));
+                result.changes.push(change(
+                    ChangeAction::RestoredValue,
+                    key,
+                    Some(name),
+                    Some(prior),
+                    None,
+                ));
             }
             ValueOutcome::AlreadyAbsent => {
                 result.changes.push(change(
-                    "valueAlreadyGone",
+                    ChangeAction::ValueAlreadyGone,
                     key,
                     Some(name),
                     None,
@@ -1071,7 +1156,7 @@ fn run_uninstall(args: &Args, host: &mut dyn Host) -> CommandResult {
                 );
                 left.push(format!("Left {key} {shown} alone: {reason}."));
                 result.changes.push(change(
-                    "leftValueAlone",
+                    ChangeAction::LeftValueAlone,
                     key,
                     Some(name),
                     Some(current),
@@ -1086,15 +1171,19 @@ fn run_uninstall(args: &Args, host: &mut dyn Host) -> CommandResult {
                 restored.push(format!("{key} (another provider's effect)"));
                 result
                     .changes
-                    .push(change("restoredSubtree", key, None, None, None));
+                    .push(change(ChangeAction::RestoredSubtree, key, None, None, None));
             }
             TreeOutcome::LeftAlone => {
                 let reason =
                     "something new exists there now, so the saved copy was not put back".to_owned();
                 left.push(format!("Left {key} alone: {reason}."));
-                result
-                    .changes
-                    .push(change("leftSubtreeAlone", key, None, None, Some(reason)));
+                result.changes.push(change(
+                    ChangeAction::LeftSubtreeAlone,
+                    key,
+                    None,
+                    None,
+                    Some(reason),
+                ));
             }
         }
     }
@@ -1105,21 +1194,25 @@ fn run_uninstall(args: &Args, host: &mut dyn Host) -> CommandResult {
                 deleted += 1;
                 result
                     .changes
-                    .push(change("deletedKey", key, None, None, None));
+                    .push(change(ChangeAction::DeletedKey, key, None, None, None));
             }
             KeyOutcome::AlreadyAbsent => {
                 result
                     .changes
-                    .push(change("keyAlreadyGone", key, None, None, None));
+                    .push(change(ChangeAction::KeyAlreadyGone, key, None, None, None));
             }
             KeyOutcome::LeftAlone { values, subkeys } => {
                 let reason = format!(
                     "installation created it, but it now holds {values} value(s) and {subkeys} subkey(s) that installation did not write, so it was kept"
                 );
                 left.push(format!("Kept {key}: {reason}."));
-                result
-                    .changes
-                    .push(change("leftKeyAlone", key, None, None, Some(reason)));
+                result.changes.push(change(
+                    ChangeAction::LeftKeyAlone,
+                    key,
+                    None,
+                    None,
+                    Some(reason),
+                ));
             }
         }
     }
@@ -1267,5 +1360,34 @@ fn print_human(
     }
     for error in &result.errors {
         let _ = writeln!(stream, "  error: {error}");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn change_action_names_match_the_serialized_names() {
+        use ChangeAction::*;
+        for action in [
+            WroteValue,
+            CreatedKey,
+            RemovedForeignEffect,
+            RestoredValue,
+            RemovedValue,
+            ValueAlreadyGone,
+            LeftValueAlone,
+            RestoredSubtree,
+            LeftSubtreeAlone,
+            DeletedKey,
+            KeyAlreadyGone,
+            LeftKeyAlone,
+        ] {
+            assert_eq!(
+                serde_json::to_value(action).unwrap(),
+                serde_json::Value::from(action.as_str())
+            );
+        }
     }
 }
