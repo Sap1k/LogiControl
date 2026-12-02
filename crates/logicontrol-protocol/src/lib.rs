@@ -32,6 +32,8 @@ mod wire;
 
 #[cfg(feature = "control")]
 pub mod control;
+#[cfg(feature = "control")]
+pub mod profile_rules;
 
 pub use catalog::{WheelDefinition, WheelIdentity, try_identify};
 pub use effect_codec::{EffectDecodeError, decode_effect, decode_validated_effect, encode_effect};

@@ -36,10 +36,7 @@ pub const MAX_RECENT_APPLICATIONS: usize = 50;
 pub const MAX_ALIAS_HASHES: usize = 64;
 /// Largest store file accepted, in bytes.
 pub const MAX_STORE_BYTES: u64 = 4 * 1024 * 1024;
-/// Longest profile or wheel name, in characters (after trimming).
-pub const MAX_NAME_CHARS: usize = 128;
-/// Longest product name or publisher, in characters (after trimming).
-pub const MAX_PRODUCT_CHARS: usize = 256;
+pub use logicontrol_protocol::profile_rules::{MAX_NAME_CHARS, MAX_PRODUCT_CHARS};
 
 /// The whole store file.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

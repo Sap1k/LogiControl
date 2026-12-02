@@ -25,6 +25,10 @@ use logicontrol_protocol::ipc::{ErrorKind, ResultCode, limits};
 use logicontrol_protocol::model::{
     DeviceLifecycleState, ForceTestDirection, RuntimeSettings, WheelIdentityStatus, WheelModel,
 };
+use logicontrol_protocol::profile_rules::{
+    MAX_NAME_CHARS, MAX_PRODUCT_CHARS, NameError, char_len, normalize_executable_path,
+    normalize_name, same_executable,
+};
 use time::OffsetDateTime;
 use time::macros::datetime;
 use uuid::Uuid;
@@ -387,12 +391,6 @@ impl FakeBroker {
 
 /// Most profiles one wheel keeps.
 const MAX_PROFILES_PER_WHEEL: usize = 256;
-/// Longest profile name, in characters (Unicode scalar values).
-const MAX_NAME_CHARS: usize = 128;
-/// Longest product name or publisher, in characters.
-const MAX_PRODUCT_CHARS: usize = 256;
-/// Longest normalised executable path, in characters.
-const MAX_EXECUTABLE_PATH_CHARS: usize = 1024;
 
 fn wheel_not_found_issue() -> ValidationIssue {
     issue(
@@ -468,29 +466,34 @@ fn check_profile_fields(
     issues: &mut Vec<ValidationIssue>,
 ) -> Option<ProfileFields> {
     let before = issues.len();
-    let name = name.trim();
-    if name.is_empty() {
-        issues.push(issue(
-            "name",
-            ErrorKind::NameRequired,
-            "A profile name is required.",
-        ));
-    } else if name.chars().count() > MAX_NAME_CHARS {
-        issues.push(text_too_long("name", MAX_NAME_CHARS));
-    }
+    let name = match normalize_name(name) {
+        Ok(name) => name,
+        Err(error @ NameError::Required) => {
+            issues.push(issue(
+                "name",
+                error.error_kind(),
+                "A profile name is required.",
+            ));
+            ""
+        }
+        Err(NameError::TooLong) => {
+            issues.push(text_too_long("name", MAX_NAME_CHARS));
+            ""
+        }
+    };
     let executable_path = match normalize_executable_path(executable_path) {
         Ok(path) => Some(path),
-        Err((kind, message)) => {
-            issues.push(issue("executablePath", kind, message));
+        Err(error) => {
+            issues.push(issue("executablePath", error.error_kind(), error.message()));
             None
         }
     };
     let product_name = product_name.trim();
-    if product_name.chars().count() > MAX_PRODUCT_CHARS {
+    if char_len(product_name) > MAX_PRODUCT_CHARS {
         issues.push(text_too_long("productName", MAX_PRODUCT_CHARS));
     }
     let publisher = publisher.trim();
-    if publisher.chars().count() > MAX_PRODUCT_CHARS {
+    if char_len(publisher) > MAX_PRODUCT_CHARS {
         issues.push(text_too_long("publisher", MAX_PRODUCT_CHARS));
     }
     if let Some(model) = model {
@@ -544,60 +547,6 @@ fn check_settings(
             ));
         }
     }
-}
-
-/// The store's executable path rules: the trimmed input must be an absolute
-/// Windows path with an `.exe` extension; it is normalised with
-/// [`std::path::absolute`] and may be at most 1024 characters long.
-fn normalize_executable_path(input: &str) -> Result<String, (ErrorKind, &'static str)> {
-    let not_executable = |message| (ErrorKind::PathNotExecutable, message);
-    let trimmed = input.trim();
-    if trimmed.is_empty() {
-        return Err((ErrorKind::PathRequired, "An executable path is required."));
-    }
-    if trimmed.contains('\0') {
-        return Err(not_executable(
-            "The executable path contains a null character.",
-        ));
-    }
-    let path = std::path::Path::new(trimmed);
-    if !path.is_absolute() {
-        return Err(not_executable(
-            "The executable path must be fully qualified.",
-        ));
-    }
-    let unresolvable = || not_executable("The executable path could not be resolved.");
-    let absolute = std::path::absolute(path).map_err(|_| unresolvable())?;
-    let ends_with_separator = absolute
-        .as_os_str()
-        .to_string_lossy()
-        .ends_with(['\\', '/']);
-    let is_exe = !ends_with_separator
-        && absolute
-            .extension()
-            .is_some_and(|extension| extension.eq_ignore_ascii_case("exe"));
-    if !is_exe {
-        return Err(not_executable(
-            "A profile executable must have an .exe extension.",
-        ));
-    }
-    let text = absolute
-        .into_os_string()
-        .into_string()
-        .map_err(|_| unresolvable())?;
-    if text.chars().count() > MAX_EXECUTABLE_PATH_CHARS {
-        return Err((
-            ErrorKind::PathTooLong,
-            "The executable path cannot exceed 1024 characters.",
-        ));
-    }
-    Ok(text)
-}
-
-/// Whether two normalised paths name the same executable (equal lowercase
-/// forms).
-fn same_executable(a: &str, b: &str) -> bool {
-    a == b || a.to_lowercase() == b.to_lowercase()
 }
 
 impl State {

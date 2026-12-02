@@ -16,6 +16,7 @@ use logicontrol_protocol::catalog::definition;
 use logicontrol_protocol::control::{TuningValidationError, WheelTuningSettings, validate_tuning};
 use logicontrol_protocol::ipc::ErrorKind;
 use logicontrol_protocol::model::WheelModel;
+use logicontrol_protocol::profile_rules::{NameError, normalize_name};
 use time::OffsetDateTime;
 use uuid::Uuid;
 
@@ -110,17 +111,12 @@ impl Name {
     }
 
     fn new(raw: &str, field: &'static str, required: &str) -> Result<Self, StoreError> {
-        let trimmed = raw.trim();
-        if trimmed.is_empty() {
-            Err(StoreError::new(
-                ErrorKind::NameRequired,
-                Some(field),
-                required,
-            ))
-        } else if char_len(trimmed) > MAX_NAME_CHARS {
-            Err(text_too_long(field, MAX_NAME_CHARS))
-        } else {
-            Ok(Self(trimmed.to_owned()))
+        match normalize_name(raw) {
+            Ok(trimmed) => Ok(Self(trimmed.to_owned())),
+            Err(error @ NameError::Required) => {
+                Err(StoreError::new(error.error_kind(), Some(field), required))
+            }
+            Err(NameError::TooLong) => Err(text_too_long(field, MAX_NAME_CHARS)),
         }
     }
 

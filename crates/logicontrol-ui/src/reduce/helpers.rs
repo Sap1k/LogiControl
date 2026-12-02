@@ -4,6 +4,9 @@
 //! checks the editor shows.
 
 use super::*;
+use logicontrol_protocol::profile_rules::{
+    normalize_executable_path, normalize_name, same_executable,
+};
 
 pub(super) fn parse_config(key: &str) -> Option<ConfigurationId> {
     Uuid::parse_str(key).ok().map(ConfigurationId)
@@ -158,22 +161,23 @@ pub fn profile_issues(s: &AppState) -> Vec<ValidationIssue> {
     };
     let d = &editor.draft;
     let mut issues = Vec::new();
-    if d.name.trim().is_empty() {
-        issues.push(issue("name", ErrorKind::NameRequired));
-    } else if d.name.encode_utf16().count() > MAX_NAME_UTF16 {
-        issues.push(issue("name", ErrorKind::TextTooLong));
+    // The same rules the broker's store applies (`profile_rules`), so the
+    // editor never accepts what the broker will refuse, or the reverse.
+    if let Err(error) = normalize_name(&d.name) {
+        issues.push(issue("name", error.error_kind()));
     }
-    let exe = d.executable_path.trim();
-    if exe.is_empty() {
-        issues.push(issue("executablePath", ErrorKind::PathRequired));
-    } else if !exe.to_ascii_lowercase().ends_with(".exe") {
-        issues.push(issue("executablePath", ErrorKind::PathNotExecutable));
-    } else if s.profile_set().is_some_and(|set| {
-        set.profiles
-            .iter()
-            .any(|p| Some(p.id) != editor.id && p.executable_path.eq_ignore_ascii_case(exe))
-    }) {
-        issues.push(issue("executablePath", ErrorKind::DuplicateExecutable));
+    match normalize_executable_path(&d.executable_path) {
+        Err(error) => issues.push(issue("executablePath", error.error_kind())),
+        Ok(exe) => {
+            let duplicate = s.profile_set().is_some_and(|set| {
+                set.profiles
+                    .iter()
+                    .any(|p| Some(p.id) != editor.id && same_executable(&p.executable_path, &exe))
+            });
+            if duplicate {
+                issues.push(issue("executablePath", ErrorKind::DuplicateExecutable));
+            }
+        }
     }
     if let Some(set) = s.profile_set()
         && let Some(i) = tuning_issue(&d.settings, set.model)

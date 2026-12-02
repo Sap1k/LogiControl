@@ -394,7 +394,7 @@ pub fn error_kind_text(kind: ErrorKind) -> &'static str {
         ErrorKind::NameRequired => "Enter a profile name.",
         ErrorKind::TextTooLong => "This text is too long.",
         ErrorKind::PathRequired => "Choose the game's executable.",
-        ErrorKind::PathNotExecutable => "Choose a program file ending in .exe.",
+        ErrorKind::PathNotExecutable => "Enter the full path of a program file ending in .exe.",
         ErrorKind::PathTooLong => "The executable path is too long.",
         ErrorKind::DuplicateExecutable => {
             "Another profile on this wheel already uses this executable. Edit that profile instead."

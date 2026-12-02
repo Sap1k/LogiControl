@@ -2,10 +2,7 @@
 
 //! Text limits counted in characters (Unicode scalar values).
 
-/// Number of characters in `value`.
-pub fn char_len(value: &str) -> usize {
-    value.chars().count()
-}
+pub use logicontrol_protocol::profile_rules::char_len;
 
 /// `value` cut to at most `max_chars` characters.
 pub fn truncate_chars(value: &str, max_chars: usize) -> &str {

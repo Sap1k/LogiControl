@@ -28,8 +28,6 @@ use crate::{mirror_enum, ui};
 /// state; a completion whose ID is no longer pending is stale and dropped.
 pub type RequestId = u64;
 
-/// Maximum profile name length in UTF-16 code units (the broker's limit).
-pub const MAX_NAME_UTF16: usize = 128;
 /// Diagnostics events shown on the page.
 pub const VISIBLE_EVENTS: u32 = 32;
 /// Refresh ticks between diagnostics polls while the page is visible.

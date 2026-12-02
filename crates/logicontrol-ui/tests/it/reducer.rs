@@ -646,6 +646,44 @@ fn duplicate_executable_is_refused_before_saving() {
     );
 }
 
+/// Picks `path` as the open profile's executable.
+fn pick_executable(h: &mut Harness, path: &str) {
+    h.send(UiEvent::BrowseExecutable);
+    let token = h.last_pick(PickKind::Executable).unwrap();
+    h.send(UiEvent::FilePicked {
+        token,
+        outcome: PickOutcome::Executable {
+            path: path.to_owned(),
+            product_name: None,
+            publisher: None,
+        },
+    });
+}
+
+#[test]
+fn the_editor_applies_the_brokers_path_rules() {
+    let mut h = profiles_page();
+    h.send(UiEvent::NewProfile);
+
+    // A path that is not fully qualified is refused, as the broker would.
+    pick_executable(&mut h, "game.exe");
+    assert_eq!(
+        present(&h.state).profiles.editor.executable_error.as_str(),
+        strings::error_kind_text(ErrorKind::PathNotExecutable)
+    );
+
+    // The same executable written differently is still a duplicate: the path
+    // is normalised and compared without regard to case.
+    let respelled = demo::AC_EXE
+        .replace("assettocorsa", r"AssettoCorsa\.")
+        .replace('\\', "/");
+    pick_executable(&mut h, &respelled);
+    assert_eq!(
+        present(&h.state).profiles.editor.executable_error.as_str(),
+        strings::error_kind_text(ErrorKind::DuplicateExecutable)
+    );
+}
+
 #[test]
 fn saving_a_profile_shows_a_visible_confirmation() {
     let mut h = profiles_page();
@@ -717,17 +755,18 @@ fn deleting_a_profile_needs_a_confirmation() {
 }
 
 #[test]
-fn name_limit_is_128_utf16_units() {
+fn name_limit_is_128_characters() {
     let mut h = profiles_page();
     let name_issue = |h: &Harness| present(&h.state).profiles.editor.name_error.to_string();
     h.send(UiEvent::NameEdited("x".repeat(128)));
     assert_eq!(name_issue(&h), "");
     h.send(UiEvent::NameEdited("x".repeat(129)));
     assert_eq!(name_issue(&h), strings::NAME_TOO_LONG);
-    // A non-BMP character is two UTF-16 units.
-    h.send(UiEvent::NameEdited("😀".repeat(64)));
+    // The broker counts characters, not UTF-16 units: a non-BMP character
+    // (two units) counts once. This was 64/65 while the editor counted units.
+    h.send(UiEvent::NameEdited("😀".repeat(128)));
     assert_eq!(name_issue(&h), "");
-    h.send(UiEvent::NameEdited("😀".repeat(65)));
+    h.send(UiEvent::NameEdited("😀".repeat(129)));
     assert_eq!(name_issue(&h), strings::NAME_TOO_LONG);
 }
 
