@@ -54,8 +54,8 @@ conventions:
 
 - Shared primitives live in `logicontrol-common`: `Worker` (a background
   thread with a bounded stop), `lock` (poison-tolerant locking),
-  `MonotonicClock` (std `Instant`), and IDs that cannot be zero (`DeviceId`;
-  `Option` where there may be none).
+  `MonotonicClock` (std `Instant`), and IDs that cannot be zero (`SessionId`,
+  `DeviceId`; `Option` where there may be none).
 - Control-pipe operations are defined once, as typed requests in
   `logicontrol_protocol::control` (`ControlRequest`, `AnyControlRequest`);
   the broker and the client both go through them.
