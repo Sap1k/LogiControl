@@ -286,7 +286,9 @@ pub fn run(args: ServeArgs) -> Exit {
     let mut config = HostConfig::new(backend.hid, &data_dir, clock);
     config.fake_hid = args.fake_hid;
     config.instance = instance.clone();
-    config.soft_stop_enabled = soft_stop.enabled;
+    if soft_stop.enabled {
+        config.soft_stop = logicontrol_service::SoftStop::On { observer: None };
+    }
     config.build_id = version::build_id().unwrap_or_default().to_owned();
 
     let host = match host::start(config) {
