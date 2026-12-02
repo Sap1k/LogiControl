@@ -41,8 +41,9 @@
 
 use crate::config::SteeringSink;
 use crate::failure::Failure;
-use crate::service::{DeviceView, lock};
+use crate::service::DeviceView;
 use crate::threads::{ThreadCounters, ThreadKind};
+use logicontrol_common::lock;
 use logicontrol_common::{CancelToken, DeviceId, DiagnosticSink, Severity};
 use logicontrol_engine::MAXIMUM_RAW_STEERING_POSITION;
 use logicontrol_hid::{HidDeviceInfo, HidInputReader, HidInputReport};

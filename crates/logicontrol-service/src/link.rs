@@ -38,8 +38,9 @@
 
 use crate::config::{HostOptions, SteeringSink};
 use crate::input::{SteeringFeed, SteeringFeedConfig};
-use crate::service::{RuntimeAccess, lock};
+use crate::service::RuntimeAccess;
 use crate::threads::ThreadCounters;
+use logicontrol_common::lock;
 use logicontrol_common::{CancelToken, Clock, ConfigurationId, DiagnosticSink, Severity};
 use logicontrol_devices::{
     AttachId, DetachRequest, LinkAttachment, LinkError, OutputLink, OutputState,

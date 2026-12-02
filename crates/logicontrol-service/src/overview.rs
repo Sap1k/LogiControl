@@ -15,7 +15,8 @@
 //! while nothing changed. (The telemetry summary is part of the overview, so
 //! while effects play the tick counter changes and so does the revision.)
 
-use crate::service::{RuntimeView, Service, lock};
+use crate::service::{RuntimeView, Service};
+use logicontrol_common::lock;
 use logicontrol_devices::{DeviceSnapshot, WheelCandidate};
 use logicontrol_protocol::catalog::definition;
 use logicontrol_protocol::control::{

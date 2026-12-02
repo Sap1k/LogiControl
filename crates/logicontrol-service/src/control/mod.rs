@@ -16,7 +16,6 @@
 use crate::failure::Failure;
 use crate::input::MonitorStart;
 use crate::overview;
-use crate::provider::broker_version;
 use crate::service::Service;
 use logicontrol_common::{ConfigurationId, DiagnosticSink, SessionId, Severity};
 use logicontrol_devices::SelectError;
@@ -28,10 +27,13 @@ use logicontrol_protocol::control::{
     OverviewRequest, ResetEmergencyStopRequest, SelectWheelRequest, SetWheelDefaultRequest,
     ShutdownRequest, UpsertProfileRequest, ValidationIssue, WheelConfigurationRequest,
 };
+use logicontrol_protocol::ipc::hello;
 use logicontrol_protocol::ipc::limits::FORCE_TEST_LEASE_MS;
 use logicontrol_protocol::ipc::{ErrorKind, PROTOCOL_MAJOR, PROTOCOL_MINOR, ResultCode, opcode};
-use logicontrol_protocol::validate::validate_runtime_settings;
-use logicontrol_protocol::{ForceTestDirection, RuntimeSettings};
+use logicontrol_protocol::validate::{
+    MAXIMUM_RANGE_DEGREES, MINIMUM_RANGE_DEGREES, validate_runtime_settings,
+};
+use logicontrol_protocol::{ForceTestDirection, NOMINAL_MAX, RuntimeSettings};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use std::sync::Arc;
@@ -286,14 +288,18 @@ fn runtime_settings(service: &Service) -> RuntimeSettings {
 
 fn set_runtime_settings(service: &Service, settings: RuntimeSettings) -> Result<(), Failure> {
     if validate_runtime_settings(&settings).is_err() {
-        let field = if !(40..=900).contains(&settings.range_degrees) {
-            "rangeDegrees"
-        } else {
-            ""
-        };
+        let field =
+            if !(MINIMUM_RANGE_DEGREES..=MAXIMUM_RANGE_DEGREES).contains(&settings.range_degrees) {
+                "rangeDegrees"
+            } else {
+                ""
+            };
         return Err(Failure::invalid(
             field,
-            "runtime settings are outside their supported ranges (range 40..=900, gains 0..=10000)",
+            format!(
+                "runtime settings are outside their supported ranges \
+                 (range {MINIMUM_RANGE_DEGREES}..={MAXIMUM_RANGE_DEGREES}, gains 0..={NOMINAL_MAX})"
+            ),
         ));
     }
     let applied = match service.devices.get() {
@@ -792,7 +798,7 @@ pub(crate) fn run(service: &Arc<Service>, connection: ServerConnection) {
     if let Err(end) = session.handshake(|_| {
         Ok(HelloAccept {
             session_id: session_id.into(),
-            broker_version: broker_version(),
+            broker_version: hello::VERSION,
             capabilities: 0,
         })
     }) {

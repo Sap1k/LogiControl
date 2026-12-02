@@ -11,9 +11,11 @@ use crate::exit::Exit;
 use crate::format;
 use logicontrol_client::{ClientError, ControlApi, PipeControlClient};
 use logicontrol_common::{ConfigurationId, DeviceId, Severity};
-use logicontrol_protocol::RuntimeSettings;
 use logicontrol_protocol::control::DiagnosticPageRequest;
-use logicontrol_protocol::validate::validate_runtime_settings;
+use logicontrol_protocol::validate::{
+    MAXIMUM_RANGE_DEGREES, MINIMUM_RANGE_DEGREES, validate_runtime_settings,
+};
+use logicontrol_protocol::{NOMINAL_MAX, RuntimeSettings};
 
 /// A client command with its arguments, independent of clap.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -252,9 +254,10 @@ fn perform(
                 let updated = change.apply(current);
                 if validate_runtime_settings(&updated).is_err() {
                     return Ok(Outcome::fail(
-                        "error: the resulting settings are out of range (gains 0..=10000, \
-                         range 40..=900 degrees).\n"
-                            .to_owned(),
+                        format!(
+                            "error: the resulting settings are out of range (gains 0..={NOMINAL_MAX}, \
+                             range {MINIMUM_RANGE_DEGREES}..={MAXIMUM_RANGE_DEGREES} degrees).\n"
+                        ),
                         Exit::Usage,
                     ));
                 }

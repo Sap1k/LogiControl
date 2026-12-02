@@ -18,7 +18,8 @@
 //! It exits when the runtime reports `Stopped` or `RuntimeFaulted` and the
 //! stop token is raised, or when the stop token is raised and the queue is empty.
 
-use crate::service::{InternalEvent, Service, lock};
+use crate::service::{InternalEvent, Service};
+use logicontrol_common::lock;
 use logicontrol_common::{CancelToken, Severity};
 use logicontrol_engine::CoordinatorEvent;
 use logicontrol_runtime::{EventReceiver, RuntimeEvent};

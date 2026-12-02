@@ -41,22 +41,13 @@ use crate::service::{InternalEvent, Service};
 use logicontrol_common::{SessionId, Severity};
 use logicontrol_ipc::{HelloAccept, HelloRefusal, ServerConnection, ServerSession, SessionEnd};
 use logicontrol_protocol::ProviderDeviceCommand;
-use logicontrol_protocol::ipc::hello::{HelloRequest, pack_version};
+use logicontrol_protocol::ipc::hello::{self, HelloRequest};
 use logicontrol_protocol::ipc::provider::{EffectRequest, ProviderRequest, ProviderResponse};
 use logicontrol_protocol::ipc::{ErrorKind, ResultCode, StartFlags};
 use logicontrol_protocol::validate::validate_effect;
 use logicontrol_store::{file_name, normalize_executable_path};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
-
-/// The broker's version packed for Hello.
-pub(crate) fn broker_version() -> u32 {
-    let part = |text: &str| text.parse::<u32>().unwrap_or(0);
-    let major = part(env!("CARGO_PKG_VERSION_MAJOR")).min(255) as u8;
-    let minor = part(env!("CARGO_PKG_VERSION_MINOR")).min(255) as u8;
-    let patch = part(env!("CARGO_PKG_VERSION_PATCH")).min(u32::from(u16::MAX)) as u16;
-    pack_version(major, minor, patch)
-}
 
 /// Closes the coordinator session (if one was opened) when dropped.
 struct SessionGuard {
@@ -343,7 +334,7 @@ fn admit(
     match result {
         Ok(Ok(id)) => Ok(HelloAccept {
             session_id: id.into(),
-            broker_version: broker_version(),
+            broker_version: hello::VERSION,
             capabilities: 0,
         }),
         Ok(Err(code)) => Err(refusal(Failure::coordinator(code))),

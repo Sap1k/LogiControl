@@ -21,7 +21,7 @@ use crate::link::RuntimeLink;
 use crate::overview::OverviewTracker;
 use crate::system_info::SystemInfo;
 use crate::threads::{ThreadCounters, ThreadKind};
-use logicontrol_common::{DiagnosticSink, Micros, Severity};
+use logicontrol_common::{DiagnosticSink, Micros, Severity, lock, panic_text};
 use logicontrol_devices::{DeviceManagerHandle, DeviceSnapshot};
 use logicontrol_engine::{Coordinator, GlobalStatus};
 use logicontrol_ipc::{ConnectionCanceller, ServerConnection};
@@ -32,13 +32,9 @@ use logicontrol_store::{DiagnosticBuffer, ProfileStore, VersionInfoSource, WallC
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::Sender;
-use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
-
-pub(crate) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(|e| e.into_inner())
-}
 
 /// What the overview needs from the coordinator.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -256,16 +252,6 @@ impl ConnectionRegistry {
 
     pub fn open_count(&self) -> usize {
         lock(&self.inner).cancellers.len()
-    }
-}
-
-pub(crate) fn panic_text(payload: &(dyn std::any::Any + Send)) -> String {
-    if let Some(text) = payload.downcast_ref::<&str>() {
-        (*text).to_owned()
-    } else if let Some(text) = payload.downcast_ref::<String>() {
-        text.clone()
-    } else {
-        "non-string panic payload".to_owned()
     }
 }
 
