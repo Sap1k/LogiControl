@@ -7,9 +7,7 @@
 //! vectors pin the legacy, reversed sign, so the fixture byte for magnitude
 //! `m` is expected for `-m` (see `evaluate`).
 
-mod common;
-
-use common::*;
+use crate::common::*;
 use logicontrol_protocol::catalog::{self, SteeringRangeStrategy, UsbPresentationMode};
 use logicontrol_protocol::encoder::{ClassicWheelProtocol, FirmwareSlot, FirmwareSlotOperation};
 use logicontrol_protocol::model::{

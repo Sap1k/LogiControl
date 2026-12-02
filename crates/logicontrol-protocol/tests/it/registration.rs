@@ -3,9 +3,7 @@
 //! The provider registration table against `fixtures/legacy/registration_plan.json`,
 //! `provider_mapping.json` and the DirectInput GUIDs in `di_layout.*.json`.
 
-mod common;
-
-use common::*;
+use crate::common::*;
 use logicontrol_protocol::catalog;
 use logicontrol_protocol::model::{ForceEffectKind, WheelModel};
 use logicontrol_protocol::provider_registry::*;

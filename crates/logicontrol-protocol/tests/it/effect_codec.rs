@@ -2,9 +2,7 @@
 
 //! `fixtures/legacy/effect_codec.json` against the Rust effect codec.
 
-mod common;
-
-use common::*;
+use crate::common::*;
 use logicontrol_protocol::effect_codec::{
     EffectDecodeError, decode_effect, decode_validated_effect, encode_effect, encoded_len,
 };

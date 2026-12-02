@@ -2,8 +2,6 @@
 
 //! Shared helpers for loading the legacy fixtures in `fixtures/legacy`.
 
-#![allow(dead_code)]
-
 use logicontrol_protocol::model::{
     ConditionKind, ConditionParameters, EffectCommon, EffectDefinition, EffectEnvelope,
     EffectParameters, Waveform, WheelModel,

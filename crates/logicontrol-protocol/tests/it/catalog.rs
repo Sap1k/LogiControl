@@ -3,8 +3,6 @@
 //! Assertions ported from `tests/LogiControl.Protocol.Tests/ProtocolTests.cs`
 //! and `ControlModelsTests.cs` that the fixtures do not already pin.
 
-mod common;
-
 use logicontrol_protocol::catalog::{
     self, COMPATIBILITY_PRODUCT_ID, LOGITECH_VENDOR_ID, MAXIMUM_CANDIDATES,
 };

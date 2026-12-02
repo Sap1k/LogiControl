@@ -5,9 +5,7 @@
 
 #![cfg(feature = "control")]
 
-mod common;
-
-use common::*;
+use crate::common::*;
 use logicontrol_protocol::catalog;
 use logicontrol_protocol::control::WheelTuningSettings;
 use logicontrol_protocol::control::validate_tuning;

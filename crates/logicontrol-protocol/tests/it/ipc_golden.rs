@@ -3,9 +3,7 @@
 //! Literal IPC v2 golden vectors, hand-checked against the tables in
 //! `docs/ipc-v2.md`. These replace the v1 header tests.
 
-mod common;
-
-use common::hex;
+use crate::common::hex;
 use logicontrol_protocol::effect_codec::encode_effect;
 use logicontrol_protocol::ipc::error_body::ErrorBody;
 use logicontrol_protocol::ipc::frame::{FrameHeader, check_request_header, check_response_header};
