@@ -266,7 +266,7 @@ fn provider_response() -> impl Strategy<Value = ProviderResponse> {
                 })
             },
         );
-    let state = (0u8..=5).prop_map(|v| EffectPlaybackState::from_u8(v).unwrap());
+    let state = (0u8..=5).prop_map(|v| EffectPlaybackState::try_from(v).unwrap());
     let device = (any::<[bool; 5]>(), any::<u32>()).prop_map(|(b, downloaded_effect_count)| {
         ProviderResponse::QueryDeviceState(ProviderDeviceState {
             paused: b[0],
@@ -357,9 +357,9 @@ proptest! {
 
     #[test]
     fn error_body_round_trips(kind in any::<u16>(), field in ".{0,80}", message in ".{0,1100}") {
-        let body = ErrorBody::new(ErrorKind::from_u16(kind), field.clone(), message.clone());
+        let body = ErrorBody::new(ErrorKind::from(kind), field.clone(), message.clone());
         let decoded = ErrorBody::decode(&body.encode()).unwrap();
-        prop_assert_eq!(decoded.kind, ErrorKind::from_u16(kind));
+        prop_assert_eq!(decoded.kind, ErrorKind::from(kind));
         prop_assert_eq!(decoded.field.as_str(), truncate_utf8(&field, 64));
         prop_assert_eq!(decoded.message.as_str(), truncate_utf8(&message, 1024));
         prop_assert!(field.starts_with(&decoded.field));

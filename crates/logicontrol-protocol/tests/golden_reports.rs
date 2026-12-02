@@ -452,7 +452,7 @@ fn identity_matrix_reproduces() {
                     "{context}"
                 );
                 assert_eq!(
-                    identity.model().as_u8() as i64,
+                    i64::from(u8::from(identity.model())),
                     int(&row["model"]["value"]),
                     "{context}"
                 );

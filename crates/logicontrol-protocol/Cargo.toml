@@ -18,6 +18,7 @@ control = ["dep:serde", "dep:time", "uuid/serde", "logicontrol-common/serde"]
 [dependencies]
 logicontrol-common = { workspace = true }
 uuid = { workspace = true }
+num_enum = { workspace = true }
 serde = { workspace = true, optional = true }
 time = { workspace = true, optional = true }
 

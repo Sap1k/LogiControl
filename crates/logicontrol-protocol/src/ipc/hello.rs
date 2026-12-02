@@ -68,6 +68,7 @@ impl HelloRequest {
         Self {
             proto_major: PROTOCOL_MAJOR,
             proto_minor,
+            // `as` because `u8::from` is not const; the values are the `repr(u8)` discriminants.
             role: role as u8,
             arch: arch as u8,
             capabilities: 0,
@@ -77,13 +78,13 @@ impl HelloRequest {
     }
 
     /// The role, or `None` for an unknown value.
-    pub const fn role(&self) -> Option<Role> {
-        Role::from_u8(self.role)
+    pub fn role(&self) -> Option<Role> {
+        Role::try_from(self.role).ok()
     }
 
     /// The architecture, or `None` for an unknown value.
-    pub const fn arch(&self) -> Option<Arch> {
-        Arch::from_u8(self.arch)
+    pub fn arch(&self) -> Option<Arch> {
+        Arch::try_from(self.arch).ok()
     }
 
     /// Encodes the 40-byte payload.

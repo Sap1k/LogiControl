@@ -602,7 +602,7 @@ fn play_coordinator(name: &str, trace: &Value, checker: &mut Checker) {
                 } else {
                     match u8::try_from(value)
                         .ok()
-                        .and_then(ProviderDeviceCommand::from_u8)
+                        .and_then(|value| ProviderDeviceCommand::try_from(value).ok())
                     {
                         Some(command) => coordinator.device_command(now, id, command),
                         // Undecodable command: the service rejects it; the legacy

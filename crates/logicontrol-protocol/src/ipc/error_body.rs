@@ -62,7 +62,7 @@ impl ErrorBody {
         let field = truncate_utf8(&self.field, MAX_ERROR_FIELD_BYTES);
         let message = truncate_utf8(&self.message, MAX_ERROR_MESSAGE_BYTES);
         let mut out = Vec::with_capacity(ERROR_BODY_HEADER_LEN + field.len() + message.len());
-        put_u16(&mut out, self.kind.as_u16());
+        put_u16(&mut out, u16::from(self.kind));
         // Both lengths are bounded by the truncation above, so the casts are exact.
         put_u16(&mut out, field.len() as u16);
         put_u16(&mut out, message.len() as u16);
@@ -81,7 +81,7 @@ impl ErrorBody {
                 actual: bytes.len(),
             });
         }
-        let kind = ErrorKind::from_u16(u16_at(bytes, 0));
+        let kind = ErrorKind::from(u16_at(bytes, 0));
         let field_len = usize::from(u16_at(bytes, 2));
         let message_len = usize::from(u16_at(bytes, 4));
         expect_zero(u32::from(u16_at(bytes, 6)))?;

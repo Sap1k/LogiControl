@@ -6,14 +6,16 @@
 //! directions are signed `-10_000..=10_000`, gains and saturations are
 //! `0..=10_000`, times are microseconds.
 
+use num_enum::{IntoPrimitive, TryFromPrimitive};
 use std::fmt;
 
 /// DirectInput's nominal maximum (`DI_FFNOMINALMAX`).
 pub const NOMINAL_MAX: i32 = 10_000;
 
-/// Wire identifier of an effect type. Values are part of the IPC contract.
+/// Wire identifier of an effect type. Values are part of the IPC contract;
+/// convert with `ForceEffectKind::try_from(u8)` and `u8::from(kind)`.
 #[repr(u8)]
-#[derive(Copy, Clone, Eq, PartialEq, Hash, Debug)]
+#[derive(Copy, Clone, Eq, PartialEq, Hash, Debug, TryFromPrimitive, IntoPrimitive)]
 pub enum ForceEffectKind {
     Constant = 1,
     Ramp = 2,
@@ -30,24 +32,7 @@ pub enum ForceEffectKind {
 }
 
 impl ForceEffectKind {
-    pub const fn from_u8(value: u8) -> Option<Self> {
-        Some(match value {
-            1 => Self::Constant,
-            2 => Self::Ramp,
-            3 => Self::Square,
-            4 => Self::Sine,
-            5 => Self::Triangle,
-            6 => Self::SawtoothUp,
-            7 => Self::SawtoothDown,
-            8 => Self::Spring,
-            9 => Self::Damper,
-            10 => Self::Friction,
-            11 => Self::Inertia,
-            12 => Self::Custom,
-            _ => return None,
-        })
-    }
-
+    /// Whether this is one of the five periodic waveforms.
     pub const fn is_periodic(self) -> bool {
         matches!(
             self,
@@ -55,6 +40,7 @@ impl ForceEffectKind {
         )
     }
 
+    /// Whether this is a firmware-rendered condition (spring, damper, friction, inertia).
     pub const fn is_condition(self) -> bool {
         matches!(
             self,
@@ -274,9 +260,10 @@ impl EffectDefinition {
     }
 }
 
-/// Playback state of a downloaded effect. Values are part of the IPC contract.
+/// Playback state of a downloaded effect. Values are part of the IPC contract;
+/// convert with `try_from(u8)` and `u8::from`.
 #[repr(u8)]
-#[derive(Copy, Clone, Eq, PartialEq, Hash, Debug)]
+#[derive(Copy, Clone, Eq, PartialEq, Hash, Debug, TryFromPrimitive, IntoPrimitive)]
 pub enum EffectPlaybackState {
     Downloaded = 0,
     Delayed = 1,
@@ -286,25 +273,12 @@ pub enum EffectPlaybackState {
     Completed = 5,
 }
 
-impl EffectPlaybackState {
-    pub const fn from_u8(value: u8) -> Option<Self> {
-        Some(match value {
-            0 => Self::Downloaded,
-            1 => Self::Delayed,
-            2 => Self::Playing,
-            3 => Self::Paused,
-            4 => Self::Stopped,
-            5 => Self::Completed,
-            _ => return None,
-        })
-    }
-}
-
-/// Device-wide commands a DirectInput provider may issue. Values are part of the IPC contract.
+/// Device-wide commands a DirectInput provider may issue. Values are part of
+/// the IPC contract; convert with `try_from(u8)` and `u8::from`.
 ///
 /// Emergency Stop is deliberately absent: only the control role can latch it.
 #[repr(u8)]
-#[derive(Copy, Clone, Eq, PartialEq, Hash, Debug)]
+#[derive(Copy, Clone, Eq, PartialEq, Hash, Debug, TryFromPrimitive, IntoPrimitive)]
 pub enum ProviderDeviceCommand {
     Pause = 0,
     Continue = 1,
@@ -312,20 +286,6 @@ pub enum ProviderDeviceCommand {
     ActuatorsOff = 3,
     StopAll = 4,
     Reset = 5,
-}
-
-impl ProviderDeviceCommand {
-    pub const fn from_u8(value: u8) -> Option<Self> {
-        Some(match value {
-            0 => Self::Pause,
-            1 => Self::Continue,
-            2 => Self::ActuatorsOn,
-            3 => Self::ActuatorsOff,
-            4 => Self::StopAll,
-            5 => Self::Reset,
-            _ => return None,
-        })
-    }
 }
 
 /// Device state reported to a DirectInput provider.
@@ -374,9 +334,10 @@ impl Default for RuntimeSettings {
 /// Physical wheel model.
 ///
 /// In JSON (control plane, profile store, export files) it is a camelCase
-/// string: `drivingForcePro`, `g25`, `drivingForceGt`, `g27`.
+/// string: `drivingForcePro`, `g25`, `drivingForceGt`, `g27`. The numeric
+/// value (`try_from(u8)`, `u8::from`) matches the legacy enum.
 #[repr(u8)]
-#[derive(Copy, Clone, Eq, PartialEq, Hash, Debug)]
+#[derive(Copy, Clone, Eq, PartialEq, Hash, Debug, TryFromPrimitive, IntoPrimitive)]
 #[cfg_attr(feature = "control", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "control", serde(rename_all = "camelCase"))]
 pub enum WheelModel {
@@ -388,26 +349,13 @@ pub enum WheelModel {
 }
 
 impl WheelModel {
+    /// Every model, in numeric order.
     pub const ALL: [WheelModel; 4] = [
         Self::DrivingForcePro,
         Self::G25,
         Self::DrivingForceGT,
         Self::G27,
     ];
-
-    pub const fn from_u8(value: u8) -> Option<Self> {
-        Some(match value {
-            0 => Self::DrivingForcePro,
-            1 => Self::G25,
-            2 => Self::DrivingForceGT,
-            3 => Self::G27,
-            _ => return None,
-        })
-    }
-
-    pub const fn as_u8(self) -> u8 {
-        self as u8
-    }
 }
 
 /// Where a wheel is in the broker's device lifecycle.
@@ -507,9 +455,9 @@ mod tests {
     #[test]
     fn effect_kind_round_trips_and_classifies() {
         for value in 0u8..=20 {
-            match ForceEffectKind::from_u8(value) {
+            match ForceEffectKind::try_from(value).ok() {
                 Some(kind) => {
-                    assert_eq!(kind as u8, value);
+                    assert_eq!(u8::from(kind), value);
                     let classes = [
                         kind.is_periodic(),
                         kind.is_condition(),
@@ -539,11 +487,11 @@ mod tests {
 
     #[test]
     fn wheel_model_values_are_stable() {
-        assert_eq!(WheelModel::DrivingForcePro.as_u8(), 0);
-        assert_eq!(WheelModel::G25.as_u8(), 1);
-        assert_eq!(WheelModel::DrivingForceGT.as_u8(), 2);
-        assert_eq!(WheelModel::G27.as_u8(), 3);
-        assert_eq!(WheelModel::from_u8(4), None);
+        assert_eq!(u8::from(WheelModel::DrivingForcePro), 0);
+        assert_eq!(u8::from(WheelModel::G25), 1);
+        assert_eq!(u8::from(WheelModel::DrivingForceGT), 2);
+        assert_eq!(u8::from(WheelModel::G27), 3);
+        assert!(WheelModel::try_from(4u8).is_err());
     }
 
     #[test]

@@ -456,7 +456,7 @@ fn result_codes_map_to_hresults() {
     let table = &mapping["broker_result_to_hresult"];
     for entry in table["entries"].as_array().expect("entries") {
         let code =
-            ResultCode::from_i32(entry["value"].as_i64().expect("value") as i32).expect("code");
+            ResultCode::try_from(entry["value"].as_i64().expect("value") as i32).expect("code");
         let expected = parse_hex(entry["hex"].as_str().expect("hex"));
         assert_eq!(map_result(code).0 as u32, expected, "{code:?}");
         let name = entry["hresult"].as_str().expect("name");
@@ -565,7 +565,7 @@ fn effect_status_matches() {
         .as_array()
         .expect("entries")
     {
-        let state = EffectPlaybackState::from_u8(as_u64(&entry["value"]) as u8).expect("state");
+        let state = EffectPlaybackState::try_from(as_u64(&entry["value"]) as u8).expect("state");
         let expected = if entry["status"].is_u64() {
             0
         } else {

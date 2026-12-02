@@ -384,7 +384,7 @@ fn random_coordinator_calls_never_panic_and_force_stays_in_range() {
                     let _ = coordinator.set_gain(at, session, rng.wild_i32(0, 10_000));
                 }
                 14 => {
-                    if let Some(command) = ProviderDeviceCommand::from_u8(rng.below(6) as u8) {
+                    if let Ok(command) = ProviderDeviceCommand::try_from(rng.below(6) as u8) {
                         let _ = coordinator.device_command(at, session, command);
                     }
                 }
@@ -438,7 +438,7 @@ fn random_coordinator_calls_never_panic_and_force_stays_in_range() {
                         let _ = coordinator.device_command(at, session, command);
                         assert!(!coordinator.take_stop_all_barrier(), "{command:?}");
                         assert_eq!(coordinator.owner_session(), owner);
-                    } else if let Some(command) = ProviderDeviceCommand::from_u8(rng.below(4) as u8)
+                    } else if let Ok(command) = ProviderDeviceCommand::try_from(rng.below(4) as u8)
                     {
                         // Pause / Continue / actuators from the owner.
                         let _ = coordinator.device_command(at, session, command);

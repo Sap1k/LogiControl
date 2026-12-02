@@ -137,7 +137,7 @@ pub fn encode_effect_into(
 /// Appends the encoding without validating. Callers must have validated.
 fn write_effect(definition: &EffectDefinition, out: &mut Vec<u8>) {
     let common = &definition.common;
-    out.push(definition.kind() as u8);
+    out.push(u8::from(definition.kind()));
     out.push(if common.envelope.is_some() {
         EFFECT_FLAG_ENVELOPE
     } else {
@@ -218,7 +218,7 @@ pub fn decode_effect(bytes: &[u8]) -> Result<EffectDefinition, EffectDecodeError
         return Err(EffectDecodeError::ReservedNotZero);
     }
     let kind =
-        ForceEffectKind::from_u8(bytes[0]).ok_or(EffectDecodeError::UnknownKind(bytes[0]))?;
+        ForceEffectKind::try_from(bytes[0]).map_err(|_| EffectDecodeError::UnknownKind(bytes[0]))?;
 
     let mut offset = EFFECT_COMMON_LEN;
     let envelope = if flags & EFFECT_FLAG_ENVELOPE != 0 {

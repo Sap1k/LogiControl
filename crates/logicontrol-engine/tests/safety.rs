@@ -174,7 +174,7 @@ fn emergency_stop_inhibits_output_stops_everything_and_refuses_until_reset() {
 
 #[test]
 fn no_provider_command_can_latch_emergency_stop() {
-    assert_eq!(ProviderDeviceCommand::from_u8(6), None);
+    assert!(ProviderDeviceCommand::try_from(6).is_err());
     let mut coordinator = ready();
     let session = coordinator.open_session(us(0), None).unwrap();
     let handle = download_constant(&mut coordinator, session);
@@ -182,7 +182,7 @@ fn no_provider_command_can_latch_emergency_stop() {
         .start_effect(us(0), session, handle, 1, false, true)
         .unwrap();
     for value in 0..=u8::MAX {
-        if let Some(command) = ProviderDeviceCommand::from_u8(value) {
+        if let Ok(command) = ProviderDeviceCommand::try_from(value) {
             let _ = coordinator.device_command(us(0), session, command);
             assert!(!coordinator.is_emergency_stop_latched(), "command {value}");
         }

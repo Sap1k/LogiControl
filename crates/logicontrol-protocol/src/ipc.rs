@@ -12,6 +12,8 @@ pub mod hello;
 pub mod payload;
 pub mod provider;
 
+use num_enum::{FromPrimitive, IntoPrimitive, TryFromPrimitive};
+
 /// First four bytes of every frame: ASCII `LCv2`.
 pub const MAGIC: [u8; 4] = *b"LCv2";
 pub const PROTOCOL_MAJOR: u16 = 2;
@@ -57,9 +59,10 @@ pub mod limits {
     pub const FORCE_TEST_MAGNITUDE: i32 = 3_000;
 }
 
-/// Which pipe a connection uses. The role is fixed by the pipe and repeated in Hello.
+/// Which pipe a connection uses. The role is fixed by the pipe and repeated in
+/// Hello as a `u8` (`try_from(u8)`, `u8::from`).
 #[repr(u8)]
-#[derive(Copy, Clone, Eq, PartialEq, Hash, Debug)]
+#[derive(Copy, Clone, Eq, PartialEq, Hash, Debug, TryFromPrimitive, IntoPrimitive)]
 pub enum Role {
     /// The DirectInput provider DLL inside a game process.
     Provider = 1,
@@ -68,14 +71,6 @@ pub enum Role {
 }
 
 impl Role {
-    pub const fn from_u8(value: u8) -> Option<Self> {
-        match value {
-            1 => Some(Self::Provider),
-            2 => Some(Self::Control),
-            _ => None,
-        }
-    }
-
     /// Pipe-name suffix for this role.
     pub const fn pipe_suffix(self) -> &'static str {
         match self {
@@ -84,6 +79,7 @@ impl Role {
         }
     }
 
+    /// Largest payload in bytes accepted on this role's pipe.
     pub const fn max_payload(self) -> u32 {
         match self {
             Self::Provider => limits::PROVIDER_MAX_PAYLOAD,
@@ -91,6 +87,7 @@ impl Role {
         }
     }
 
+    /// Largest number of simultaneous connections on this role's pipe.
     pub const fn max_connections(self) -> u32 {
         match self {
             Self::Provider => limits::MAX_PROVIDER_SESSIONS,
@@ -99,9 +96,10 @@ impl Role {
     }
 }
 
-/// Client process architecture reported in Hello (diagnostics only).
+/// Client process architecture reported in Hello as a `u8` (diagnostics only;
+/// `try_from(u8)`, `u8::from`).
 #[repr(u8)]
-#[derive(Copy, Clone, Eq, PartialEq, Hash, Debug)]
+#[derive(Copy, Clone, Eq, PartialEq, Hash, Debug, TryFromPrimitive, IntoPrimitive)]
 pub enum Arch {
     X86 = 1,
     X64 = 2,
@@ -109,15 +107,6 @@ pub enum Arch {
 }
 
 impl Arch {
-    pub const fn from_u8(value: u8) -> Option<Self> {
-        match value {
-            1 => Some(Self::X86),
-            2 => Some(Self::X64),
-            3 => Some(Self::Arm64),
-            _ => None,
-        }
-    }
-
     /// Architecture of the current build.
     pub const fn current() -> Self {
         if cfg!(target_arch = "x86") {
@@ -130,9 +119,10 @@ impl Arch {
     }
 }
 
-/// Status carried in every response header.
+/// Status carried in every response header as an `i32` (`try_from(i32)`,
+/// `i32::from`).
 #[repr(i32)]
-#[derive(Copy, Clone, Eq, PartialEq, Hash, Debug)]
+#[derive(Copy, Clone, Eq, PartialEq, Hash, Debug, TryFromPrimitive, IntoPrimitive)]
 pub enum ResultCode {
     Ok = 0,
     InvalidArgument = 1,
@@ -153,32 +143,7 @@ pub enum ResultCode {
 }
 
 impl ResultCode {
-    pub const fn from_i32(value: i32) -> Option<Self> {
-        Some(match value {
-            0 => Self::Ok,
-            1 => Self::InvalidArgument,
-            2 => Self::Unsupported,
-            3 => Self::DeviceFull,
-            4 => Self::OtherApplicationHasPriority,
-            5 => Self::SessionLost,
-            6 => Self::NotFound,
-            7 => Self::DeviceNotReady,
-            8 => Self::ProtocolError,
-            9 => Self::InternalError,
-            10 => Self::VersionMismatch,
-            11 => Self::Timeout,
-            12 => Self::EmergencyStopLatched,
-            13 => Self::Conflict,
-            14 => Self::StorageError,
-            15 => Self::WrongRole,
-            _ => return None,
-        })
-    }
-
-    pub const fn as_i32(self) -> i32 {
-        self as i32
-    }
-
+    /// Whether this is [`ResultCode::Ok`].
     pub const fn is_ok(self) -> bool {
         matches!(self, Self::Ok)
     }
@@ -194,12 +159,16 @@ impl std::fmt::Display for ResultCode {
 /// kind to localisable text; the English `message` next to it is detail only.
 ///
 /// Values are part of the IPC contract: append new kinds, never renumber.
+/// `ErrorKind::from(u16)` maps unknown values to [`ErrorKind::Unspecified`] so
+/// that a newer broker can add kinds without breaking an older client;
+/// `u16::from` gives the wire value.
 #[repr(u16)]
-#[derive(Copy, Clone, Eq, PartialEq, Hash, Debug)]
+#[derive(Copy, Clone, Eq, PartialEq, Hash, Debug, FromPrimitive, IntoPrimitive)]
 #[cfg_attr(feature = "control", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "control", serde(rename_all = "camelCase"))]
 pub enum ErrorKind {
     /// No more specific kind applies; rely on `ResultCode` and the message.
+    #[num_enum(default)]
     Unspecified = 0,
     Internal = 1,
     MalformedRequest = 2,
@@ -239,50 +208,6 @@ pub enum ErrorKind {
     ImportModelMismatch = 403,
     ImportSchemaUnsupported = 404,
     ImportTooLarge = 405,
-}
-
-impl ErrorKind {
-    pub const fn as_u16(self) -> u16 {
-        self as u16
-    }
-
-    /// Unknown values decode to [`ErrorKind::Unspecified`] so that a newer
-    /// broker can add kinds without breaking an older client.
-    pub const fn from_u16(value: u16) -> Self {
-        match value {
-            1 => Self::Internal,
-            2 => Self::MalformedRequest,
-            3 => Self::UnsupportedOperation,
-            100 => Self::RangeUnsupported,
-            101 => Self::PercentOutOfRange,
-            102 => Self::NameRequired,
-            103 => Self::TextTooLong,
-            104 => Self::PathRequired,
-            105 => Self::PathNotExecutable,
-            106 => Self::PathTooLong,
-            107 => Self::DuplicateExecutable,
-            108 => Self::ProfileLimit,
-            109 => Self::ProfileNotFound,
-            110 => Self::WheelLimit,
-            200 => Self::WheelNotFound,
-            201 => Self::WheelNotReady,
-            202 => Self::WheelConnected,
-            203 => Self::AmbiguousWheel,
-            204 => Self::IdentityConflict,
-            300 => Self::ProviderActive,
-            301 => Self::EmergencyStopLatched,
-            302 => Self::ForceTestIdentityMismatch,
-            303 => Self::ConfirmationRequired,
-            304 => Self::InputMonitorBusy,
-            400 => Self::StoreWriteFailed,
-            401 => Self::StoreSchemaUnsupported,
-            402 => Self::StoreCorrupt,
-            403 => Self::ImportModelMismatch,
-            404 => Self::ImportSchemaUnsupported,
-            405 => Self::ImportTooLarge,
-            _ => Self::Unspecified,
-        }
-    }
 }
 
 /// Opcodes. `0x0001..=0x000F` are common, `0x0010..=0x00FF` provider-only,
@@ -365,22 +290,22 @@ mod tests {
     #[test]
     fn result_codes_round_trip() {
         for value in 0..=15 {
-            let code = ResultCode::from_i32(value).expect("known code");
-            assert_eq!(code.as_i32(), value);
+            let code = ResultCode::try_from(value).expect("known code");
+            assert_eq!(i32::from(code), value);
         }
-        assert_eq!(ResultCode::from_i32(16), None);
-        assert_eq!(ResultCode::from_i32(-1), None);
+        assert!(ResultCode::try_from(16).is_err());
+        assert!(ResultCode::try_from(-1).is_err());
     }
 
     #[test]
     fn error_kinds_round_trip_and_tolerate_unknown_values() {
         for value in 0..=1000u16 {
-            let kind = ErrorKind::from_u16(value);
+            let kind = ErrorKind::from(value);
             if kind != ErrorKind::Unspecified {
-                assert_eq!(kind.as_u16(), value);
+                assert_eq!(u16::from(kind), value);
             }
         }
-        assert_eq!(ErrorKind::from_u16(65_000), ErrorKind::Unspecified);
+        assert_eq!(ErrorKind::from(65_000u16), ErrorKind::Unspecified);
     }
 
     #[test]

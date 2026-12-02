@@ -214,7 +214,7 @@ fn oversize_payload_is_refused_without_being_read() {
     let header = FrameHeader::request(opcode::GET_OVERVIEW, CONTROL_MAX_PAYLOAD + 1, 2);
     raw.send(&header, &[], WAIT).unwrap();
     let (reply, body) = read_error(&mut raw);
-    assert_eq!(reply.status, ResultCode::ProtocolError.as_i32());
+    assert_eq!(reply.status, i32::from(ResultCode::ProtocolError));
     assert_eq!(reply.request_id, 2);
     assert_eq!(body.kind, ErrorKind::MalformedRequest);
     assert!(raw.expect_eof(WAIT));
@@ -248,7 +248,7 @@ fn major_mismatch_gets_version_mismatch_then_close() {
     };
     raw.send(&header, &[], WAIT).unwrap();
     let (reply, _body) = read_error(&mut raw);
-    assert_eq!(reply.status, ResultCode::VersionMismatch.as_i32());
+    assert_eq!(reply.status, i32::from(ResultCode::VersionMismatch));
     assert_eq!(reply.major, 2, "written with the broker's own major");
     assert_eq!(reply.opcode, opcode::HELLO);
     assert!(raw.expect_eof(WAIT));
@@ -270,7 +270,7 @@ fn hello_proto_major_mismatch_is_refused() {
     raw.send(&FrameHeader::request(opcode::HELLO, 40, 1), &payload, WAIT)
         .unwrap();
     let (reply, _) = read_error(&mut raw);
-    assert_eq!(reply.status, ResultCode::VersionMismatch.as_i32());
+    assert_eq!(reply.status, i32::from(ResultCode::VersionMismatch));
     assert!(raw.expect_eof(WAIT));
     assert!(matches!(
         server.next_end(),
@@ -285,7 +285,7 @@ fn non_increasing_request_id_is_refused_and_the_connection_continues() {
     raw.send(&FrameHeader::request(opcode::HEARTBEAT, 0, 1), &[], WAIT)
         .unwrap();
     let (reply, body) = read_error(&mut raw);
-    assert_eq!(reply.status, ResultCode::ProtocolError.as_i32());
+    assert_eq!(reply.status, i32::from(ResultCode::ProtocolError));
     assert!(body.message.contains("does not exceed"), "{}", body.message);
     raw.send(&FrameHeader::request(opcode::HEARTBEAT, 0, 5), &[], WAIT)
         .unwrap();
@@ -315,7 +315,7 @@ fn hello_must_be_first() {
     raw.send(&FrameHeader::request(opcode::GET_OVERVIEW, 0, 1), &[], WAIT)
         .unwrap();
     let (reply, _) = read_error(&mut raw);
-    assert_eq!(reply.status, ResultCode::ProtocolError.as_i32());
+    assert_eq!(reply.status, i32::from(ResultCode::ProtocolError));
     assert!(raw.expect_eof(WAIT));
     assert!(matches!(server.next_end(), SessionEnd::HelloMissing));
 }
@@ -328,11 +328,11 @@ fn three_protocol_errors_then_close() {
     raw.send(&FrameHeader::request(opcode::GET_OVERVIEW, 0, 0), &[], WAIT)
         .unwrap();
     let (reply, _) = read_error(&mut raw);
-    assert_eq!(reply.status, ResultCode::ProtocolError.as_i32());
+    assert_eq!(reply.status, i32::from(ResultCode::ProtocolError));
     raw.send(&FrameHeader::request(opcode::HEARTBEAT, 3, 2), b"abc", WAIT)
         .unwrap();
     let (reply, body) = read_error(&mut raw);
-    assert_eq!(reply.status, ResultCode::WrongRole.as_i32());
+    assert_eq!(reply.status, i32::from(ResultCode::WrongRole));
     assert_eq!(body.kind, ErrorKind::UnsupportedOperation);
     raw.send(
         &FrameHeader::request(opcode::GET_OVERVIEW, 9, 3),
@@ -341,7 +341,7 @@ fn three_protocol_errors_then_close() {
     )
     .unwrap();
     let (reply, _) = read_error(&mut raw);
-    assert_eq!(reply.status, ResultCode::InvalidArgument.as_i32());
+    assert_eq!(reply.status, i32::from(ResultCode::InvalidArgument));
     assert!(raw.expect_eof(WAIT));
     assert!(matches!(
         server.next_end(),
@@ -356,12 +356,12 @@ fn unknown_opcode_and_second_hello_are_answered() {
     raw.send(&FrameHeader::request(0x0F00, 0, 2), &[], WAIT)
         .unwrap();
     let (reply, _) = read_error(&mut raw);
-    assert_eq!(reply.status, ResultCode::Unsupported.as_i32());
+    assert_eq!(reply.status, i32::from(ResultCode::Unsupported));
     let payload = hello(Role::Provider).encode();
     raw.send(&FrameHeader::request(opcode::HELLO, 40, 3), &payload, WAIT)
         .unwrap();
     let (reply, _) = read_error(&mut raw);
-    assert_eq!(reply.status, ResultCode::ProtocolError.as_i32());
+    assert_eq!(reply.status, i32::from(ResultCode::ProtocolError));
     // Two errors so far: the connection is still open.
     raw.send(&FrameHeader::request(opcode::HEARTBEAT, 0, 4), &[], WAIT)
         .unwrap();

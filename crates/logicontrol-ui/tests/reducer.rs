@@ -306,7 +306,7 @@ fn broker_error_without_a_field_is_a_specific_sentence() {
 fn every_error_kind_has_its_own_sentence() {
     let mut kinds = Vec::new();
     for value in 0..=1000u16 {
-        let kind = ErrorKind::from_u16(value);
+        let kind = ErrorKind::from(value);
         if !kinds.contains(&kind) {
             kinds.push(kind);
         }

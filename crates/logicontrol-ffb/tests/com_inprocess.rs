@@ -702,7 +702,7 @@ fn every_result_code_maps_through_the_vtable() {
     let fake = Fake::new();
     let driver = bound_driver(&fake);
     for value in 0..=15 {
-        let code = ResultCode::from_i32(value).expect("code");
+        let code = ResultCode::try_from(value).expect("code");
         fake.lock().unit_result = if code == ResultCode::Ok {
             Ok(())
         } else {

@@ -2814,6 +2814,7 @@ name = "logicontrol-protocol"
 version = "0.3.0"
 dependencies = [
  "logicontrol-common",
+ "num_enum",
  "proptest",
  "serde",
  "serde_json",

@@ -42,6 +42,7 @@ use logicontrol_common::{SessionId, Severity};
 use logicontrol_ipc::{HelloAccept, HelloRefusal, ServerConnection, ServerSession, SessionEnd};
 use logicontrol_protocol::ipc::hello::{HelloRequest, pack_version};
 use logicontrol_protocol::ipc::provider::{EffectRequest, ProviderRequest, ProviderResponse};
+use logicontrol_protocol::ProviderDeviceCommand;
 use logicontrol_protocol::ipc::{ErrorKind, ResultCode};
 use logicontrol_protocol::validate::validate_effect;
 use logicontrol_store::{file_name, normalize_executable_path};
@@ -284,7 +285,7 @@ impl Provider<'_> {
                 )
             }
             ProviderRequest::DeviceCommand { command } => {
-                let Some(command) = ProviderRequest::parse_device_command(command) else {
+                let Ok(command) = ProviderDeviceCommand::try_from(command) else {
                     return refuse(Failure::invalid(
                         "command",
                         "the device command must be 0..=5; providers cannot latch Emergency Stop",

@@ -187,16 +187,13 @@ pub enum ProviderRequest {
 }
 
 impl ProviderRequest {
-    /// A DeviceCommand request for a known command.
+    /// A DeviceCommand request for a known command. The broker interprets the
+    /// raw value with `ProviderDeviceCommand::try_from(u8)`.
     pub const fn device_command(command: ProviderDeviceCommand) -> Self {
         Self::DeviceCommand {
+            // `as` because `u8::from` is not const; this is the `repr(u8)` discriminant.
             command: command as u8,
         }
-    }
-
-    /// Interprets a DeviceCommand value.
-    pub const fn parse_device_command(command: u8) -> Option<ProviderDeviceCommand> {
-        ProviderDeviceCommand::from_u8(command)
     }
 
     /// Whether a SetGain value is within `0..=10_000`.
@@ -443,7 +440,9 @@ impl ProviderResponse {
         match self {
             Self::Hello(hello) => out = hello.encode(),
             Self::UpsertEffect { handle } => put_u32(&mut out, *handle),
-            Self::QueryEffectStatus { state } => out.extend_from_slice(&[*state as u8, 0, 0, 0]),
+            Self::QueryEffectStatus { state } => {
+                out.extend_from_slice(&[u8::from(*state), 0, 0, 0]);
+            }
             Self::QueryDeviceState(state) => {
                 put_u32(&mut out, device_state_to_flags(state));
                 put_u32(&mut out, state.downloaded_effect_count);
@@ -487,8 +486,8 @@ impl ProviderResponse {
                 if payload[1..4] != [0, 0, 0] {
                     return Err(PayloadError::ReservedNotZero);
                 }
-                let state = EffectPlaybackState::from_u8(payload[0])
-                    .ok_or(PayloadError::FieldOutOfRange { field: "state" })?;
+                let state = EffectPlaybackState::try_from(payload[0])
+                    .map_err(|_| PayloadError::FieldOutOfRange { field: "state" })?;
                 Ok(Self::QueryEffectStatus { state })
             }
             opcode::SET_GAIN => empty(Self::SetGain),
@@ -529,7 +528,7 @@ mod tests {
         let request = ProviderRequest::DeviceCommand { command: 6 };
         let (op, bytes) = request.encode().unwrap();
         assert_eq!(ProviderRequest::decode(op, &bytes), Ok(request));
-        assert_eq!(ProviderRequest::parse_device_command(6), None);
+        assert!(ProviderDeviceCommand::try_from(6).is_err());
 
         let start = StartEffectRequest {
             handle: 1,

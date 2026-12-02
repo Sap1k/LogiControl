@@ -80,7 +80,8 @@ impl FrameHeader {
             flags,
             payload_len,
             request_id,
-            status: status.as_i32(),
+            // `as` because `i32::from` is not const; this is the `repr(i32)` discriminant.
+            status: status as i32,
             reserved: 0,
         }
     }
@@ -327,7 +328,7 @@ pub fn check_response_header(
             max,
         });
     }
-    let status = ResultCode::from_i32(header.status).ok_or(HeaderError::UnknownStatus {
+    let status = ResultCode::try_from(header.status).map_err(|_| HeaderError::UnknownStatus {
         status: header.status,
     })?;
     let flags_ok = header.flags & !flags::KNOWN == 0
