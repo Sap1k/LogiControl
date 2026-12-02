@@ -140,11 +140,6 @@ pub fn slot0_forces(writes: &[Vec<u8>]) -> Vec<Vec<u8>> {
         .collect()
 }
 
-/// The last slot-0 force report in `writes`.
-pub fn last_slot0(writes: &[Vec<u8>]) -> Option<&Vec<u8>> {
-    writes.iter().rev().find(|r| is_slot0_force(r))
-}
-
 /// The slot-0 force byte the wheel is applying after `writes`: `None` while
 /// slot 0 is stopped (never started, or since a StopAll `F3` or a slot-0 stop
 /// `13`), otherwise the magnitude byte of the last start/update.

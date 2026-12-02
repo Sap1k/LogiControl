@@ -7,6 +7,9 @@
 //! shutdown). This file repeats a whole connect/play/disconnect cycle many
 //! times in one process to catch leaks of threads and handles.
 
+// Shared with the `it` binary; this binary uses part of it.
+#[allow(dead_code, unused_imports)]
+#[path = "it/common/mod.rs"]
 mod common;
 
 use common::*;

@@ -7,9 +7,7 @@
 //! vectors (constant forces with the recorded sign deviation, see
 //! `golden_constant_report`).
 
-mod common;
-
-use common::*;
+use crate::common::*;
 use logicontrol_hid::testing::{
     CalibrationBehavior, FakeCalibrationMonitor, FakeEnumerator, FakeHid, devices,
 };

@@ -3,9 +3,7 @@
 //! Scenarios 5, 6 and 7: two games at once, per-executable profiles, and the
 //! control panel's force test against a game.
 
-mod common;
-
-use common::*;
+use crate::common::*;
 use logicontrol_client::{ClientError, ControlApi};
 use logicontrol_common::Micros;
 use logicontrol_hid::testing::{FakeEnumerator, FakeHid, devices};

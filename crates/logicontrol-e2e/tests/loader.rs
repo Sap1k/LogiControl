@@ -21,7 +21,9 @@
 //!
 //! Never touches the registry, DirectInput, any device or the production pipe.
 
-#[allow(dead_code)] // shared with the other binaries; this one uses part of it
+// Shared with the `it` binary; this binary uses part of it.
+#[allow(dead_code, unused_imports)]
+#[path = "it/common/mod.rs"]
 mod common;
 
 use common::*;
@@ -204,11 +206,9 @@ fn provider_dll_loads_connects_and_unloads_without_leaving_threads() {
     assert_eq!(heartbeat_threads(), 0);
 
     // No broker: 100 cycles, each lifecycle well under a second.
-    for iteration in 0..100 {
+    eprintln!("loading {}", locate_dll().display());
+    for _ in 0..100 {
         let dll = Dll::load();
-        if iteration == 0 {
-            eprintln!("loading {}", dll.path.display());
-        }
         let game = fresh_game(&dll);
         let started = Instant::now();
         no_broker_lifecycle(&game);

@@ -11,9 +11,7 @@
 //! produces a positive force, a wire byte below 0x80, and the high raw end a
 //! negative force, a byte above 0x80. The legacy code had the opposite sign.
 
-mod common;
-
-use common::*;
+use crate::common::*;
 use logicontrol_client::ControlApi;
 use logicontrol_common::Micros;
 use logicontrol_engine::RangeLockState;

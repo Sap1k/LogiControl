@@ -22,8 +22,6 @@
 //! Nothing here touches the registry, real DirectInput, a physical device, the
 //! production pipe names or the real `%LOCALAPPDATA%\LogiControl`.
 
-#![allow(dead_code)]
-
 pub mod dll;
 pub mod effects;
 pub mod expect;

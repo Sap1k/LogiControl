@@ -46,7 +46,6 @@ pub const CLSID: GUID = GUID::from_u128(0x32fc17a4_0050_419a_bb41_59b228b5cff4);
 
 pub const S_OK: HRESULT = HRESULT(0);
 pub const S_FALSE: HRESULT = HRESULT(1);
-pub const E_FAIL: HRESULT = HRESULT(0x8000_4005_u32 as i32);
 pub const E_INVALIDARG: HRESULT = HRESULT(0x8007_0057_u32 as i32);
 pub const DIERR_INVALIDPARAM: HRESULT = HRESULT(0x8007_0057_u32 as i32);
 pub const DIERR_UNSUPPORTED: HRESULT = HRESULT(0x8000_4001_u32 as i32);
@@ -54,7 +53,6 @@ pub const DIERR_DEVICEFULL: HRESULT = HRESULT(0x8004_0201_u32 as i32);
 pub const DIERR_OTHERAPPHASPRIO: HRESULT = HRESULT(0x8007_0005_u32 as i32);
 pub const DIERR_INPUTLOST: HRESULT = HRESULT(0x8007_001E_u32 as i32);
 pub const DIERR_NOTDOWNLOADED: HRESULT = HRESULT(0x8004_0203_u32 as i32);
-pub const DIERR_NOTINITIALIZED: HRESULT = HRESULT(0x8007_0015_u32 as i32);
 
 /// DirectInput's joystick ID for the wheel in these tests.
 pub const EXTERNAL_ID: u32 = 1;
@@ -204,7 +202,6 @@ pub struct Dll {
     module: HMODULE,
     get_class_object: GetClassObjectFn,
     can_unload_now: CanUnloadNowFn,
-    pub path: PathBuf,
     unloaded: bool,
 }
 
@@ -250,7 +247,6 @@ impl Dll {
             module,
             get_class_object,
             can_unload_now,
-            path,
             unloaded: false,
         }
     }

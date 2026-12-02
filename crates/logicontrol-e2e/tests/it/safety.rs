@@ -5,9 +5,7 @@
 //! slot-0 force after it), and nothing may be written once the transport is
 //! closed.
 
-mod common;
-
-use common::*;
+use crate::common::*;
 use logicontrol_client::ControlApi;
 use logicontrol_common::Micros;
 use logicontrol_hid::HidError;
@@ -172,7 +170,7 @@ fn game_process_crash_without_goodbye_stops_the_wheel() {
     let mut child = Command::new(exe)
         .args([
             "--exact",
-            "crash_child_entry",
+            "safety::crash_child_entry",
             "--nocapture",
             "--test-threads=1",
         ])

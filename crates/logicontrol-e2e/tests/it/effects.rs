@@ -12,9 +12,7 @@
 //! real game does, with a call at least every 50 ms of broker time (the DLL's
 //! own heartbeat thread runs on real time, which does not move broker time).
 
-mod common;
-
-use common::*;
+use crate::common::*;
 use logicontrol_common::Micros;
 use logicontrol_hid::testing::{FakeEnumerator, FakeHid, devices};
 use logicontrol_protocol::{
