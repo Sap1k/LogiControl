@@ -26,7 +26,7 @@ use crate::sink::{
     is_slot_zero_reset,
 };
 use crate::telemetry::{OutputTelemetry, OutputTelemetryRecorder};
-use logicontrol_common::{Clock, Micros};
+use logicontrol_common::{Clock, Micros, ignore_poison, lock, panic_text};
 use logicontrol_engine::ConditionSlotChange;
 use logicontrol_hid::report::{MIN_COMMAND_REPORT_LEN, check_report_length, format_command};
 use logicontrol_hid::{HidError, HidTransport};
@@ -37,7 +37,7 @@ use std::collections::VecDeque;
 use std::fmt;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Condvar, Mutex, MutexGuard};
+use std::sync::{Arc, Condvar, Mutex};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
@@ -195,10 +195,6 @@ struct PumpShared {
     telemetry: OutputTelemetryRecorder,
 }
 
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(|e| e.into_inner())
-}
-
 /// The coalescing HID output pump. See the module documentation.
 ///
 /// Dropping the last reference stops the writer thread: queued reports are
@@ -321,11 +317,11 @@ impl HidOutputPump {
     /// any) has returned. This is the last fault signal the pump gives.
     pub fn wait_faulted(&self, timeout: Duration) -> bool {
         let state = lock(&self.shared.state);
-        let (state, _) = self
-            .shared
-            .progress
-            .wait_timeout_while(state, timeout, |s| !s.fault_handled)
-            .unwrap_or_else(|e| e.into_inner());
+        let (state, _) = ignore_poison(self.shared.progress.wait_timeout_while(
+            state,
+            timeout,
+            |s| !s.fault_handled,
+        ));
         state.fault_handled
     }
 
@@ -343,11 +339,11 @@ impl HidOutputPump {
     /// force) has been written or discarded, the pump faults, or `timeout`.
     pub fn flush(&self, timeout: Duration) -> Result<(), FlushError> {
         let state = lock(&self.shared.state);
-        let (state, _) = self
-            .shared
-            .progress
-            .wait_timeout_while(state, timeout, |s| !s.faulted && !s.finished && s.busy())
-            .unwrap_or_else(|e| e.into_inner());
+        let (state, _) = ignore_poison(self.shared.progress.wait_timeout_while(
+            state,
+            timeout,
+            |s| !s.faulted && !s.finished && s.busy(),
+        ));
         if state.faulted {
             Err(FlushError::Faulted)
         } else if state.busy() {
@@ -381,11 +377,11 @@ impl HidOutputPump {
         let grace = self.shared.write_timeout * 2 + Duration::from_millis(100);
         let finished = {
             let state = lock(&self.shared.state);
-            let (state, _) = self
-                .shared
-                .progress
-                .wait_timeout_while(state, grace, |s| !s.finished)
-                .unwrap_or_else(|e| e.into_inner());
+            let (state, _) = ignore_poison(self.shared.progress.wait_timeout_while(
+                state,
+                grace,
+                |s| !s.finished,
+            ));
             state.finished
         };
         if !finished {
@@ -473,13 +469,11 @@ impl OutputSink for HidOutputPump {
 
     fn wait_for_barrier(&self, ticket: BarrierTicket, timeout: Duration) -> Result<(), FlushError> {
         let state = lock(&self.shared.state);
-        let (state, _) = self
-            .shared
-            .progress
-            .wait_timeout_while(state, timeout, |s| {
-                s.written_ticket < ticket.0 && !s.faulted && !s.finished
-            })
-            .unwrap_or_else(|e| e.into_inner());
+        let (state, _) = ignore_poison(self.shared.progress.wait_timeout_while(
+            state,
+            timeout,
+            |s| s.written_ticket < ticket.0 && !s.faulted && !s.finished,
+        ));
         if state.written_ticket >= ticket.0 {
             Ok(())
         } else if state.faulted {
@@ -511,16 +505,6 @@ impl OutputSink for HidOutputPump {
 
     fn telemetry(&self) -> Option<OutputTelemetry> {
         Some(self.output_telemetry())
-    }
-}
-
-fn panic_text(payload: &(dyn std::any::Any + Send)) -> String {
-    if let Some(text) = payload.downcast_ref::<&str>() {
-        (*text).to_owned()
-    } else if let Some(text) = payload.downcast_ref::<String>() {
-        text.clone()
-    } else {
-        "non-string panic payload".to_owned()
     }
 }
 
@@ -642,7 +626,7 @@ fn writer_loop(shared: &PumpShared, transport: &mut Option<Box<dyn HidTransport>
                         published_at: state.desired_published_at,
                     };
                 }
-                state = shared.work.wait(state).unwrap_or_else(|e| e.into_inner());
+                state = ignore_poison(shared.work.wait(state));
             }
         };
 

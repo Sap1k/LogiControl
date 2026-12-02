@@ -3,10 +3,11 @@
 //! Events the runtime reports to its host, and the bounded queue that carries them.
 
 use crate::sink::OutputId;
+use logicontrol_common::{ignore_poison, lock};
 use logicontrol_engine::CoordinatorEvent;
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Condvar, Mutex, MutexGuard};
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 
 /// Something the host must know about. Produced on the runtime thread.
@@ -61,8 +62,28 @@ pub(crate) struct EventQueue {
     dropped: AtomicU64,
 }
 
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(|e| e.into_inner())
+/// Appends `event` to `events`, keeping at most `capacity` events unless the
+/// overflow is critical: when full, the oldest non-critical event is
+/// discarded; if every queued event is critical, a non-critical `event` is
+/// discarded instead and a critical one is appended anyway. Returns whether
+/// an event was discarded.
+pub(crate) fn push_bounded(
+    events: &mut VecDeque<RuntimeEvent>,
+    capacity: usize,
+    event: RuntimeEvent,
+) -> bool {
+    if events.len() >= capacity {
+        if let Some(index) = events.iter().position(|e| !e.is_critical()) {
+            events.remove(index);
+            events.push_back(event);
+            return true;
+        }
+        if !event.is_critical() {
+            return true;
+        }
+    }
+    events.push_back(event);
+    false
 }
 
 impl EventQueue {
@@ -78,16 +99,9 @@ impl EventQueue {
 
     pub(crate) fn push(&self, event: RuntimeEvent) {
         let mut events = lock(&self.events);
-        if events.len() >= self.capacity {
-            if let Some(index) = events.iter().position(|e| !e.is_critical()) {
-                events.remove(index);
-                self.dropped.fetch_add(1, Ordering::Relaxed);
-            } else if !event.is_critical() {
-                self.dropped.fetch_add(1, Ordering::Relaxed);
-                return;
-            }
+        if push_bounded(&mut events, self.capacity, event) {
+            self.dropped.fetch_add(1, Ordering::Relaxed);
         }
-        events.push_back(event);
         self.changed.notify_all();
     }
 
@@ -116,11 +130,11 @@ impl EventReceiver {
     /// Waits up to `timeout` for an event.
     pub fn recv_timeout(&self, timeout: Duration) -> Option<RuntimeEvent> {
         let events = lock(&self.queue.events);
-        let (mut events, _) = self
-            .queue
-            .changed
-            .wait_timeout_while(events, timeout, |events| events.is_empty())
-            .unwrap_or_else(|e| e.into_inner());
+        let (mut events, _) = ignore_poison(self.queue.changed.wait_timeout_while(
+            events,
+            timeout,
+            |events| events.is_empty(),
+        ));
         events.pop_front()
     }
 

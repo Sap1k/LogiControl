@@ -2,8 +2,8 @@
 
 //! How the runtime thread waits: a deadline on the runtime clock or a wake-up.
 
-use logicontrol_common::{Clock, ManualClock, Micros};
-use std::sync::{Arc, Condvar, Mutex, MutexGuard};
+use logicontrol_common::{Clock, ManualClock, Micros, ignore_poison, lock};
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 /// Why [`TickTimer::wait`] returned.
@@ -27,10 +27,6 @@ pub trait TickTimer: Send {
 
     /// A handle that wakes the waiting thread from any thread.
     fn waker(&self) -> TimerWaker;
-}
-
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(|e| e.into_inner())
 }
 
 #[derive(Debug, Default)]
@@ -101,10 +97,7 @@ impl TickTimer for ManualTimer {
                 state.blocked = Some(deadline);
                 shared.changed.notify_all();
             }
-            state = shared
-                .changed
-                .wait(state)
-                .unwrap_or_else(|e| e.into_inner());
+            state = ignore_poison(shared.changed.wait(state));
         }
     }
 
@@ -128,13 +121,11 @@ impl ManualTimerControl {
     /// (`Some(None)` = idle, waiting only for a wake). `None` on timeout.
     pub fn wait_until_blocked(&self, timeout: Duration) -> Option<Option<Micros>> {
         let state = lock(&self.shared.state);
-        let (state, _) = self
-            .shared
-            .changed
-            .wait_timeout_while(state, timeout, |state| {
-                state.blocked.is_none() || state.woken
-            })
-            .unwrap_or_else(|e| e.into_inner());
+        let (state, _) = ignore_poison(self.shared.changed.wait_timeout_while(
+            state,
+            timeout,
+            |state| state.blocked.is_none() || state.woken,
+        ));
         if state.woken { None } else { state.blocked }
     }
 
@@ -165,13 +156,11 @@ impl ManualTimerControl {
         };
         let remaining = timeout.saturating_sub(started.elapsed());
         let state = lock(&self.shared.state);
-        let (state, _) = self
-            .shared
-            .changed
-            .wait_timeout_while(state, remaining, |state| {
-                state.waits == waits || state.blocked.is_none() || state.woken
-            })
-            .unwrap_or_else(|e| e.into_inner());
+        let (state, _) = ignore_poison(self.shared.changed.wait_timeout_while(
+            state,
+            remaining,
+            |state| state.waits == waits || state.blocked.is_none() || state.woken,
+        ));
         (state.waits > waits && state.blocked.is_some()).then_some(deadline)
     }
 }

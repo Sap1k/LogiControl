@@ -14,14 +14,14 @@ use crate::sink::{FlushError, OutputSink};
 use crate::steering::SteeringInput;
 use crate::telemetry::{RuntimeTelemetry, RuntimeTelemetryRecorder};
 use crate::timer::{TickTimer, TimerWaker};
-use logicontrol_common::{Clock, Micros, MonotonicClock};
+use logicontrol_common::{Clock, Micros, MonotonicClock, ignore_poison, lock, panic_text};
 use logicontrol_engine::Mixer;
 use logicontrol_protocol::ClassicWheelProtocol;
 use std::collections::VecDeque;
 use std::fmt;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
-use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock};
+use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::thread::{JoinHandle, ThreadId};
 use std::time::{Duration, Instant};
 
@@ -130,10 +130,6 @@ const STOPPING: u8 = 1;
 const STOPPED: u8 = 2;
 const FAULTED: u8 = 3;
 
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(|e| e.into_inner())
-}
-
 struct Mailbox<M> {
     queue: VecDeque<(Micros, Command<M>)>,
     shutdown: bool,
@@ -173,12 +169,12 @@ impl<M> Shared<M> {
     /// why; wait (bounded) for that record.
     fn abandoned_error(&self) -> RuntimeError {
         let reason = lock(&self.fault_reason);
-        let _ = self
-            .terminated
-            .wait_timeout_while(reason, TERMINATION_WAIT, |_| {
-                matches!(self.state.load(Ordering::SeqCst), RUNNING | STOPPING)
-            })
-            .unwrap_or_else(|e| e.into_inner());
+        let _ = ignore_poison(
+            self.terminated
+                .wait_timeout_while(reason, TERMINATION_WAIT, |_| {
+                    matches!(self.state.load(Ordering::SeqCst), RUNNING | STOPPING)
+                }),
+        );
         self.not_running_error()
     }
 
@@ -267,12 +263,9 @@ impl<R> Drop for ReplyGuard<R> {
 impl<R> Reply<R> {
     fn wait(&self, timeout: Duration) -> Result<R, Option<RuntimeError>> {
         let state = lock(&self.state);
-        let (mut state, _) = self
-            .changed
-            .wait_timeout_while(state, timeout, |s| {
-                matches!(s, ReplyState::Pending | ReplyState::Running)
-            })
-            .unwrap_or_else(|e| e.into_inner());
+        let (mut state, _) = ignore_poison(self.changed.wait_timeout_while(state, timeout, |s| {
+            matches!(s, ReplyState::Pending | ReplyState::Running)
+        }));
         match std::mem::replace(&mut *state, ReplyState::Abandoned) {
             ReplyState::Done(value) => Ok(value),
             ReplyState::Pending => {
@@ -562,16 +555,6 @@ impl<M: Mixer + 'static> RuntimeHandle<M> {
     /// written, then exits. This call joins the thread. Idempotent.
     pub fn shutdown(&self) -> ShutdownOutcome {
         self.inner.shutdown()
-    }
-}
-
-fn panic_text(payload: &(dyn std::any::Any + Send)) -> String {
-    if let Some(text) = payload.downcast_ref::<&str>() {
-        (*text).to_owned()
-    } else if let Some(text) = payload.downcast_ref::<String>() {
-        text.clone()
-    } else {
-        "non-string panic payload".to_owned()
     }
 }
 

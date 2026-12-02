@@ -4,10 +4,11 @@
 //! (The manual timer lives in [`crate::timer`].)
 
 use crate::sink::{BarrierTicket, FaultWaker, FlushError, OutputId, OutputSink};
+use logicontrol_common::lock;
 use logicontrol_engine::ConditionSlotChange;
 use logicontrol_protocol::LogitechCommand;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 /// One publication seen by a [`RecordingSink`].
@@ -35,10 +36,6 @@ impl std::fmt::Debug for FaultWakerDebug {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str("FaultWaker")
     }
-}
-
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(|e| e.into_inner())
 }
 
 impl RecordingSink {

@@ -9,7 +9,7 @@
 //! missed deadlines and command latency). Tests drive it with a
 //! [`logicontrol_common::ManualClock`] and a recording sink.
 
-use crate::events::RuntimeEvent;
+use crate::events::{RuntimeEvent, push_bounded};
 use crate::sink::{BarrierTicket, FaultWaker, OutputSink};
 use crate::steering::{self, SteeringInput, SteeringMailbox};
 use crate::telemetry::{RuntimeTelemetry, RuntimeTelemetryRecorder};
@@ -572,15 +572,8 @@ impl<M: Mixer> RuntimeCore<M> {
     }
 
     pub(crate) fn push_event(&mut self, event: RuntimeEvent) {
-        if self.events.len() >= CORE_EVENT_CAPACITY {
-            if let Some(index) = self.events.iter().position(|e| !e.is_critical()) {
-                self.events.remove(index);
-                self.dropped_events += 1;
-            } else if !event.is_critical() {
-                self.dropped_events += 1;
-                return;
-            }
+        if push_bounded(&mut self.events, CORE_EVENT_CAPACITY, event) {
+            self.dropped_events += 1;
         }
-        self.events.push_back(event);
     }
 }
