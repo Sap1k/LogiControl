@@ -5,6 +5,7 @@
 
 use crate::api::HidError;
 use crate::error::{AbortCause, hid_error_from_win32, map_aborted_io};
+use std::os::windows::io::{AsRawHandle, FromRawHandle};
 use std::time::Duration;
 use windows::Win32::Devices::DeviceAndDriverInstallation::HDEVINFO;
 use windows::Win32::Devices::HumanInterfaceDevice::{
@@ -12,6 +13,7 @@ use windows::Win32::Devices::HumanInterfaceDevice::{
 };
 use windows::Win32::Foundation::{
     ERROR_IO_PENDING, GetLastError, HANDLE, STATUS_PENDING, WAIT_OBJECT_0, WAIT_TIMEOUT,
+    WIN32_ERROR,
 };
 use windows::Win32::Storage::FileSystem::{
     CreateFileW, FILE_FLAGS_AND_ATTRIBUTES, FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING,
@@ -113,12 +115,7 @@ pub(crate) fn last_error() -> u32 {
 /// values yield their low 16 bits, anything else (for example SetupAPI's
 /// `0xE000xxxx` codes) is returned unchanged.
 pub(crate) fn win32_code(error: &windows::core::Error) -> u32 {
-    let hresult = error.code().0 as u32;
-    if hresult & 0xFFFF_0000 == 0x8007_0000 {
-        hresult & 0xFFFF
-    } else {
-        hresult
-    }
+    WIN32_ERROR::from_error(error).map_or(error.code().0 as u32, |code| code.0)
 }
 
 /// Converts a timeout to a `WaitForSingleObject` argument: milliseconds,
@@ -131,32 +128,30 @@ pub(crate) fn wait_millis(timeout: Duration) -> u32 {
         .min(u32::MAX - 1)
 }
 
-/// An owned kernel handle, closed on drop (by the `windows` crate's
-/// [`Owned`], which calls `CloseHandle`).
-#[derive(Debug)]
-pub(crate) struct OwnedHandle(Owned<HANDLE>);
+/// An owned kernel handle, closed with `CloseHandle` on drop.
+pub(crate) use std::os::windows::io::OwnedHandle;
 
-// SAFETY: a kernel handle is a process-wide value; any thread may use or close
-// it. (`HANDLE` wraps a raw pointer, so `Owned<HANDLE>` is not `Send` itself.)
-unsafe impl Send for OwnedHandle {}
-// SAFETY: every operation this crate performs through a shared reference
-// (I/O, CancelIoEx, waits) is thread-safe on the kernel object.
-unsafe impl Sync for OwnedHandle {}
+/// Takes ownership of `handle`.
+///
+/// # Safety
+/// `handle` must be a valid handle owned by the caller and not closed elsewhere.
+pub(crate) unsafe fn own(handle: HANDLE) -> OwnedHandle {
+    // SAFETY: forwarded from the caller.
+    unsafe { OwnedHandle::from_raw_handle(handle.0) }
+}
 
-impl OwnedHandle {
-    /// Takes ownership of `handle`.
-    ///
-    /// # Safety
-    /// `handle` must be a valid handle owned by the caller and not closed elsewhere.
-    pub(crate) unsafe fn from_raw(handle: HANDLE) -> Self {
-        // SAFETY: forwarded from the caller.
-        Self(unsafe { Owned::new(handle) })
-    }
+/// The `windows` crate view of a std handle.
+pub(crate) trait RawHandleExt {
+    /// The raw handle, valid while the owner lives.
+    fn raw(&self) -> HANDLE;
+}
 
-    pub(crate) fn raw(&self) -> HANDLE {
-        *self.0
+impl RawHandleExt for OwnedHandle {
+    fn raw(&self) -> HANDLE {
+        HANDLE(self.as_raw_handle())
     }
 }
+
 /// Opens a HID interface path with `CreateFileW`, sharing read and write.
 ///
 /// `desired_access` zero opens for attributes/caps only (enumeration).
@@ -186,7 +181,7 @@ pub(crate) fn open_device(
     }
     .map_err(|error| hid_error_from_win32(win32_code(&error)))?;
     // SAFETY: CreateFileW succeeded, so `handle` is valid and owned by us.
-    Ok(unsafe { OwnedHandle::from_raw(handle) })
+    Ok(unsafe { own(handle) })
 }
 
 /// A manual-reset, initially non-signalled event.
@@ -199,7 +194,7 @@ impl Event {
         let handle = unsafe { CreateEventW(None, true, false, PCWSTR::null()) }
             .map_err(|error| HidError::Io(win32_code(&error)))?;
         // SAFETY: CreateEventW succeeded, so `handle` is valid and owned by us.
-        Ok(Self(unsafe { OwnedHandle::from_raw(handle) }))
+        Ok(Self(unsafe { own(handle) }))
     }
 
     pub(crate) fn raw(&self) -> HANDLE {

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-use super::handles::{DeviceInfoSet, PreparsedData, open_device, win32_code};
+use super::handles::{DeviceInfoSet, PreparsedData, RawHandleExt, open_device, win32_code};
 use super::hidp::caps;
 use crate::api::{DriverInfo, HidDeviceInfo, HidEnumerator, HidError};
 use crate::devprop::{
@@ -36,21 +36,16 @@ const MAX_INTERFACE_DETAIL_BYTES: u32 = 32 * 1024;
 const INSTANCE_ID_UNITS: usize = 512;
 
 /// Lists present HID interfaces with SetupAPI and reads their attributes,
-/// capabilities and devnode properties (port of `WindowsHidDeviceEnumerator`).
+/// capabilities and devnode properties.
 ///
 /// Devices are opened with zero desired access (attributes and capabilities
 /// only). Interfaces that cannot be opened or queried are skipped, as in the
 /// legacy enumerator. Only a failure to create the device information set is
 /// reported as an error.
+///
+/// No device is touched until [`HidEnumerator::enumerate`].
 #[derive(Copy, Clone, Debug, Default)]
 pub struct Win32HidEnumerator;
-
-impl Win32HidEnumerator {
-    /// Creates the enumerator. No device is touched until [`HidEnumerator::enumerate`].
-    pub fn new() -> Self {
-        Self
-    }
-}
 
 impl HidEnumerator for Win32HidEnumerator {
     fn enumerate(&self) -> Result<Vec<HidDeviceInfo>, HidError> {
