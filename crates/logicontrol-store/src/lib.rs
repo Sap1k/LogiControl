@@ -16,6 +16,7 @@
 mod alias;
 mod diagnostics;
 mod document;
+mod fields;
 mod fsio;
 mod path;
 mod store;

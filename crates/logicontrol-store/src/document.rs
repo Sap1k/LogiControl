@@ -9,12 +9,15 @@
 //! [`validate`] is rejected as a whole; the store then quarantines it.
 
 use crate::alias::is_alias_hash;
-use crate::path::{executable_key, normalize_executable_path};
-use crate::text::char_len;
+use crate::fields::{ExecutablePath, Name, Text, field};
+use crate::path::executable_key;
 use logicontrol_common::ConfigurationId;
-use logicontrol_protocol::control::{RecentApplicationInfo, WheelTuningSettings};
+use logicontrol_protocol::catalog::definition;
+use logicontrol_protocol::control::{
+    RecentApplicationInfo, TuningValidationError, WheelTuningSettings, validate_tuning,
+};
+use logicontrol_protocol::ipc::ErrorKind;
 use logicontrol_protocol::model::WheelModel;
-use logicontrol_protocol::{catalog::definition, control::validate_tuning};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::HashSet;
@@ -98,35 +101,82 @@ pub struct ProfileRecord {
     pub last_used_at: Option<OffsetDateTime>,
 }
 
-/// Why a file could not be loaded.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// Why a file could not be loaded. The text names the reason in the
+/// store warning.
+#[derive(Debug, thiserror::Error)]
 pub enum LoadError {
-    /// Not JSON, or not the v2 shape.
-    Corrupt(String),
+    /// The file exists but could not be read.
+    #[error("the file could not be read ({0})")]
+    Unreadable(std::io::Error),
     /// Larger than [`MAX_STORE_BYTES`].
+    #[error("the file is {0} bytes, larger than the {max}-byte limit", max = MAX_STORE_BYTES)]
     TooLarge(u64),
+    /// Not JSON, or not the v2 shape.
+    #[error("the file is not a valid profile store ({0})")]
+    Corrupt(serde_json::Error),
+    /// JSON without a numeric `schemaVersion`.
+    #[error("the file is not a valid profile store (schemaVersion is missing)")]
+    MissingSchemaVersion,
     /// `schemaVersion` is not [`SCHEMA_VERSION`].
+    #[error("profile schema {0} is not supported")]
     UnsupportedSchema(u64),
     /// Well-formed but breaks a validation rule.
-    Invalid(String),
+    #[error("the file failed validation ({0})")]
+    Invalid(InvalidDocument),
 }
 
-impl std::fmt::Display for LoadError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl LoadError {
+    /// The kind reported for the unreadable file.
+    pub fn error_kind(&self) -> ErrorKind {
         match self {
-            LoadError::Corrupt(detail) => {
-                write!(f, "the file is not a valid profile store ({detail})")
-            }
-            LoadError::TooLarge(size) => write!(
-                f,
-                "the file is {size} bytes, larger than the {MAX_STORE_BYTES}-byte limit"
-            ),
-            LoadError::UnsupportedSchema(version) => {
-                write!(f, "profile schema {version} is not supported")
-            }
-            LoadError::Invalid(detail) => write!(f, "the file failed validation ({detail})"),
+            LoadError::UnsupportedSchema(_) => ErrorKind::StoreSchemaUnsupported,
+            _ => ErrorKind::StoreCorrupt,
         }
     }
+}
+
+/// Position of a profile in the document: wheel index, profile index.
+#[derive(Copy, Clone, Debug, Eq, PartialEq)]
+pub struct ProfileAt(usize, usize);
+
+impl std::fmt::Display for ProfileAt {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "wheel {} profile {}", self.0, self.1)
+    }
+}
+
+/// The first rule a well-formed document breaks (see [`validate`]). Wheels,
+/// profiles and recent applications are identified by their index.
+#[derive(Copy, Clone, Debug, Eq, PartialEq, thiserror::Error)]
+pub enum InvalidDocument {
+    #[error("more than {max} wheels", max = MAX_WHEELS)]
+    TooManyWheels,
+    #[error("more than {max} recent applications", max = MAX_RECENT_APPLICATIONS)]
+    TooManyRecentApplications,
+    #[error("wheel {0} has an empty or duplicate id")]
+    WheelId(usize),
+    #[error("wheel {0} has an invalid display name")]
+    DisplayName(usize),
+    #[error("wheel {0} has invalid alias hashes")]
+    AliasHashes(usize),
+    #[error("wheel {0} has more than {max} profiles", max = MAX_PROFILES_PER_WHEEL)]
+    TooManyProfiles(usize),
+    #[error("wheel {0} default settings: {1}")]
+    DefaultSettings(usize, TuningValidationError),
+    #[error("{0} has an empty or duplicate id")]
+    ProfileId(ProfileAt),
+    #[error("{0} has an invalid name")]
+    ProfileName(ProfileAt),
+    #[error("{0} has an invalid executable path")]
+    ProfilePath(ProfileAt),
+    #[error("{0} duplicates another profile's executable")]
+    DuplicateExecutable(ProfileAt),
+    #[error("{0} has over-long text")]
+    ProfileText(ProfileAt),
+    #[error("{0} settings: {1}")]
+    ProfileSettings(ProfileAt, TuningValidationError),
+    #[error("recent application {0} is invalid")]
+    RecentApplication(usize),
 }
 
 /// Truncates a timestamp to whole microseconds, so stored values do not
@@ -143,19 +193,17 @@ pub fn load_bytes(bytes: &[u8]) -> Result<Document, LoadError> {
     if bytes.len() as u64 > MAX_STORE_BYTES {
         return Err(LoadError::TooLarge(bytes.len() as u64));
     }
-    let root: Value =
-        serde_json::from_slice(bytes).map_err(|error| LoadError::Corrupt(error.to_string()))?;
+    let root: Value = serde_json::from_slice(bytes).map_err(LoadError::Corrupt)?;
     // The version is checked before the shape, so a newer layout is reported
     // as unsupported rather than corrupt.
     let version = root
         .get("schemaVersion")
         .and_then(Value::as_u64)
-        .ok_or_else(|| LoadError::Corrupt("schemaVersion is missing".into()))?;
+        .ok_or(LoadError::MissingSchemaVersion)?;
     if version != u64::from(SCHEMA_VERSION) {
         return Err(LoadError::UnsupportedSchema(version));
     }
-    let document: Document =
-        serde_json::from_value(root).map_err(|error| LoadError::Corrupt(error.to_string()))?;
+    let document: Document = serde_json::from_value(root).map_err(LoadError::Corrupt)?;
     validate(&document).map_err(LoadError::Invalid)?;
     Ok(document)
 }
@@ -165,80 +213,74 @@ pub fn to_bytes(document: &Document) -> Result<Vec<u8>, serde_json::Error> {
     serde_json::to_vec_pretty(document)
 }
 
-fn name_ok(name: &str) -> bool {
-    let trimmed = name.trim();
-    !trimmed.is_empty() && char_len(trimmed) <= MAX_NAME_CHARS
+/// Whether stored product text (a product name or publisher) is within its
+/// limit, by the rule a request's text must meet.
+fn text_ok(text: &str) -> bool {
+    Text::new(field::PRODUCT_NAME, text).is_ok()
 }
 
 /// The rules every loaded file must satisfy: the limits, unique wheel and
 /// profile IDs, well-formed alias hashes, names, normalised unique executable
-/// paths, text lengths, and settings valid for the wheel's model.
-pub fn validate(document: &Document) -> Result<(), String> {
+/// paths, text lengths, and settings valid for the wheel's model. Names,
+/// paths and text are checked by the constructors requests go through.
+pub fn validate(document: &Document) -> Result<(), InvalidDocument> {
+    use InvalidDocument as E;
     if document.wheels.len() > MAX_WHEELS {
-        return Err(format!("more than {MAX_WHEELS} wheels"));
+        return Err(E::TooManyWheels);
     }
     if document.recent_applications.len() > MAX_RECENT_APPLICATIONS {
-        return Err(format!(
-            "more than {MAX_RECENT_APPLICATIONS} recent applications"
-        ));
+        return Err(E::TooManyRecentApplications);
     }
     let mut wheel_ids = HashSet::new();
     for (w, wheel) in document.wheels.iter().enumerate() {
         if wheel.configuration_id.0.is_nil() || !wheel_ids.insert(wheel.configuration_id) {
-            return Err(format!("wheel {w} has an empty or duplicate id"));
+            return Err(E::WheelId(w));
         }
-        if !name_ok(&wheel.display_name) {
-            return Err(format!("wheel {w} has an invalid display name"));
+        if Name::display(&wheel.display_name).is_err() {
+            return Err(E::DisplayName(w));
         }
         if wheel.alias_hashes.len() > MAX_ALIAS_HASHES
             || !wheel.alias_hashes.iter().all(|hash| is_alias_hash(hash))
         {
-            return Err(format!("wheel {w} has invalid alias hashes"));
+            return Err(E::AliasHashes(w));
         }
         if wheel.profiles.len() > MAX_PROFILES_PER_WHEEL {
-            return Err(format!(
-                "wheel {w} has more than {MAX_PROFILES_PER_WHEEL} profiles"
-            ));
+            return Err(E::TooManyProfiles(w));
         }
         let model = definition(wheel.model);
         validate_tuning(&wheel.default_settings, model)
-            .map_err(|error| format!("wheel {w} default settings: {error}"))?;
+            .map_err(|error| E::DefaultSettings(w, error))?;
         let mut profile_ids = HashSet::new();
         let mut paths = HashSet::new();
         for (p, profile) in wheel.profiles.iter().enumerate() {
-            let at = format!("wheel {w} profile {p}");
+            let at = ProfileAt(w, p);
             if profile.id.is_nil() || !profile_ids.insert(profile.id) {
-                return Err(format!("{at} has an empty or duplicate id"));
+                return Err(E::ProfileId(at));
             }
-            if !name_ok(&profile.name) {
-                return Err(format!("{at} has an invalid name"));
+            if Name::profile(&profile.name).is_err() {
+                return Err(E::ProfileName(at));
             }
-            match normalize_executable_path(&profile.executable_path) {
-                Ok(normalized) if normalized == profile.executable_path => {}
-                _ => return Err(format!("{at} has an invalid executable path")),
+            if !ExecutablePath::is_normalized(&profile.executable_path) {
+                return Err(E::ProfilePath(at));
             }
             if !paths.insert(executable_key(&profile.executable_path)) {
-                return Err(format!("{at} duplicates another profile's executable"));
+                return Err(E::DuplicateExecutable(at));
             }
-            if char_len(&profile.product_name) > MAX_PRODUCT_CHARS
-                || char_len(&profile.publisher) > MAX_PRODUCT_CHARS
-            {
-                return Err(format!("{at} has over-long text"));
+            if !text_ok(&profile.product_name) || !text_ok(&profile.publisher) {
+                return Err(E::ProfileText(at));
             }
             validate_tuning(&profile.settings, model)
-                .map_err(|error| format!("{at} settings: {error}"))?;
+                .map_err(|error| E::ProfileSettings(at, error))?;
         }
     }
     let mut recent = HashSet::new();
     for (index, app) in document.recent_applications.iter().enumerate() {
-        let valid_path = matches!(normalize_executable_path(&app.executable_path),
-            Ok(normalized) if normalized == app.executable_path);
-        if !valid_path
+        if !ExecutablePath::is_normalized(&app.executable_path)
             || !recent.insert(executable_key(&app.executable_path))
-            || char_len(&app.product_name) > MAX_PRODUCT_CHARS
-            || char_len(&app.publisher) > MAX_PRODUCT_CHARS
+            || !text_ok(&app.product_name)
+            || !text_ok(&app.publisher)
         {
-            return Err(format!("recent application {index} is invalid"));
+            return Err(E::RecentApplication(index));
         }
     }
     Ok(())

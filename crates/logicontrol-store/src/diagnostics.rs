@@ -8,6 +8,7 @@
 //! full the line is dropped and counted. The 500 Hz thread may call it.
 
 use crate::document::to_stored_precision;
+use crate::fields::field;
 use crate::text::truncate_chars;
 use crate::{StoreError, WallClock};
 use logicontrol_common::{DiagnosticSink, Severity};
@@ -362,7 +363,7 @@ impl DiagnosticBuffer {
         if !(1..=CAPACITY as u32).contains(&count) {
             return Err(StoreError::new(
                 ErrorKind::MalformedRequest,
-                Some("count"),
+                Some(field::COUNT),
                 "The page size must be between 1 and 256.",
             ));
         }
