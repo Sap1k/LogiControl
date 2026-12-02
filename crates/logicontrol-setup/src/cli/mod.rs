@@ -4,7 +4,7 @@
 //! exit codes. The system (registry, elevation, paths) comes in through
 //! [`Host`], so the whole command line is testable on the fake registry.
 //!
-//! - `args`: the command-line definition and its usage errors;
+//! - `args`: the command-line definition (clap);
 //! - `result`: the result document, and its atomic write to `--result-file`;
 //! - `dlls`: which provider DLLs to use, and whether they are usable;
 //! - `query`, `install`, `uninstall`: the command runners;
@@ -28,7 +28,8 @@ pub use result::{
 use crate::registry::Registry;
 use crate::state::StateDir;
 use crate::win32::SystemError;
-use args::{Command, Output, Parsed, help_text, parse, sniff_result_file, version_line};
+use args::{Command, Output, parse, sniff_result_file};
+use clap::error::ErrorKind;
 use human::print_human;
 use install::run_install;
 use query::{run_plan, run_status};
@@ -66,30 +67,8 @@ pub fn run(
     let typed = args.first().map(|arg| arg.to_string_lossy().into_owned());
     let typed = typed.as_deref();
     let command = match parse(&args) {
-        Ok(Parsed::Run(command)) => command,
-        Ok(Parsed::Help) => {
-            let _ = write!(out, "{}", help_text());
-            return CommandResult::new(typed, Outcome::Success, "Printed usage.");
-        }
-        Ok(Parsed::Version) => {
-            let _ = writeln!(out, "{}", version_line());
-            return CommandResult::new(typed, Outcome::Success, "Printed the version.");
-        }
-        Err(message) => {
-            let mut result = CommandResult::new(
-                typed,
-                Outcome::UsageError,
-                format!("The command line is not valid: {message}."),
-            );
-            result
-                .messages
-                .push("Run logicontrol-setup help for usage.".to_owned());
-            if let Some(path) = sniff_result_file(&args) {
-                report_result_file(&path, &result, err);
-            }
-            let _ = writeln!(err, "{}\n\n{}", result.summary, help_text());
-            return result;
-        }
+        Ok(command) => command,
+        Err(error) => return parse_failure(typed, &args, &error, out, err),
     };
     let result = match &command {
         Command::Plan(options) => run_plan(typed, options, host),
@@ -112,6 +91,46 @@ pub fn run(
         Output::Text => print_human(&result, false, out, err),
         Output::Verbose => print_human(&result, true, out, err),
     }
+    result
+}
+
+/// Answers a command line clap did not turn into a command: help and the
+/// version (also help for an empty command line) go to `out` with exit code
+/// 0; anything else is a usage error (exit code 2) whose summary is clap's
+/// message, written to the `--result-file` the command line names, if any.
+fn parse_failure(
+    typed: Option<&str>,
+    args: &[OsString],
+    error: &clap::Error,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> CommandResult {
+    let rendered = error.render().to_string();
+    match error.kind() {
+        ErrorKind::DisplayHelp | ErrorKind::DisplayHelpOnMissingArgumentOrSubcommand => {
+            let _ = write!(out, "{rendered}");
+            return CommandResult::new(typed, Outcome::Success, "Printed usage.");
+        }
+        ErrorKind::DisplayVersion => {
+            let _ = write!(out, "{rendered}");
+            return CommandResult::new(typed, Outcome::Success, "Printed the version.");
+        }
+        _ => {}
+    }
+    let first_line = rendered.lines().next().unwrap_or_default();
+    let message = first_line.strip_prefix("error: ").unwrap_or(first_line);
+    let mut result = CommandResult::new(
+        typed,
+        Outcome::UsageError,
+        format!("The command line is not valid: {message}"),
+    );
+    result
+        .messages
+        .push("Run logicontrol-setup --help for usage.".to_owned());
+    if let Some(path) = sniff_result_file(args) {
+        report_result_file(&path, &result, err);
+    }
+    let _ = write!(err, "{rendered}");
     result
 }
 
