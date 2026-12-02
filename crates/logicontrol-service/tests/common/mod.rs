@@ -298,7 +298,7 @@ impl Drop for Harness {
 // ------------------------------------------------------------- reports
 
 pub fn dfgt() -> ClassicWheelProtocol {
-    ClassicWheelProtocol::new(definition(WheelModel::DrivingForceGT)).unwrap()
+    ClassicWheelProtocol::new(definition(WheelModel::DrivingForceGT))
 }
 
 pub fn framed(command: LogitechCommand) -> Vec<u8> {

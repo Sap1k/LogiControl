@@ -34,7 +34,7 @@ impl Wheel {
     pub fn new(model: WheelModel) -> Self {
         Self {
             model,
-            protocol: ClassicWheelProtocol::new(definition(model)).expect("supported model"),
+            protocol: ClassicWheelProtocol::new(definition(model)),
         }
     }
 

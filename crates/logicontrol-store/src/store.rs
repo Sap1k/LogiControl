@@ -28,7 +28,6 @@ use crate::path::{PathError, file_name, normalize_executable_path, same_executab
 use crate::text::char_len;
 use crate::{IdGenerator, StoreError, WallClock};
 use logicontrol_common::{ConfigurationId, DiagnosticSink, Severity};
-use logicontrol_protocol::catalog::{TuningValidationError, definition, validate_tuning};
 use logicontrol_protocol::control::{
     DeleteProfileRequest, ExportedProfile, GameProfileInfo, ImportAction, ImportConflictPolicy,
     ImportEntry, ImportRequest, ImportSummary, ProfileExportDocument, RecentApplicationInfo,
@@ -37,6 +36,10 @@ use logicontrol_protocol::control::{
 };
 use logicontrol_protocol::ipc::{ErrorKind, ResultCode};
 use logicontrol_protocol::model::{RuntimeSettings, WheelIdentityStatus, WheelModel};
+use logicontrol_protocol::{
+    catalog::definition,
+    control::{TuningValidationError, validate_tuning},
+};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, RwLock};
 use time::OffsetDateTime;

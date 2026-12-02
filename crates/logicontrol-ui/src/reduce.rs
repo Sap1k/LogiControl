@@ -21,7 +21,7 @@ use logicontrol_protocol::control::{
     DiagnosticSnapshot, ForceTestLease, ForceTestRequest, GameProfileInfo, ImportConflictPolicy,
     ImportRequest, ImportSummary, InputSnapshot, Overview, RecentApplicationInfo,
     SetWheelDefaultRequest, UpsertProfileRequest, ValidationIssue, ValidationReport,
-    WheelProfileSet, WheelTuningSettings,
+    WheelProfileSet, WheelTuningSettings, validate_tuning,
 };
 use logicontrol_protocol::ipc::{ErrorKind, limits};
 use logicontrol_protocol::model::ForceTestDirection;
@@ -943,7 +943,7 @@ pub fn tuning_issue(
     tuning: &WheelTuningSettings,
     model: logicontrol_protocol::model::WheelModel,
 ) -> Option<ValidationIssue> {
-    catalog::validate_tuning(tuning, catalog::definition(model))
+    validate_tuning(tuning, catalog::definition(model))
         .err()
         .map(|e| match e.error_kind() {
             ErrorKind::RangeUnsupported => {

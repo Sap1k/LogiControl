@@ -329,8 +329,7 @@ pub fn bench_effect(index: u32) -> EffectDefinition {
 type Runtime = RuntimeHandle<Coordinator>;
 
 fn setup(runtime: &Runtime) -> Result<SessionId, String> {
-    let protocol = ClassicWheelProtocol::new(definition(WheelModel::DrivingForceGT))
-        .map_err(|e| format!("no protocol for the Driving Force GT: {e:?}"))?;
+    let protocol = ClassicWheelProtocol::new(definition(WheelModel::DrivingForceGT));
     runtime
         .attach_output(Arc::new(NullSink::new()), protocol, COMMAND_TIMEOUT)
         .map_err(|e| format!("attaching the null output failed: {e:?}"))?;

@@ -6,7 +6,7 @@
 mod common;
 
 use logicontrol_protocol::catalog::{
-    self, COMPATIBILITY_PRODUCT_ID, LOGITECH_VENDOR_ID, MAXIMUM_CANDIDATES, WheelCapabilities,
+    self, COMPATIBILITY_PRODUCT_ID, LOGITECH_VENDOR_ID, MAXIMUM_CANDIDATES,
 };
 use logicontrol_protocol::encoder::{ClassicWheelProtocol, FirmwareSlot, FirmwareSlotOperation};
 use logicontrol_protocol::model::{
@@ -14,7 +14,7 @@ use logicontrol_protocol::model::{
 };
 
 fn protocol(model: WheelModel) -> ClassicWheelProtocol {
-    ClassicWheelProtocol::new(catalog::definition(model)).unwrap()
+    ClassicWheelProtocol::new(catalog::definition(model))
 }
 
 #[test]
@@ -114,11 +114,7 @@ fn classic_definitions_describe_preferred_mode_without_model_branches() {
             }
         );
         assert_eq!(definition.maximum_range_degrees(), 900);
-        assert!(
-            definition
-                .capabilities
-                .contains(WheelCapabilities::NATIVE_FRICTION)
-        );
+        assert!(definition.protocol_profile.supports_native_friction);
         for presentation in definition.presentations {
             assert_eq!(presentation.report_layout.output_report_len, 8);
             assert_eq!(presentation.report_layout.report_id, 0);
@@ -160,10 +156,9 @@ fn lower_presentations_resolve_to_physical_model() {
 
 #[test]
 fn protocol_profile_without_native_friction_uses_damper_encoding() {
-    let dfgt = catalog::definition(WheelModel::DrivingForceGT);
-    let mut profile = dfgt.protocol_profile;
-    profile.supports_native_friction = false;
-    let protocol = ClassicWheelProtocol::from_parts(profile, dfgt.steering_range).unwrap();
+    let mut dfgt = *catalog::definition(WheelModel::DrivingForceGT);
+    dfgt.protocol_profile.supports_native_friction = false;
+    let protocol = ClassicWheelProtocol::new(&dfgt);
     let condition = ConditionParameters {
         kind: ConditionKind::Friction,
         offset: 0,
@@ -280,8 +275,10 @@ fn command_storage_is_a_value() {
 
 #[cfg(feature = "control")]
 mod control_models {
-    use logicontrol_protocol::catalog::{self, TuningValidationError, validate_tuning};
-    use logicontrol_protocol::control::WheelTuningSettings;
+    use logicontrol_protocol::catalog;
+    use logicontrol_protocol::control::{
+        TuningValidationError, WheelTuningSettings, validate_tuning,
+    };
     use logicontrol_protocol::ipc::ErrorKind;
     use logicontrol_protocol::model::WheelModel;
 

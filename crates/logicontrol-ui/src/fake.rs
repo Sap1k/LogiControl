@@ -557,8 +557,7 @@ impl State {
                 ));
             }
         }
-        if let Err(e) = catalog::validate_tuning(&r.settings, catalog::definition(wheel.info.model))
-        {
+        if let Err(e) = validate_tuning(&r.settings, catalog::definition(wheel.info.model)) {
             let field = if e.error_kind() == ErrorKind::RangeUnsupported {
                 "settings.rangeDegrees"
             } else {
@@ -1034,9 +1033,7 @@ impl ControlApi for FakeClient {
     ) -> ClientResult<WheelProfileSet> {
         self.call(Call::SetWheelDefault, |s, _| {
             let w = s.wheel_mut(request.wheel_configuration_id)?;
-            if let Err(e) =
-                catalog::validate_tuning(&request.settings, catalog::definition(w.info.model))
-            {
+            if let Err(e) = validate_tuning(&request.settings, catalog::definition(w.info.model)) {
                 let field = if e.error_kind() == ErrorKind::RangeUnsupported {
                     "settings.rangeDegrees"
                 } else {

@@ -1428,10 +1428,7 @@ impl DeviceMachine {
     fn attach_native(&mut self, now: Micros, target: PartialTarget, reason: &str, settle: bool) {
         self.mark_not_ready();
         self.set_state(DeviceLifecycleState::NativeModeReady, reason);
-        let Ok(protocol) = ClassicWheelProtocol::new(target.identity.definition) else {
-            self.fault(now, reasons::UNEXPECTED_NATIVE_LENGTH);
-            return;
-        };
+        let protocol = ClassicWheelProtocol::new(target.identity.definition);
         let length = usize::from(target.device.output_report_len);
         if length != protocol.report_len()
             || length != target.identity.presentation.report_layout.output_report_len

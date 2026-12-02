@@ -18,11 +18,10 @@
 //! [`WheelProtocolProfile`]; there are no model branches here.
 
 use crate::catalog::{
-    AutocenterStrategy, ForceFeedbackProtocolFamily, SteeringRange, SteeringRangeStrategy,
-    WheelDefinition, WheelProtocolProfile,
+    DRIVING_FORCE_PRO_RANGE_COMMANDS, SteeringRange, SteeringRangeStrategy, WheelDefinition,
+    WheelProtocolProfile,
 };
-use crate::model::{ConditionKind, ConditionParameters, LogitechCommand};
-use std::fmt;
+use crate::model::{ConditionKind, ConditionParameters, HidReportLayout, LogitechCommand};
 
 /// Operation applied to a firmware slot. The value is the low nibble of the command byte.
 #[repr(u8)]
@@ -86,18 +85,6 @@ pub struct RangeUnsupported {
     pub degrees: i32,
 }
 
-/// The protocol profile cannot be driven by these encoders.
-#[derive(Copy, Clone, Eq, PartialEq, Hash, Debug)]
-pub struct UnsupportedProfile;
-
-impl fmt::Display for UnsupportedProfile {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("only the Logitech classic four-slot protocol is currently supported")
-    }
-}
-
-impl std::error::Error for UnsupportedProfile {}
-
 /// One or two commands, sent in order. Avoids allocation on the output path.
 #[derive(Copy, Clone, Eq, PartialEq, Hash, Debug)]
 pub struct CommandSequence {
@@ -154,31 +141,21 @@ const fn command(bytes: [u8; LogitechCommand::LENGTH]) -> LogitechCommand {
 pub struct ClassicWheelProtocol {
     profile: WheelProtocolProfile,
     steering_range: SteeringRange,
+    /// The preferred (native) presentation's layout.
+    report_layout: HidReportLayout,
 }
 
 impl ClassicWheelProtocol {
-    /// Encoder for a catalog definition. Every built-in definition is supported.
-    pub fn new(definition: &WheelDefinition) -> Result<Self, UnsupportedProfile> {
-        Self::from_parts(definition.protocol_profile, definition.steering_range)
-    }
-
-    /// Encoder for an explicit profile and range (for example a profile
-    /// without native friction).
-    pub fn from_parts(
-        profile: WheelProtocolProfile,
-        steering_range: SteeringRange,
-    ) -> Result<Self, UnsupportedProfile> {
-        let layout = profile.native_report_layout;
-        if !layout.is_valid()
-            || profile.family != ForceFeedbackProtocolFamily::LogitechClassicFourSlot
-            || layout.command_payload_len != LogitechCommand::LENGTH
-        {
-            return Err(UnsupportedProfile);
+    /// Encoder for a definition that satisfies [`WheelDefinition::validate`];
+    /// every catalog definition does (checked at compile time), so its report
+    /// layout carries exactly one [`LogitechCommand`]. Commands are framed in
+    /// the preferred presentation's layout.
+    pub fn new(definition: &WheelDefinition) -> Self {
+        Self {
+            profile: definition.protocol_profile,
+            steering_range: definition.steering_range,
+            report_layout: definition.preferred_presentation().report_layout,
         }
-        Ok(Self {
-            profile,
-            steering_range,
-        })
     }
 
     /// The protocol profile in use.
@@ -188,12 +165,12 @@ impl ClassicWheelProtocol {
 
     /// Output report length including the report ID (`HIDP_CAPS.OutputReportByteLength`).
     pub const fn report_len(&self) -> usize {
-        self.profile.native_report_layout.output_report_len
+        self.report_layout.output_report_len
     }
 
     /// Report ID that precedes every command.
     pub const fn report_id(&self) -> u8 {
-        self.profile.native_report_layout.report_id
+        self.report_layout.report_id
     }
 
     /// Whether [`Self::range`] accepts `degrees`.
@@ -272,11 +249,10 @@ impl ClassicWheelProtocol {
                 ])))
             }
             SteeringRangeStrategy::DrivingForceProDiscrete => {
-                let coarse = match degrees {
-                    200 => 0x02,
-                    900 => 0x03,
-                    _ => return Err(RangeUnsupported { degrees }),
-                };
+                let (_, coarse) = DRIVING_FORCE_PRO_RANGE_COMMANDS
+                    .into_iter()
+                    .find(|(supported, _)| *supported == degrees)
+                    .ok_or(RangeUnsupported { degrees })?;
                 Ok(CommandSequence::two(
                     command([0xF8, coarse, 0, 0, 0, 0, 0]),
                     command([0x81, 0x0B, 0, 0, 0, 0, 0]),
@@ -428,9 +404,6 @@ impl ClassicWheelProtocol {
 
     /// Autocenter spring parameters (`FE 0D`). `magnitude` is clamped to `0..=10_000`.
     pub fn autocenter_parameters(&self, magnitude: i32) -> LogitechCommand {
-        match self.profile.autocenter {
-            AutocenterStrategy::Classic => {}
-        }
         const KNEE: u32 = 0xAAAA;
         let scaled: u32 = magnitude.clamp(0, 10_000) as u32 * 0xFFFF / 10_000;
         let (mut expanded_a, expanded_b) = if scaled <= KNEE {
@@ -514,7 +487,7 @@ mod tests {
     use crate::model::WheelModel;
 
     fn dfgt() -> ClassicWheelProtocol {
-        ClassicWheelProtocol::new(definition(WheelModel::DrivingForceGT)).unwrap()
+        ClassicWheelProtocol::new(definition(WheelModel::DrivingForceGT))
     }
 
     #[test]
@@ -583,15 +556,5 @@ mod tests {
             assert!(byte(-m) > 0x80, "{m}");
             assert_eq!(u16::from(byte(m)) + u16::from(byte(-m)), 0x100, "{m}");
         }
-    }
-
-    #[test]
-    fn unsupported_profile_is_rejected() {
-        let mut profile = definition(WheelModel::G25).protocol_profile;
-        profile.native_report_layout.command_payload_len = 6;
-        assert_eq!(
-            ClassicWheelProtocol::from_parts(profile, SteeringRange::CONTINUOUS_40_900),
-            Err(UnsupportedProfile)
-        );
     }
 }

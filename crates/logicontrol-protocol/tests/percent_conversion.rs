@@ -1,15 +1,16 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! `fixtures/legacy/percent_conversion.json` against `control::WheelTuningSettings`
-//! and `catalog::validate_tuning`.
+//! and `control::validate_tuning`.
 
 #![cfg(feature = "control")]
 
 mod common;
 
 use common::*;
-use logicontrol_protocol::catalog::{self, validate_tuning};
+use logicontrol_protocol::catalog;
 use logicontrol_protocol::control::WheelTuningSettings;
+use logicontrol_protocol::control::validate_tuning;
 use logicontrol_protocol::model::RuntimeSettings;
 use serde_json::Value;
 

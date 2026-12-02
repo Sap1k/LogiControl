@@ -418,7 +418,7 @@ proptest! {
     /// 2026-11-29: the earlier implementation had the opposite sign).
     #[test]
     fn constant_force_byte_is_mirrored_about_centre(m in any::<i32>()) {
-        let protocol = ClassicWheelProtocol::new(catalog::definition(WheelModel::DrivingForceGT)).unwrap();
+        let protocol = ClassicWheelProtocol::new(catalog::definition(WheelModel::DrivingForceGT));
         let byte = |m: i32| protocol.constant(FirmwareSlot::CONSTANT, FirmwareSlotOperation::Update, m).0[2];
         let b = byte(m);
         prop_assert!(b >= 0x01);
@@ -436,7 +436,7 @@ proptest! {
         params in condition(any::<i32>()),
     ) {
         for model in WheelModel::ALL {
-            let protocol = ClassicWheelProtocol::new(catalog::definition(model)).unwrap();
+            let protocol = ClassicWheelProtocol::new(catalog::definition(model));
             let slot = FirmwareSlot::new(slot).unwrap();
             let op = FirmwareSlotOperation::Update;
             let _ = protocol.constant(slot, op, a);

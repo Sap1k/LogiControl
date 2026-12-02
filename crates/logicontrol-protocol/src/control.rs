@@ -9,6 +9,7 @@
 //! This module is a frozen contract: fields may be added (with a serde
 //! default), but existing fields must not be renamed, retyped or removed.
 
+use crate::catalog::WheelDefinition;
 use crate::ipc::ErrorKind;
 use crate::model::{
     DeviceLifecycleState, ForceTestDirection, RuntimeSettings, WheelIdentityStatus, WheelModel,
@@ -118,6 +119,51 @@ impl Default for WheelTuningSettings {
     fn default() -> Self {
         Self::DEFAULT
     }
+}
+
+/// Why a tuning cannot be applied to a wheel. The English text is the legacy
+/// `WheelTuningSettings.TryValidate` text.
+#[derive(Copy, Clone, Eq, PartialEq, Hash, Debug, thiserror::Error)]
+pub enum TuningValidationError {
+    /// The wheel cannot be set to this range.
+    #[error("{display_name} does not support a {degrees}-degree range.")]
+    RangeUnsupported {
+        /// Display name of the wheel.
+        display_name: &'static str,
+        /// The rejected range in degrees.
+        degrees: i32,
+    },
+    /// A percentage is outside `0..=100`.
+    #[error("Force-feedback percentages must be between 0 and 100.")]
+    PercentOutOfRange,
+}
+
+impl TuningValidationError {
+    /// The matching IPC error kind.
+    pub const fn error_kind(&self) -> ErrorKind {
+        match self {
+            Self::RangeUnsupported { .. } => ErrorKind::RangeUnsupported,
+            Self::PercentOutOfRange => ErrorKind::PercentOutOfRange,
+        }
+    }
+}
+
+/// Checks a tuning against a wheel exactly as the legacy
+/// `WheelTuningSettings.TryValidate` did: the range first, then the percentages.
+pub fn validate_tuning(
+    tuning: &WheelTuningSettings,
+    definition: &WheelDefinition,
+) -> Result<(), TuningValidationError> {
+    if !definition.steering_range.supports(tuning.range_degrees) {
+        return Err(TuningValidationError::RangeUnsupported {
+            display_name: definition.display_name,
+            degrees: tuning.range_degrees,
+        });
+    }
+    if !tuning.percentages_valid() {
+        return Err(TuningValidationError::PercentOutOfRange);
+    }
+    Ok(())
 }
 
 /// One connected or saved wheel.

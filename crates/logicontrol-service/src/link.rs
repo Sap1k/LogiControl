@@ -517,7 +517,7 @@ mod tests {
 
     #[test]
     fn framed_reports_convert_back_to_commands() {
-        let protocol = ClassicWheelProtocol::new(definition(WheelModel::DrivingForceGT)).unwrap();
+        let protocol = ClassicWheelProtocol::new(definition(WheelModel::DrivingForceGT));
         let command = protocol.disable_autocenter();
         let report = format_command(&command, protocol.report_id(), protocol.report_len()).unwrap();
         assert_eq!(command_of(&report, &protocol), Some(command));

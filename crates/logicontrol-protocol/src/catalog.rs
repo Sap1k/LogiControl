@@ -6,7 +6,10 @@
 //!
 //! Ported from `ClassicWheelCatalog.cs`, `WheelDefinition.cs`,
 //! `WheelProtocolProfile.cs`, `SteeringRangeDefinition.cs`,
-//! `WheelIdentity.cs`, `WheelRevisionMatcher.cs` and `WheelCapabilities.cs`.
+//! `WheelIdentity.cs` and `WheelRevisionMatcher.cs`. The legacy
+//! `WheelCapabilities` flags are not modelled: every classic wheel had all
+//! five, and the one the encoders consult (native friction) is
+//! [`WheelProtocolProfile::supports_native_friction`].
 //!
 //! A USB product ID describes the wheel's current *presentation mode*, not its
 //! physical model. Several models share the `C294` compatibility presentation
@@ -21,7 +24,6 @@
 //! catalog does not compile.
 
 use crate::model::{HidReportLayout, LogitechCommand, WheelModel};
-use std::fmt;
 
 /// Logitech's USB vendor ID.
 pub const LOGITECH_VENDOR_ID: u16 = 0x046D;
@@ -66,29 +68,26 @@ pub enum UsbPresentationMode {
     G27 = 4,
 }
 
-/// Force-feedback protocol family. Only the classic four-slot family exists today.
-#[derive(Copy, Clone, Eq, PartialEq, Hash, Debug)]
-pub enum ForceFeedbackProtocolFamily {
-    /// Four firmware slots (0 = constant force, 1..=3 conditions), seven-byte commands.
-    LogitechClassicFourSlot,
-}
-
 /// How a wheel's steering range is set.
 #[repr(u8)]
 #[derive(Copy, Clone, Eq, PartialEq, Hash, Debug)]
 pub enum SteeringRangeStrategy {
     /// One `F8 81 lo hi` command with the range in degrees.
     ExtendedCommand81 = 0,
-    /// The Driving Force Pro's two-command sequence; only 200 and 900 degrees.
+    /// The Driving Force Pro's two-command sequence `F8 xx`, `81 0B`, where
+    /// `xx` comes from [`DRIVING_FORCE_PRO_RANGE_COMMANDS`].
     DrivingForceProDiscrete = 1,
 }
 
-/// How autocenter is configured.
-#[derive(Copy, Clone, Eq, PartialEq, Hash, Debug)]
-pub enum AutocenterStrategy {
-    /// `F5` disable, `14` enable, `FE 0D` parameters.
-    Classic,
-}
+/// The Driving Force Pro's only ranges, each as `(degrees, xx)` where `F8 xx`
+/// selects it. The single source of both the supported ranges
+/// ([`SteeringRange::DRIVING_FORCE_PRO`]) and the encoder's command bytes.
+pub const DRIVING_FORCE_PRO_RANGE_COMMANDS: [(i32, u8); 2] = [(200, 0x02), (900, 0x03)];
+
+const DRIVING_FORCE_PRO_DEGREES: [i32; 2] = {
+    let [(low, _), (high, _)] = DRIVING_FORCE_PRO_RANGE_COMMANDS;
+    [low, high]
+};
 
 /// One USB presentation a model can use.
 #[derive(Copy, Clone, Eq, PartialEq, Hash, Debug)]
@@ -167,11 +166,12 @@ impl SteeringRange {
         discrete_degrees: &[],
     };
 
-    /// Discrete {200, 900} degrees (Driving Force Pro).
+    /// Discrete {200, 900} degrees (Driving Force Pro), from
+    /// [`DRIVING_FORCE_PRO_RANGE_COMMANDS`].
     pub const DRIVING_FORCE_PRO: Self = Self {
-        minimum_degrees: 200,
-        maximum_degrees: 900,
-        discrete_degrees: &[200, 900],
+        minimum_degrees: DRIVING_FORCE_PRO_DEGREES[0],
+        maximum_degrees: DRIVING_FORCE_PRO_DEGREES[1],
+        discrete_degrees: &DRIVING_FORCE_PRO_DEGREES,
     };
 
     /// Whether only the listed discrete ranges are supported.
@@ -218,78 +218,17 @@ impl SteeringRange {
     }
 }
 
-/// Feature flags of a wheel. Bit values match the legacy `[Flags]` enum.
-#[derive(Copy, Clone, Eq, PartialEq, Hash, Default)]
-pub struct WheelCapabilities(u32);
-
-impl WheelCapabilities {
-    /// No capability.
-    pub const NONE: Self = Self(0);
-    /// Can be switched to a native presentation.
-    pub const NATIVE_MODE_SWITCH: Self = Self(1 << 0);
-    /// The steering range can be set.
-    pub const STEERING_RANGE: Self = Self(1 << 1);
-    /// Has a configurable firmware autocenter spring.
-    pub const AUTOCENTER: Self = Self(1 << 2);
-    /// Has force feedback.
-    pub const FORCE_FEEDBACK: Self = Self(1 << 3);
-    /// Renders friction natively (otherwise it is sent as a damper).
-    pub const NATIVE_FRICTION: Self = Self(1 << 4);
-
-    /// The raw bit set.
-    pub const fn bits(self) -> u32 {
-        self.0
-    }
-
-    /// Wraps raw bits, keeping unknown bits.
-    pub const fn from_bits_retain(bits: u32) -> Self {
-        Self(bits)
-    }
-
-    /// Whether every bit of `other` is set.
-    pub const fn contains(self, other: Self) -> bool {
-        self.0 & other.0 == other.0
-    }
-
-    /// Bits set in either.
-    pub const fn union(self, other: Self) -> Self {
-        Self(self.0 | other.0)
-    }
-
-    /// Bits of `self` not in `other`.
-    pub const fn difference(self, other: Self) -> Self {
-        Self(self.0 & !other.0)
-    }
-}
-
-impl std::ops::BitOr for WheelCapabilities {
-    type Output = Self;
-
-    fn bitor(self, rhs: Self) -> Self {
-        self.union(rhs)
-    }
-}
-
-impl fmt::Debug for WheelCapabilities {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "WheelCapabilities({:#04x})", self.0)
-    }
-}
-
 /// How the encoders talk to a wheel. Model differences are expressed here,
-/// never as model branches in the encoders.
+/// never as model branches in the encoders. Every catalog wheel uses the
+/// classic four-slot family (slot 0 constant force, slots 1..=3 conditions,
+/// seven-byte commands) and the classic autocenter commands; the report
+/// layout is the preferred presentation's.
 #[derive(Copy, Clone, Eq, PartialEq, Hash, Debug)]
 pub struct WheelProtocolProfile {
-    /// Encoder family.
-    pub family: ForceFeedbackProtocolFamily,
     /// How the range is set.
     pub steering_range: SteeringRangeStrategy,
-    /// How autocenter is configured.
-    pub autocenter: AutocenterStrategy,
     /// When false, friction is encoded as a damper.
     pub supports_native_friction: bool,
-    /// Report layout in the preferred (native) presentation.
-    pub native_report_layout: HidReportLayout,
 }
 
 /// Why a wheel definition violates a catalog invariant.
@@ -307,15 +246,12 @@ pub enum CatalogError {
     /// Two presentations share a product ID.
     #[error("presentation PIDs must be unique")]
     DuplicatePresentationProductId,
-    /// A presentation's report layout cannot hold a command.
+    /// A presentation's report layout cannot hold a seven-byte command.
     #[error("the HID report layout is invalid")]
     InvalidReportLayout,
     /// Not exactly one presentation is preferred.
     #[error("exactly one preferred presentation is required")]
     PreferredPresentationCount,
-    /// The protocol profile's layout differs from the preferred presentation's.
-    #[error("the protocol and preferred presentation report layouts must match")]
-    NativeLayoutMismatch,
     /// The mode-switch plan has no step.
     #[error("at least one mode-switch step is required")]
     EmptyModeSwitchPlan,
@@ -345,20 +281,14 @@ pub struct WheelDefinition {
     pub preferred_mode_switch: ModeSwitchPlan,
     /// Supported steering ranges.
     pub steering_range: SteeringRange,
-    /// Feature flags.
-    pub capabilities: WheelCapabilities,
     /// How the encoders drive this model.
     pub protocol_profile: WheelProtocolProfile,
 }
 
-const fn layouts_equal(a: &HidReportLayout, b: &HidReportLayout) -> bool {
-    a.output_report_len == b.output_report_len
-        && a.report_id == b.report_id
-        && a.command_payload_len == b.command_payload_len
-}
-
 impl WheelDefinition {
-    /// Checks every invariant the legacy constructors enforced.
+    /// Checks every invariant the legacy constructors enforced, plus that
+    /// every report layout carries exactly a [`LogitechCommand`], which is
+    /// what lets [`crate::ClassicWheelProtocol::new`] accept any valid definition.
     pub const fn validate(&self) -> Result<(), CatalogError> {
         if self.display_name.trim_ascii().is_empty() {
             return Err(CatalogError::EmptyDisplayName);
@@ -371,10 +301,10 @@ impl WheelDefinition {
             return Err(CatalogError::NoPresentation);
         }
         let mut preferred_count = 0;
-        let mut preferred_index = 0;
         let mut i = 0;
         while i < presentations.len() {
-            if !presentations[i].report_layout.is_valid() {
+            let layout = presentations[i].report_layout;
+            if !layout.is_valid() || layout.command_payload_len != LogitechCommand::LENGTH {
                 return Err(CatalogError::InvalidReportLayout);
             }
             let mut j = i + 1;
@@ -386,18 +316,11 @@ impl WheelDefinition {
             }
             if presentations[i].is_preferred {
                 preferred_count += 1;
-                preferred_index = i;
             }
             i += 1;
         }
         if preferred_count != 1 {
             return Err(CatalogError::PreferredPresentationCount);
-        }
-        if !layouts_equal(
-            &self.protocol_profile.native_report_layout,
-            &presentations[preferred_index].report_layout,
-        ) {
-            return Err(CatalogError::NativeLayoutMismatch);
         }
         if let Err(error) = self.preferred_mode_switch.validate() {
             return Err(error);
@@ -483,21 +406,10 @@ impl WheelIdentity {
 
 const CLASSIC_LAYOUT: HidReportLayout = HidReportLayout::CLASSIC_UNNUMBERED;
 
-const COMMON_CAPABILITIES: WheelCapabilities = WheelCapabilities(
-    WheelCapabilities::NATIVE_MODE_SWITCH.0
-        | WheelCapabilities::STEERING_RANGE.0
-        | WheelCapabilities::AUTOCENTER.0
-        | WheelCapabilities::FORCE_FEEDBACK.0
-        | WheelCapabilities::NATIVE_FRICTION.0,
-);
-
 const fn classic_profile(steering_range: SteeringRangeStrategy) -> WheelProtocolProfile {
     WheelProtocolProfile {
-        family: ForceFeedbackProtocolFamily::LogitechClassicFourSlot,
         steering_range,
-        autocenter: AutocenterStrategy::Classic,
         supports_native_friction: true,
-        native_report_layout: CLASSIC_LAYOUT,
     }
 }
 
@@ -549,7 +461,6 @@ pub static CATALOG: [WheelDefinition; 4] = [
             ],
         },
         steering_range: SteeringRange::CONTINUOUS_40_900,
-        capabilities: COMMON_CAPABILITIES,
         protocol_profile: classic_profile(SteeringRangeStrategy::ExtendedCommand81),
     },
     WheelDefinition {
@@ -576,7 +487,6 @@ pub static CATALOG: [WheelDefinition; 4] = [
             ],
         },
         steering_range: SteeringRange::CONTINUOUS_40_900,
-        capabilities: COMMON_CAPABILITIES,
         protocol_profile: classic_profile(SteeringRangeStrategy::ExtendedCommand81),
     },
     WheelDefinition {
@@ -599,7 +509,6 @@ pub static CATALOG: [WheelDefinition; 4] = [
             steps: &[step(true, [0xF8, 0x10, 0, 0, 0, 0, 0])],
         },
         steering_range: SteeringRange::CONTINUOUS_40_900,
-        capabilities: COMMON_CAPABILITIES,
         protocol_profile: classic_profile(SteeringRangeStrategy::ExtendedCommand81),
     },
     WheelDefinition {
@@ -621,7 +530,6 @@ pub static CATALOG: [WheelDefinition; 4] = [
             steps: &[step(true, [0xF8, 0x01, 0, 0, 0, 0, 0])],
         },
         steering_range: SteeringRange::DRIVING_FORCE_PRO,
-        capabilities: COMMON_CAPABILITIES,
         protocol_profile: classic_profile(SteeringRangeStrategy::DrivingForceProDiscrete),
     },
 ];
@@ -676,54 +584,6 @@ pub fn try_identify(vendor_id: u16, product_id: u16, version_number: u16) -> Opt
                 version_number,
             })
     })
-}
-
-/// Why a tuning cannot be applied to a wheel (feature `control`). The English
-/// text is the legacy `WheelTuningSettings.TryValidate` text.
-#[cfg(feature = "control")]
-#[derive(Copy, Clone, Eq, PartialEq, Hash, Debug, thiserror::Error)]
-pub enum TuningValidationError {
-    /// The wheel cannot be set to this range.
-    #[error("{display_name} does not support a {degrees}-degree range.")]
-    RangeUnsupported {
-        /// Display name of the wheel.
-        display_name: &'static str,
-        /// The rejected range.
-        degrees: i32,
-    },
-    /// A percentage is outside `0..=100`.
-    #[error("Force-feedback percentages must be between 0 and 100.")]
-    PercentOutOfRange,
-}
-
-#[cfg(feature = "control")]
-impl TuningValidationError {
-    /// The matching IPC error kind.
-    pub const fn error_kind(&self) -> crate::ipc::ErrorKind {
-        match self {
-            Self::RangeUnsupported { .. } => crate::ipc::ErrorKind::RangeUnsupported,
-            Self::PercentOutOfRange => crate::ipc::ErrorKind::PercentOutOfRange,
-        }
-    }
-}
-
-/// Checks a tuning against a wheel exactly as the legacy
-/// `WheelTuningSettings.TryValidate` did: the range first, then the percentages.
-#[cfg(feature = "control")]
-pub fn validate_tuning(
-    tuning: &crate::control::WheelTuningSettings,
-    definition: &WheelDefinition,
-) -> Result<(), TuningValidationError> {
-    if !definition.steering_range.supports(tuning.range_degrees) {
-        return Err(TuningValidationError::RangeUnsupported {
-            display_name: definition.display_name,
-            degrees: tuning.range_degrees,
-        });
-    }
-    if !tuning.percentages_valid() {
-        return Err(TuningValidationError::PercentOutOfRange);
-    }
-    Ok(())
 }
 
 #[cfg(test)]
@@ -867,15 +727,29 @@ mod tests {
             &|d| d.presentations = &BAD_LAYOUT,
             CatalogError::InvalidReportLayout,
         );
-        check(
-            &|d| {
-                d.protocol_profile.native_report_layout = HidReportLayout {
-                    output_report_len: 9,
-                    report_id: 1,
-                    command_payload_len: 7,
-                }
+        // A layout that is valid in itself but does not carry a seven-byte
+        // command cannot be driven by the classic encoders.
+        static SHORT_COMMAND: [WheelPresentation; 1] = [WheelPresentation {
+            product_id: 0xC29A,
+            mode: UsbPresentationMode::DrivingForceGT,
+            report_layout: HidReportLayout {
+                output_report_len: 8,
+                report_id: 0,
+                command_payload_len: 6,
             },
-            CatalogError::NativeLayoutMismatch,
+            is_preferred: true,
+        }];
+        check(
+            &|d| d.presentations = &SHORT_COMMAND,
+            CatalogError::InvalidReportLayout,
         );
+    }
+
+    #[test]
+    fn driving_force_pro_ranges_come_from_the_command_table() {
+        let range = SteeringRange::DRIVING_FORCE_PRO;
+        assert_eq!(range.discrete_degrees, [200, 900]);
+        assert_eq!((range.minimum_degrees, range.maximum_degrees), (200, 900));
+        assert_eq!(range.validate(), Ok(()));
     }
 }

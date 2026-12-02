@@ -17,6 +17,8 @@ use serde_json::Value;
 
 const EXPECTED_VECTORS: usize = 2118;
 const EXPECTED_IDENTITY_ROWS: usize = 216;
+/// The legacy `WheelCapabilities` value of every classic wheel (all five flags).
+const LEGACY_ALL_CAPABILITIES: i64 = 0x1F;
 
 /// Mirrors the HID crate's report formatter (`HidOutputReportFormatter`):
 /// report ID, the seven command bytes, zero padding. `None` when the report
@@ -36,10 +38,9 @@ fn format_report(
 }
 
 fn protocol(model: WheelModel, native_friction: bool) -> ClassicWheelProtocol {
-    let definition = catalog::definition(model);
-    let mut profile = definition.protocol_profile;
-    profile.supports_native_friction = native_friction;
-    ClassicWheelProtocol::from_parts(profile, definition.steering_range).expect("supported profile")
+    let mut definition = *catalog::definition(model);
+    definition.protocol_profile.supports_native_friction = native_friction;
+    ClassicWheelProtocol::new(&definition)
 }
 
 fn reports(protocol: &ClassicWheelProtocol, commands: &[LogitechCommand]) -> Vec<String> {
@@ -136,10 +137,11 @@ fn evaluate(entry: &Value) -> Outcome {
             .map(|d| i64::from(*d))
             .collect();
         assert_eq!(ours, discrete);
-        assert_eq!(
-            i64::from(definition.capabilities.bits()),
-            int(&inputs["capabilities"])
-        );
+        // Recorded deviation: the legacy `WheelCapabilities` flags are not
+        // modelled. Every classic wheel had all five (native mode switch,
+        // steering range, autocenter, force feedback, native friction =
+        // 0x1F); native friction is `supports_native_friction`, checked below.
+        assert_eq!(int(&inputs["capabilities"]), LEGACY_ALL_CAPABILITIES);
         let strategy = match definition.protocol_profile.steering_range {
             SteeringRangeStrategy::ExtendedCommand81 => ("extended_command81", 0),
             SteeringRangeStrategy::DrivingForceProDiscrete => ("driving_force_pro_discrete", 1),

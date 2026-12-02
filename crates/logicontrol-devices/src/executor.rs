@@ -188,9 +188,7 @@ impl Executor {
         init_reports: &[Vec<u8>],
         control: &OpControl,
     ) -> Result<(), OperationError> {
-        let protocol = ClassicWheelProtocol::new(definition).map_err(|_| {
-            OperationError::Hid(HidError::InvalidData("unsupported profile".into()))
-        })?;
+        let protocol = ClassicWheelProtocol::new(definition);
         if control.is_cancelled() {
             return Err(OperationError::Cancelled);
         }

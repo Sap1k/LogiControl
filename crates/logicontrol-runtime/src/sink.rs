@@ -223,7 +223,7 @@ mod tests {
 
     #[test]
     fn condition_changes_map_to_firmware_slots_and_fail_safe() {
-        let protocol = ClassicWheelProtocol::new(definition(WheelModel::DrivingForceGT)).unwrap();
+        let protocol = ClassicWheelProtocol::new(definition(WheelModel::DrivingForceGT));
         let change = |kind, slot, parameters| ConditionSlotChange {
             change: kind,
             slot,
@@ -269,7 +269,7 @@ mod tests {
 
     #[test]
     fn slot_zero_resets_are_stop_all_and_slot_zero_stop() {
-        let protocol = ClassicWheelProtocol::new(definition(WheelModel::G27)).unwrap();
+        let protocol = ClassicWheelProtocol::new(definition(WheelModel::G27));
         assert!(is_slot_zero_reset(&protocol.stop_all()));
         assert!(is_slot_zero_reset(
             &protocol.slot_stop(FirmwareSlot::CONSTANT)

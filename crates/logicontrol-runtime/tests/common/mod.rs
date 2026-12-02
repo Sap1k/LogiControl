@@ -30,7 +30,7 @@ pub const LONG: Duration = Duration::from_secs(10);
 pub const START: Micros = Micros(1_000_000);
 
 pub fn protocol(model: WheelModel) -> ClassicWheelProtocol {
-    ClassicWheelProtocol::new(definition(model)).expect("built-in protocol")
+    ClassicWheelProtocol::new(definition(model))
 }
 
 pub fn dfgt() -> ClassicWheelProtocol {
