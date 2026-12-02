@@ -45,6 +45,7 @@ mod pump;
 mod sink;
 mod steering;
 pub mod telemetry;
+#[cfg(feature = "testing")]
 pub mod testing;
 mod timer;
 
@@ -69,4 +70,6 @@ pub use crate::sink::{
 };
 pub use crate::steering::{STEERING_WAKE_INTERVAL, SteeringInput};
 pub use crate::telemetry::{OutputTelemetry, RuntimeTelemetry};
-pub use crate::timer::{ManualTimer, ManualTimerControl, TickTimer, TimerWaker, WaitOutcome};
+#[cfg(feature = "testing")]
+pub use crate::testing::{ManualTimer, ManualTimerControl};
+pub use crate::timer::{TickTimer, TimerWaker, WaitOutcome};
