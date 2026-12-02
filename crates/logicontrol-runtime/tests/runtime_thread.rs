@@ -365,6 +365,10 @@ fn mixer_panic_takes_the_fault_path() {
     pump.flush(LONG).unwrap();
     assert_eq!(wheel.writes().last().unwrap()[0], 0xF3);
     assert!(!runtime.is_running());
+    assert_eq!(
+        runtime.fault_reason().as_deref(),
+        Some("scripted mixer panic")
+    );
     let started = Instant::now();
     assert!(matches!(
         runtime.invoke(|_, _| (), LONG),
