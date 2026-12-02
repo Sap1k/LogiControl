@@ -131,10 +131,11 @@ fn first_translation(block: &[u8]) -> Option<String> {
 fn query_string(block: &[u8], sub_block: &str) -> Option<String> {
     let (value, length) = query(block, sub_block)?;
     // For strings the length is in UTF-16 units (including the terminator).
-    let units: Vec<u16> = value
-        .chunks_exact(2)
+    let (pairs, _) = value.as_chunks::<2>();
+    let units: Vec<u16> = pairs
+        .iter()
         .take(length.min(MAX_VALUE_UNITS as usize))
-        .map(|pair| u16::from_le_bytes([pair[0], pair[1]]))
+        .map(|&pair| u16::from_le_bytes(pair))
         .take_while(|unit| *unit != 0)
         .collect();
     let text = String::from_utf16_lossy(&units);
