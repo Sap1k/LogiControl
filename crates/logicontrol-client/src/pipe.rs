@@ -296,7 +296,7 @@ impl ControlApi for PipeControlClient {
         self.send(&GetOverview(OverviewRequest { if_changed_since }))
     }
 
-    fn select_wheel(&mut self, device: DeviceId) -> ClientResult<Overview> {
+    fn select_wheel(&mut self, device: Option<DeviceId>) -> ClientResult<Overview> {
         self.send(&SelectWheel(SelectWheelRequest { device_id: device }))
     }
 

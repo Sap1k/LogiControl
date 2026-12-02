@@ -312,7 +312,7 @@ fn serve_and_every_client_command() {
         format!("Selected wheel {device_id} (Driving Force GT).\n")
     );
     let selected = broker.client_json(&["select", "auto"]);
-    assert_eq!(selected["isAutomaticSelection"], true);
+    assert!(selected["pinnedDeviceId"].is_null());
 
     // profiles
     let profiles = assert_ok_text(&broker.client(&["profiles", &configuration]), &["profiles"]);

@@ -5,6 +5,7 @@
 use logicontrol_client::{ClientError, ControlApi, PipeControlClient, control_pipe_exists};
 use logicontrol_common::{ConfigurationId, DeviceId, Severity};
 use logicontrol_ipc::testing::{Action, RecordedRequest, ScriptedServer, unique_instance};
+use logicontrol_protocol::LifecycleReason;
 use logicontrol_protocol::control::*;
 use logicontrol_protocol::ipc::hello::HelloRequest;
 use logicontrol_protocol::ipc::{ErrorKind, ResultCode, Role, opcode};
@@ -35,18 +36,17 @@ fn overview(revision: u64, emergency_stop_latched: bool) -> Overview {
         has_active_effects: false,
         provider_session_count: 0,
         downloaded_effect_count: 0,
-        is_automatic_selection: true,
-        selected_device_id: DeviceId(7),
+        pinned_device_id: None,
         active_configuration_id: Some(wheel_id()),
         lifecycle_state: DeviceLifecycleState::Attached,
-        lifecycle_reason: "ready".into(),
+        lifecycle_reason: LifecycleReason::OutputReady,
         active_executable_path: None,
         active_application_name: None,
         active_profile_name: None,
         active_settings: WheelTuningSettings::DEFAULT,
         wheels: vec![WheelControlInfo {
             configuration_id: wheel_id(),
-            device_id: DeviceId(7),
+            device_id: DeviceId::new(7),
             model: WheelModel::DrivingForceGT,
             display_name: "Driving Force GT".into(),
             vendor_id: 0x046D,
@@ -54,7 +54,7 @@ fn overview(revision: u64, emergency_stop_latched: bool) -> Overview {
             version_number: 0x1350,
             device_path: r"\\?\hid#test".into(),
             lifecycle_state: DeviceLifecycleState::Attached,
-            lifecycle_reason: String::new(),
+            lifecycle_reason: LifecycleReason::OutputReady,
             is_selected: true,
             is_ready: true,
             minimum_range_degrees: 40,
@@ -286,7 +286,12 @@ fn every_method_sends_its_opcode_and_json_and_decodes_the_reply() {
             "select_wheel",
             opcode::SELECT_WHEEL,
             Some(json!({"deviceId": 7})),
-            |c| assert_eq!(c.select_wheel(DeviceId(7)).unwrap(), overview(5, false)),
+            |c| {
+                assert_eq!(
+                    c.select_wheel(DeviceId::new(7)).unwrap(),
+                    overview(5, false)
+                )
+            },
         ),
         (
             "profiles",

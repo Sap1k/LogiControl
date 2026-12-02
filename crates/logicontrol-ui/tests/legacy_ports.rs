@@ -10,6 +10,7 @@
 use std::io::{Cursor, Read};
 
 use logicontrol_common::{ConfigurationId, DeviceId, Severity};
+use logicontrol_protocol::LifecycleReason;
 use logicontrol_protocol::control::*;
 use logicontrol_protocol::model::{DeviceLifecycleState, WheelIdentityStatus, WheelModel};
 use logicontrol_ui::bundle::build_support_bundle;
@@ -61,7 +62,7 @@ fn support_bundle_redacts_paths_and_stable_identifiers_by_default() {
         ConfigurationId(Uuid::from_u128(0x1234_5678_9abc_4def_8123_4567_89ab_cdef));
     let wheel = WheelControlInfo {
         configuration_id,
-        device_id: DeviceId(1),
+        device_id: DeviceId::new(1),
         model: WheelModel::DrivingForceGT,
         display_name: "DFGT".into(),
         vendor_id: 0x046D,
@@ -69,7 +70,7 @@ fn support_bundle_redacts_paths_and_stable_identifiers_by_default() {
         version_number: 0x1326,
         device_path: r"\\?\hid#private-device".into(),
         lifecycle_state: DeviceLifecycleState::Attached,
-        lifecycle_reason: "ready".into(),
+        lifecycle_reason: LifecycleReason::OutputReady,
         is_selected: true,
         is_ready: true,
         minimum_range_degrees: 40,
@@ -90,11 +91,10 @@ fn support_bundle_redacts_paths_and_stable_identifiers_by_default() {
         has_active_effects: false,
         provider_session_count: 0,
         downloaded_effect_count: 0,
-        is_automatic_selection: true,
-        selected_device_id: DeviceId(1),
+        pinned_device_id: None,
         active_configuration_id: Some(configuration_id),
         lifecycle_state: DeviceLifecycleState::Attached,
-        lifecycle_reason: String::new(),
+        lifecycle_reason: LifecycleReason::OutputReady,
         active_executable_path: Some(private_path.into()),
         active_application_name: Some("Truck".into()),
         active_profile_name: Some("Default".into()),
@@ -163,11 +163,10 @@ fn support_bundle_keeps_private_details_when_asked() {
             has_active_effects: false,
             provider_session_count: 0,
             downloaded_effect_count: 0,
-            is_automatic_selection: true,
-            selected_device_id: DeviceId(0),
+            pinned_device_id: None,
             active_configuration_id: None,
             lifecycle_state: DeviceLifecycleState::Absent,
-            lifecycle_reason: String::new(),
+            lifecycle_reason: LifecycleReason::NoSupportedWheel,
             active_executable_path: Some(r"C:\Users\Me\g.exe".into()),
             active_application_name: None,
             active_profile_name: None,

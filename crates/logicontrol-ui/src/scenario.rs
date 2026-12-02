@@ -185,7 +185,7 @@ impl Scenario {
                         profiles: Vec::new(),
                     },
                 ]);
-                fake.select_manual(DeviceId(5));
+                fake.select_manual(DeviceId::new(5));
                 fake
             }
             Scenario::NoWheel => FakeBroker::new(),

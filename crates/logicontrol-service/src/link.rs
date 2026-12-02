@@ -171,7 +171,6 @@ impl RuntimeLink {
             call_timeout: options
                 .device
                 .output_ready_timeout
-                .to_duration()
                 .max(options.runtime_invoke_timeout),
             cleanup_timeout: options.cleanup_timeout,
             pump_write_timeout: options.pump_write_timeout,

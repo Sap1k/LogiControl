@@ -1,19 +1,19 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! Executes the machine's operation actions with the HID traits and the
-//! output link. Shared by the threaded driver and [`InlineDriver`](crate::InlineDriver).
+//! output link. Shared by the threaded driver and the inline test driver.
 
 use crate::link::{DetachRequest, LinkAttachment, OutputLink, OutputState};
 use crate::machine::{DeviceAction, DeviceEvent, OperationError, SwitchReport};
 use crate::options::DeviceOptions;
-use logicontrol_common::CancelToken;
+use logicontrol_common::{CancelToken, lock};
 use logicontrol_hid::report::format_command;
 use logicontrol_hid::{
     HidCalibrationMonitor, HidDeviceInfo, HidEnumerator, HidError, HidTransport,
     HidTransportFactory,
 };
 use logicontrol_protocol::catalog::WheelDefinition;
-use logicontrol_protocol::{ClassicWheelProtocol, RuntimeSettings};
+use logicontrol_protocol::{ClassicWheelProtocol, LifecycleReason, RuntimeSettings};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -41,8 +41,7 @@ pub(crate) struct OpControl {
 impl OpControl {
     pub(crate) fn cancel(&self) {
         self.token.cancel();
-        let guard = self.canceller.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(cancel) = guard.as_ref() {
+        if let Some(cancel) = lock(&self.canceller).as_ref() {
             cancel();
         }
     }
@@ -53,7 +52,7 @@ impl OpControl {
 
     fn register(&self, transport: &dyn HidTransport) {
         let cancel = transport.canceller();
-        let mut guard = self.canceller.lock().unwrap_or_else(|e| e.into_inner());
+        let mut guard = lock(&self.canceller);
         if self.token.is_cancelled() {
             cancel();
         }
@@ -61,13 +60,18 @@ impl OpControl {
     }
 
     fn unregister(&self) {
-        *self.canceller.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        *lock(&self.canceller) = None;
     }
 }
 
 /// The final autocenter report published as the ready barrier: enable
 /// (`14`) when an idle autocenter is configured and Emergency Stop is not
 /// latched, disable (`F5`) otherwise.
+///
+/// Framing cannot fail: the command is framed with the protocol's own report
+/// ID and length. Were it to fail, the barrier would be empty, which the
+/// service's link refuses as not a framed command (StopAll, then the attach
+/// fails), so the wheel is never reported ready without its barrier.
 pub fn ready_barrier(protocol: &ClassicWheelProtocol, state: &OutputState) -> Vec<u8> {
     let command = if state.settings.idle_autocenter > 0 && !state.emergency_stop_latched {
         protocol.enable_autocenter()
@@ -104,7 +108,7 @@ impl Executor {
                 op,
                 result: self.backend.calibration.wait_for_completion(
                     &device,
-                    timeout.to_duration(),
+                    timeout,
                     &control.token,
                 ),
             },
@@ -139,7 +143,7 @@ impl Executor {
     }
 
     fn timeout(&self) -> Duration {
-        self.options.output_ready_timeout.to_duration()
+        self.options.output_ready_timeout
     }
 
     fn mode_switch(
@@ -236,7 +240,7 @@ impl Executor {
             // (nothing was visible yet), StopAll written by the link.
             self.link.detach(&DetachRequest {
                 attach,
-                reason: crate::machine::reasons::SUPERSEDED.to_owned(),
+                reason: LifecycleReason::Superseded,
                 reset_effects: false,
                 stop_timeout: self.timeout(),
             });

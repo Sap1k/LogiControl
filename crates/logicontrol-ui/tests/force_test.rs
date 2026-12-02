@@ -58,7 +58,7 @@ fn enabled_only_for_a_selected_ready_unique_wheel_without_game_or_latch() {
     );
     blocked(
         &|f| {
-            f.select_manual(DeviceId(3));
+            f.select_manual(DeviceId::new(3));
             f.set_identity(DFGT, WheelIdentityStatus::Conflicting);
         },
         ForceBlock::IdentityConflict,
@@ -287,13 +287,13 @@ fn stops_when_the_overview_shows_another_selected_wheel() {
     let fake = logicontrol_ui::scenario::Scenario::DrivingForcePro.broker();
     // Both wheels connected and ready; the DFP is selected manually.
     let mut h = harness_with(fake);
-    h.fake.select_manual(DeviceId(5));
+    h.fake.select_manual(DeviceId::new(5));
     go(&mut h, Page::InputTest);
     h.advance(20);
     hold(&mut h, Left);
     assert_eq!(h.state.force.held.unwrap().target.wheel, DFP);
     let e = epoch(&h);
-    h.fake.select_manual(DeviceId::AUTOMATIC);
+    h.fake.select_manual(None);
     h.fake.disconnect_wheel(DFP);
     let fx = h.advance(1000);
     assert_stopped(&h, &fx, e);

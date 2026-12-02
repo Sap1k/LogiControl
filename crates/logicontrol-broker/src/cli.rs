@@ -60,8 +60,10 @@ pub enum Command {
     /// Select a wheel by device ID, or `auto` for automatic selection.
     Select {
         /// A device ID from `devices`, or `auto`.
+        // `None` is `auto`. Fully qualified so that clap does not treat the
+        // argument as optional.
         #[arg(value_name = "DEVICE-ID|auto", value_parser = parse_select_target)]
-        target: DeviceId,
+        target: ::std::option::Option<DeviceId>,
         #[command(flatten)]
         client: ClientArgs,
     },
@@ -234,13 +236,13 @@ fn parse_instance(value: &str) -> Result<InstanceName, String> {
     InstanceName::new(value).map_err(|error| error.to_string())
 }
 
-fn parse_select_target(value: &str) -> Result<DeviceId, String> {
+fn parse_select_target(value: &str) -> Result<Option<DeviceId>, String> {
     if value.eq_ignore_ascii_case("auto") {
-        return Ok(DeviceId::AUTOMATIC);
+        return Ok(None);
     }
-    match value.parse::<u64>() {
-        Ok(0) | Err(_) => Err("expected a positive device ID or `auto`".to_owned()),
-        Ok(id) => Ok(DeviceId(id)),
+    match value.parse::<u64>().ok().and_then(DeviceId::new) {
+        Some(id) => Ok(Some(id)),
+        None => Err("expected a positive device ID or `auto`".to_owned()),
     }
 }
 
@@ -391,15 +393,15 @@ mod tests {
         let Command::Select { target, .. } = command_of(&["select", "auto"]) else {
             panic!()
         };
-        assert_eq!(target, DeviceId::AUTOMATIC);
+        assert_eq!(target, None);
         let Command::Select { target, .. } = command_of(&["select", "AUTO"]) else {
             panic!()
         };
-        assert_eq!(target, DeviceId::AUTOMATIC);
+        assert_eq!(target, None);
         let Command::Select { target, .. } = command_of(&["select", "42", "--json"]) else {
             panic!()
         };
-        assert_eq!(target, DeviceId(42));
+        assert_eq!(target, DeviceId::new(42));
         for bad in ["0", "x", "1.5"] {
             assert_eq!(
                 usage_error(&["select", bad]),

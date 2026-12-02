@@ -9,12 +9,12 @@ mod common;
 
 use common::*;
 use logicontrol_common::Micros;
-use logicontrol_devices::{DeviceEvent, DeviceOptions, SelectResult, reasons};
+use logicontrol_devices::{DeviceEvent, DeviceOptions, SelectResult};
 use logicontrol_hid::HidError;
 use logicontrol_hid::testing::{
     CalibrationBehavior, DEFAULT_OBSERVATION, FakeCalibrationMonitor, FakeEnumerator, devices,
 };
-use logicontrol_protocol::{DeviceLifecycleState, RuntimeSettings, WheelModel};
+use logicontrol_protocol::{DeviceLifecycleState, LifecycleReason, RuntimeSettings, WheelModel};
 
 /// Golden mode-switch reports from `fixtures/legacy/golden_reports.json`.
 fn golden_switch(model: WheelModel) -> Vec<Vec<u8>> {
@@ -169,7 +169,7 @@ fn native_mode_timeout_faults_and_never_switches_twice() {
         );
         assert_eq!(
             driver.snapshot().lifecycle_reason,
-            reasons::NATIVE_MODE_TIMEOUT
+            LifecycleReason::NativeModeTimeout
         );
         assert!(driver.now() >= Micros::from_secs(10));
         let sent = fixture.set_reports(&compat.path).len();
@@ -199,7 +199,7 @@ fn removal_while_attached_resets_effects_and_recovery_reattaches() {
         );
         assert_eq!(
             driver.snapshot().lifecycle_reason,
-            reasons::NO_SUPPORTED_WHEEL
+            LifecycleReason::NoSupportedWheel
         );
         assert_eq!(
             fixture.writes(&native.path).last(),
@@ -226,13 +226,16 @@ fn removal_mid_transition_while_awaiting_native_mode() {
         driver.snapshot().lifecycle_state,
         DeviceLifecycleState::AwaitingNativeMode
     );
-    assert_eq!(driver.snapshot().lifecycle_reason, "waiting-for-C29B");
+    assert_eq!(
+        driver.snapshot().lifecycle_reason.to_string(),
+        "waiting-for-C29B"
+    );
     // The wheel is unplugged during re-enumeration: nothing correlates.
     fixture.enumerator.set_devices(vec![]);
     driver.settle();
     assert_eq!(
         driver.snapshot().lifecycle_reason,
-        reasons::NATIVE_MODE_TIMEOUT
+        LifecycleReason::NativeModeTimeout
     );
     driver.scan_once();
     assert_eq!(
@@ -257,7 +260,7 @@ fn calibration_failure_faults_without_reports() {
         DeviceLifecycleState::Faulted
     );
     assert_eq!(
-        driver.snapshot().lifecycle_reason,
+        driver.snapshot().lifecycle_reason.to_string(),
         "power-on-calibration-failed:NotConnected"
     );
     driver.scan_once();
@@ -298,7 +301,7 @@ fn mode_switch_errors_are_tolerated_only_where_a_detach_is_expected() {
         DeviceLifecycleState::Faulted
     );
     assert_eq!(
-        driver.snapshot().lifecycle_reason,
+        driver.snapshot().lifecycle_reason.to_string(),
         "mode-switch-failed:NotConnected"
     );
     driver.scan_once();
@@ -316,7 +319,7 @@ fn ambiguous_native_correlation_faults() {
     driver.scan_once();
     assert_eq!(
         driver.snapshot().lifecycle_reason,
-        reasons::AMBIGUOUS_NATIVE
+        LifecycleReason::AmbiguousNativeCorrelation
     );
     assert_eq!(
         fixture.factory.opened().len(),
@@ -335,7 +338,7 @@ fn output_report_length_mismatch_faults_without_writing() {
     driver.scan_once();
     assert_eq!(
         driver.snapshot().lifecycle_reason,
-        reasons::UNEXPECTED_PRESENTATION_LENGTH
+        LifecycleReason::UnexpectedPresentationLength
     );
     assert_eq!(fixture.calibration.call_count(), 0);
     assert!(fixture.factory.opened().is_empty());
@@ -352,7 +355,7 @@ fn output_report_length_mismatch_faults_without_writing() {
     );
     assert_eq!(
         driver.snapshot().lifecycle_reason,
-        reasons::UNEXPECTED_NATIVE_LENGTH
+        LifecycleReason::UnexpectedNativeLength
     );
     assert!(fixture.factory.opened().is_empty());
 }
@@ -376,7 +379,7 @@ fn remembered_unsupported_range_faults_before_opening() {
     );
     assert_eq!(
         driver.snapshot().lifecycle_reason,
-        reasons::REMEMBERED_RANGE_UNSUPPORTED
+        LifecycleReason::RememberedRangeUnsupported
     );
     assert!(fixture.factory.opened().is_empty());
 }
@@ -427,7 +430,10 @@ fn output_fault_faults_then_recovers_on_rescan() {
         driver.snapshot().lifecycle_state,
         DeviceLifecycleState::Faulted
     );
-    assert_eq!(driver.snapshot().lifecycle_reason, reasons::OUTPUT_FAULT);
+    assert_eq!(
+        driver.snapshot().lifecycle_reason,
+        LifecycleReason::OutputFault
+    );
     assert!(!driver.snapshot().ready);
     assert_eq!(
         fixture.writes(&native.path).len(),
@@ -472,13 +478,13 @@ fn reselecting_after_a_superseded_calibration_calibrates_again() {
     let dfgt = id_of(driver.snapshot(), WheelModel::DrivingForceGT);
     let g27_id = id_of(driver.snapshot(), WheelModel::G27);
     driver.set_hold(true);
-    driver.start_select(dfgt);
+    driver.start_select(Some(dfgt));
     driver.run_next(); // scan
     assert!(matches!(
         driver.held().next(),
         Some(logicontrol_devices::DeviceAction::Calibrate { .. })
     ));
-    driver.start_select(g27_id);
+    driver.start_select(Some(g27_id));
     driver.complete_next(|action| DeviceEvent::CalibrationDone {
         op: action.operation().expect("operation"),
         result: Err(HidError::Cancelled),
@@ -491,7 +497,7 @@ fn reselecting_after_a_superseded_calibration_calibrates_again() {
     fixture
         .calibration
         .set_default(CalibrationBehavior::Succeed(DEFAULT_OBSERVATION));
-    assert_eq!(driver.select(dfgt), Some(SelectResult::Applied));
+    assert_eq!(driver.select(Some(dfgt)), Some(SelectResult::Applied));
     assert_eq!(fixture.calibration.call_count(), 1);
 }
 
@@ -507,7 +513,10 @@ fn shutdown_from_attached_writes_stop_all_last_and_closes_everything() {
         Some(&STOP_ALL.to_vec())
     );
     assert_eq!(fixture.factory.live_count(), 0);
-    assert_eq!(driver.snapshot().lifecycle_reason, reasons::SHUTDOWN);
+    assert_eq!(
+        driver.snapshot().lifecycle_reason,
+        LifecycleReason::Shutdown
+    );
     assert!(fixture.link.attached().is_none());
 }
 

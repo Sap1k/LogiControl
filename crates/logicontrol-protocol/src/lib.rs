@@ -7,6 +7,7 @@
 //! - [`catalog`]: the four classic wheel definitions and [`catalog::try_identify`].
 //! - [`encoder`]: [`ClassicWheelProtocol`], the Logitech report command encoders.
 //! - [`effect_codec`]: the binary effect-definition encoding.
+//! - [`lifecycle`]: [`LifecycleReason`], why the device lifecycle is in its state.
 //! - [`ipc`]: IPC v2 constants, opcodes, result codes and error kinds, plus the
 //!   frame, Hello, error-body and provider-message codecs in its submodules.
 //! - [`provider_registry`]: the DirectInput provider's COM/registry data.
@@ -23,6 +24,7 @@ pub mod catalog;
 pub mod effect_codec;
 pub mod encoder;
 pub mod ipc;
+pub mod lifecycle;
 pub mod model;
 pub mod provider_registry;
 pub mod validate;
@@ -34,6 +36,7 @@ pub mod control;
 pub use catalog::{WheelDefinition, WheelIdentity, try_identify};
 pub use effect_codec::{EffectDecodeError, decode_effect, decode_validated_effect, encode_effect};
 pub use encoder::{ClassicWheelProtocol, CommandSequence, FirmwareSlot, FirmwareSlotOperation};
+pub use lifecycle::{CorrelationMethod, FailureCause, LifecycleReason};
 pub use model::{
     ConditionKind, ConditionParameters, DeviceLifecycleState, EffectCommon, EffectDefinition,
     EffectEnvelope, EffectParameters, EffectPlaybackState, EffectUpdateMask, ForceEffectKind,

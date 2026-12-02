@@ -4,17 +4,19 @@
 //! does not depend on. `logicontrol-service` implements both.
 //!
 //! - [`OutputLink`]: the output owner (500 Hz runtime, session coordinator and
-//!   HID output pump) as seen from here. Replaces the legacy manager's direct
-//!   calls into `EffectRuntime`, `BrokerSessionCoordinator` and
+//!   HID output pump) as seen from here; it covers what the legacy manager
+//!   called on `EffectRuntime`, `BrokerSessionCoordinator` and
 //!   `SwitchableForceFeedbackOutputSink`.
-//! - [`WheelConfigResolver`]: the profile store as seen from here. Replaces the
-//!   legacy `wheelConfigurationResolver`, `defaultSettingsProvider` and the
-//!   `removeConfiguration` callback.
+//! - [`WheelConfigResolver`]: the profile store as seen from here; it covers
+//!   the legacy `wheelConfigurationResolver`, `defaultSettingsProvider` and
+//!   `removeConfiguration` callbacks.
 
 use logicontrol_common::{CancelToken, ConfigurationId};
 use logicontrol_hid::{HidError, HidTransport};
 use logicontrol_protocol::catalog::WheelDefinition;
-use logicontrol_protocol::{ClassicWheelProtocol, RuntimeSettings, WheelModel};
+use logicontrol_protocol::{
+    ClassicWheelProtocol, FailureCause, LifecycleReason, RuntimeSettings, WheelModel,
+};
 use std::fmt;
 use std::time::Duration;
 
@@ -47,13 +49,13 @@ pub enum LinkError {
 }
 
 impl LinkError {
-    /// Short stable name used in lifecycle reasons (`broker-attach-failed:<name>`).
-    pub fn name(&self) -> &'static str {
+    /// The cause carried in a lifecycle reason (`broker-attach-failed:<cause>`).
+    pub fn cause(&self) -> FailureCause {
         match self {
-            Self::Timeout => "Timeout",
-            Self::Cancelled => "Cancelled",
-            Self::Hid(error) => hid_error_name(error),
-            Self::Unavailable(_) => "Unavailable",
+            Self::Timeout => FailureCause::Timeout,
+            Self::Cancelled => FailureCause::Cancelled,
+            Self::Hid(error) => hid_failure_cause(error),
+            Self::Unavailable(_) => FailureCause::Unavailable,
         }
     }
 }
@@ -71,18 +73,17 @@ impl fmt::Display for LinkError {
 
 impl std::error::Error for LinkError {}
 
-/// Stable short name of a [`HidError`] variant, used in lifecycle reasons
-/// where the legacy manager used the .NET exception type name.
-pub fn hid_error_name(error: &HidError) -> &'static str {
+/// The [`FailureCause`] of a HID error, as carried in a lifecycle reason.
+pub(crate) fn hid_failure_cause(error: &HidError) -> FailureCause {
     match error {
-        HidError::NotConnected => "NotConnected",
-        HidError::AccessDenied => "AccessDenied",
-        HidError::Timeout => "Timeout",
-        HidError::Cancelled => "Cancelled",
-        HidError::Forbidden => "Forbidden",
-        HidError::InvalidReportLength { .. } => "InvalidReportLength",
-        HidError::InvalidData(_) => "InvalidData",
-        HidError::Io(_) => "Io",
+        HidError::NotConnected => FailureCause::NotConnected,
+        HidError::AccessDenied => FailureCause::AccessDenied,
+        HidError::Timeout => FailureCause::Timeout,
+        HidError::Cancelled => FailureCause::Cancelled,
+        HidError::Forbidden => FailureCause::Forbidden,
+        HidError::InvalidReportLength { .. } => FailureCause::InvalidReportLength,
+        HidError::InvalidData(_) => FailureCause::InvalidData,
+        HidError::Io(_) => FailureCause::Io,
     }
 }
 
@@ -130,9 +131,9 @@ impl fmt::Debug for LinkAttachment {
 pub struct DetachRequest {
     /// The attach being undone.
     pub attach: AttachId,
-    /// Lifecycle reason (legacy reason strings: `selection-changed`,
-    /// `replace-device`, `broker-shutdown`, `continuous-output-fault`, ...).
-    pub reason: String,
+    /// Why the wheel is detached (`SelectionChanged`, `ReplaceDevice`,
+    /// `Shutdown`, `OutputFault`, ...).
+    pub reason: LifecycleReason,
     /// When `true`, effect state is reset as for a removed device (legacy
     /// `coordinator.DeviceRemoved()`): every session's effects are dropped, the
     /// owner released and a StopAll barrier requested. `false` only when an
@@ -213,17 +214,16 @@ pub struct WheelIdentityRequest {
     pub revision: u16,
     /// Catalog display name.
     pub display_name: &'static str,
-    /// Connection evidence of the wheel as stable alias strings. The store
-    /// format is a clean break from the .NET broker, so this format is
-    /// defined here (not legacy-bound):
+    /// Connection evidence of the wheel as stable alias strings, in this
+    /// crate's own format (the .NET broker's store is not read):
     ///
     /// - `container:<uuid>`: lowercase hyphenated container ID, one per presentation that has one;
     /// - `location:<path>`: each USB location path, exactly as reported by the device;
     /// - `parent:<instance id>`: each non-blank parent devnode instance ID, as reported.
     ///
     /// Order: container and location aliases per presentation, then the
-    /// parent aliases. Duplicates that differ only in case are removed (the
-    /// first spelling is kept). The values are not case-normalised; the
+    /// parent aliases. Duplicates that differ only in ASCII case are removed
+    /// (the first spelling is kept). The values are not case-normalised; the
     /// resolver should normalise (for example upper-case) and may hash them.
     /// Which evidence identifies the same physical wheel is decided by this
     /// crate, not by the resolver.

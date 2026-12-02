@@ -20,7 +20,8 @@ use logicontrol_protocol::validate::validate_runtime_settings;
 pub enum Request {
     Status,
     Devices,
-    Select(DeviceId),
+    /// `None` selects automatic mode.
+    Select(Option<DeviceId>),
     Profiles(ConfigurationId),
     Settings(SettingsChange),
     Telemetry,
@@ -390,10 +391,13 @@ mod tests {
             self.call("overview")?;
             Ok(Some(overview()))
         }
-        fn select_wheel(&mut self, device: DeviceId) -> ClientResult<Overview> {
-            self.call(&format!("select {device}"))?;
+        fn select_wheel(&mut self, device: Option<DeviceId>) -> ClientResult<Overview> {
+            match device {
+                Some(device) => self.call(&format!("select {device}"))?,
+                None => self.call("select auto")?,
+            }
             let mut o = overview();
-            o.is_automatic_selection = device.is_automatic();
+            o.pinned_device_id = device;
             Ok(o)
         }
         fn profiles(&mut self, wheel: ConfigurationId) -> ClientResult<WheelProfileSet> {
@@ -499,8 +503,8 @@ mod tests {
         let requests = [
             Request::Status,
             Request::Devices,
-            Request::Select(DeviceId(1)),
-            Request::Select(DeviceId::AUTOMATIC),
+            Request::Select(DeviceId::new(1)),
+            Request::Select(None),
             Request::Profiles(ConfigurationId(uuid::Uuid::nil())),
             Request::Settings(SettingsChange::default()),
             Request::Telemetry,
@@ -548,11 +552,11 @@ mod tests {
 
     #[test]
     fn select_and_shutdown_pass_their_arguments() {
-        let (outcome, api) = run_fake(Request::Select(DeviceId(3)), false);
+        let (outcome, api) = run_fake(Request::Select(DeviceId::new(3)), false);
         assert_eq!(api.calls, ["select 3"]);
         assert_eq!(outcome.stdout, "Selected wheel 1 (Driving Force GT).\n");
-        let (outcome, api) = run_fake(Request::Select(DeviceId::AUTOMATIC), false);
-        assert_eq!(api.calls, ["select 0"]);
+        let (outcome, api) = run_fake(Request::Select(None), false);
+        assert_eq!(api.calls, ["select auto"]);
         assert_eq!(outcome.stdout, "Automatic wheel selection is on.\n");
         let (_, api) = run_fake(Request::Shutdown("maintenance".into()), false);
         assert_eq!(api.calls, ["shutdown maintenance"]);
@@ -673,7 +677,7 @@ mod tests {
         let cli =
             crate::cli::parse_from(["x", "select", "auto", "--json", "--instance", "a-1"]).unwrap();
         let (request, client) = request_of(cli.command.as_ref().unwrap()).unwrap();
-        assert_eq!(request, Request::Select(DeviceId::AUTOMATIC));
+        assert_eq!(request, Request::Select(None));
         assert!(client.json);
         assert_eq!(client.instance.unwrap().as_str(), "a-1");
         let cli = crate::cli::parse_from(["x", "shutdown"]).unwrap();

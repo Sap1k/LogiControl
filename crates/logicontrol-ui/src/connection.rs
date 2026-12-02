@@ -79,7 +79,7 @@ impl ControlApi for Unusable {
     fn overview(&mut self, _: Option<u64>) -> ClientResult<Option<Overview>> {
         self.fail()
     }
-    fn select_wheel(&mut self, _: DeviceId) -> ClientResult<Overview> {
+    fn select_wheel(&mut self, _: Option<DeviceId>) -> ClientResult<Overview> {
         self.fail()
     }
     fn profiles(&mut self, _: ConfigurationId) -> ClientResult<WheelProfileSet> {

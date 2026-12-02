@@ -2740,8 +2740,8 @@ dependencies = [
 name = "logicontrol-devices"
 version = "0.3.0"
 dependencies = [
- "arc-swap",
  "logicontrol-common",
+ "logicontrol-devices",
  "logicontrol-hid",
  "logicontrol-protocol",
  "proptest",

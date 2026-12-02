@@ -18,6 +18,7 @@ use std::time::Duration;
 
 use logicontrol_client::{ClientError, ClientResult, ControlApi};
 use logicontrol_common::{ConfigurationId, DeviceId, Severity};
+use logicontrol_protocol::LifecycleReason;
 use logicontrol_protocol::catalog;
 use logicontrol_protocol::control::*;
 use logicontrol_protocol::ipc::{ErrorKind, ResultCode, limits};
@@ -74,7 +75,7 @@ struct Session {
 struct State {
     running: bool,
     wheels: Vec<FakeWheel>,
-    automatic: bool,
+    /// The wheel selected with SelectWheel; `None` for automatic selection.
     manual: Option<DeviceId>,
     sessions: Vec<Session>,
     estop: bool,
@@ -144,7 +145,6 @@ impl FakeBroker {
             state: Arc::new(Mutex::new(State {
                 running: true,
                 wheels,
-                automatic: true,
                 manual: None,
                 sessions: Vec::new(),
                 estop: false,
@@ -274,7 +274,7 @@ impl FakeBroker {
             .iter_mut()
             .find(|w| w.info.configuration_id == wheel)
         {
-            w.info.device_id = DeviceId(0);
+            w.info.device_id = None;
             w.info.presented_product_id = 0;
             w.info.device_path.clear();
             w.info.is_ready = false;
@@ -295,7 +295,7 @@ impl FakeBroker {
             if status == WheelIdentityStatus::Conflicting {
                 w.info.is_ready = false;
                 w.info.lifecycle_state = DeviceLifecycleState::Faulted;
-                w.info.lifecycle_reason = "ambiguous-physical-correlation".into();
+                w.info.lifecycle_reason = LifecycleReason::AmbiguousPhysicalCorrelation;
             }
         }
     }
@@ -307,10 +307,9 @@ impl FakeBroker {
     }
 
     /// Selects a wheel manually (as another client would).
-    pub fn select_manual(&self, device: DeviceId) {
-        let mut s = self.lock();
-        s.automatic = device.is_automatic();
-        s.manual = (!device.is_automatic()).then_some(device);
+    /// `None` returns to automatic selection.
+    pub fn select_manual(&self, device: Option<DeviceId>) {
+        self.lock().manual = device;
     }
 
     /// When off, the input snapshot only changes through [`Self::advance_input`].
@@ -392,17 +391,16 @@ impl State {
     }
 
     fn selected_index(&self) -> Option<usize> {
-        if self.automatic {
-            self.wheels.iter().position(|w| {
-                w.info.device_id.0 != 0
+        match self.manual {
+            None => self.wheels.iter().position(|w| {
+                w.info.device_id.is_some()
                     && w.info.is_ready
                     && w.info.identity_status == WheelIdentityStatus::Confirmed
-            })
-        } else {
-            let manual = self.manual?;
-            self.wheels
+            }),
+            Some(manual) => self
+                .wheels
                 .iter()
-                .position(|w| w.info.device_id == manual && manual.0 != 0)
+                .position(|w| w.info.device_id == Some(manual)),
         }
     }
 
@@ -443,19 +441,18 @@ impl State {
             has_active_effects: !self.sessions.is_empty(),
             provider_session_count: self.sessions.len() as u32,
             downloaded_effect_count: self.sessions.len() as u32 * 2,
-            is_automatic_selection: self.automatic,
-            selected_device_id: sel.map_or(DeviceId(0), |w| w.info.device_id),
+            pinned_device_id: self.manual,
             active_configuration_id: sel.map(|w| w.info.configuration_id),
             lifecycle_state: sel.map_or(DeviceLifecycleState::Absent, |w| w.info.lifecycle_state),
             lifecycle_reason: sel.map_or_else(
                 || {
-                    if self.wheels.iter().any(|w| w.info.device_id.0 != 0) {
-                        "selection-required".to_owned()
+                    if self.wheels.iter().any(|w| w.info.device_id.is_some()) {
+                        LifecycleReason::SelectionRequired
                     } else {
-                        "no-supported-wheel".to_owned()
+                        LifecycleReason::NoSupportedWheel
                     }
                 },
-                |w| w.info.lifecycle_reason.clone(),
+                |w| w.info.lifecycle_reason,
             ),
             active_executable_path: session.map(|s| s.executable.clone()),
             active_application_name: session.map(|s| s.application.clone()),
@@ -948,16 +945,13 @@ impl ControlApi for FakeClient {
         })
     }
 
-    fn select_wheel(&mut self, device: DeviceId) -> ClientResult<Overview> {
+    fn select_wheel(&mut self, device: Option<DeviceId>) -> ClientResult<Overview> {
         self.call(Call::SelectWheel, |s, _| {
-            if device.is_automatic() {
-                s.automatic = true;
-                s.manual = None;
-            } else {
+            if let Some(device) = device {
                 let wheel = s
                     .wheels
                     .iter()
-                    .find(|w| w.info.device_id == device)
+                    .find(|w| w.info.device_id == Some(device))
                     .ok_or_else(|| {
                         broker_error(
                             ResultCode::NotFound,
@@ -974,9 +968,8 @@ impl ControlApi for FakeClient {
                         "ambiguous wheel",
                     ));
                 }
-                s.automatic = false;
-                s.manual = Some(device);
             }
+            s.manual = device;
             s.force = None;
             Ok(s.overview())
         })
@@ -1064,7 +1057,7 @@ impl ControlApi for FakeClient {
     fn remove_wheel_configuration(&mut self, wheel: ConfigurationId) -> ClientResult<()> {
         self.call(Call::RemoveWheelConfiguration, |s, _| {
             let w = s.wheel_mut(wheel)?;
-            if w.info.device_id.0 != 0 {
+            if w.info.device_id.is_some() {
                 return Err(broker_error(
                     ResultCode::Conflict,
                     ErrorKind::WheelConnected,
@@ -1238,7 +1231,7 @@ impl ControlApi for NoBroker {
     fn overview(&mut self, _: Option<u64>) -> ClientResult<Option<Overview>> {
         Err(ClientError::NotRunning)
     }
-    fn select_wheel(&mut self, _: DeviceId) -> ClientResult<Overview> {
+    fn select_wheel(&mut self, _: Option<DeviceId>) -> ClientResult<Overview> {
         Err(ClientError::NotRunning)
     }
     fn profiles(&mut self, _: ConfigurationId) -> ClientResult<WheelProfileSet> {
@@ -1334,7 +1327,7 @@ pub mod demo {
     pub fn dfgt(connected: bool) -> WheelControlInfo {
         WheelControlInfo {
             configuration_id: DFGT_CONFIG,
-            device_id: DeviceId(if connected { 3 } else { 0 }),
+            device_id: if connected { DeviceId::new(3) } else { None },
             model: WheelModel::DrivingForceGT,
             display_name: "Driving Force GT".into(),
             vendor_id: 0x046D,
@@ -1350,7 +1343,11 @@ pub mod demo {
             } else {
                 DeviceLifecycleState::Absent
             },
-            lifecycle_reason: String::new(),
+            lifecycle_reason: if connected {
+                LifecycleReason::OutputReady
+            } else {
+                LifecycleReason::Saved
+            },
             is_selected: false,
             is_ready: connected,
             minimum_range_degrees: 40,
@@ -1369,7 +1366,7 @@ pub mod demo {
     pub fn g27() -> WheelControlInfo {
         WheelControlInfo {
             configuration_id: G27_CONFIG,
-            device_id: DeviceId(0),
+            device_id: None,
             model: WheelModel::G27,
             display_name: "G27 Racing Wheel".into(),
             vendor_id: 0x046D,
@@ -1377,7 +1374,7 @@ pub mod demo {
             version_number: 0x1230,
             device_path: String::new(),
             lifecycle_state: DeviceLifecycleState::Absent,
-            lifecycle_reason: "selected-device-absent".into(),
+            lifecycle_reason: LifecycleReason::SelectedDeviceAbsent,
             is_selected: false,
             is_ready: false,
             minimum_range_degrees: 40,
@@ -1396,7 +1393,7 @@ pub mod demo {
     pub fn dfp(connected: bool) -> WheelControlInfo {
         WheelControlInfo {
             configuration_id: DFP_CONFIG,
-            device_id: DeviceId(if connected { 5 } else { 0 }),
+            device_id: if connected { DeviceId::new(5) } else { None },
             model: WheelModel::DrivingForcePro,
             display_name: "Driving Force Pro".into(),
             vendor_id: 0x046D,
@@ -1412,7 +1409,11 @@ pub mod demo {
             } else {
                 DeviceLifecycleState::Absent
             },
-            lifecycle_reason: String::new(),
+            lifecycle_reason: if connected {
+                LifecycleReason::OutputReady
+            } else {
+                LifecycleReason::Saved
+            },
             is_selected: false,
             is_ready: connected,
             minimum_range_degrees: 200,

@@ -214,7 +214,7 @@ fn compatibility_arrival(model: WheelModel) {
     let snapshot = broker.host().device_snapshot();
     let selected = snapshot.selected().expect("selected");
     assert_eq!(selected.device_path, native.path);
-    assert_eq!(selected.model, model);
+    assert_eq!(selected.definition.model, model);
 
     let dll = Dll::load();
     // The compatibility path is not bindable; the native one is.

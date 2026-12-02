@@ -7,7 +7,7 @@
 //! (or a test) passes all of that in a [`HostConfig`].
 
 use crate::system_info::{RegistrySystemInfo, SystemInfo};
-use logicontrol_common::{Clock, Micros};
+use logicontrol_common::Clock;
 use logicontrol_devices::DeviceOptions;
 use logicontrol_hid::{
     HidCalibrationMonitor, HidEnumerator, HidInputReader, HidNotificationSource,
@@ -132,7 +132,7 @@ impl Default for HostOptions {
     fn default() -> Self {
         Self {
             device: DeviceOptions {
-                select_timeout: Micros::from_secs(4),
+                select_timeout: Duration::from_secs(4),
                 ..DeviceOptions::DEFAULT
             },
             session: SessionConfig::default(),

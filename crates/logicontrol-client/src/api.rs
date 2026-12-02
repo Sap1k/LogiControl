@@ -84,8 +84,8 @@ pub trait ControlApi: Send + 'static {
     /// Returns `Ok(None)` when `if_changed_since` equals the broker's current revision.
     fn overview(&mut self, if_changed_since: Option<u64>) -> ClientResult<Option<Overview>>;
 
-    /// `DeviceId::AUTOMATIC` selects automatic mode.
-    fn select_wheel(&mut self, device: DeviceId) -> ClientResult<Overview>;
+    /// `None` selects automatic mode.
+    fn select_wheel(&mut self, device: Option<DeviceId>) -> ClientResult<Overview>;
 
     fn profiles(&mut self, wheel: ConfigurationId) -> ClientResult<WheelProfileSet>;
 

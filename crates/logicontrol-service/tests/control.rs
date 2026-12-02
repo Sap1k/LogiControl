@@ -7,7 +7,7 @@ mod common;
 
 use common::*;
 use logicontrol_client::{ClientError, ControlApi};
-use logicontrol_common::{ConfigurationId, DeviceId, Micros};
+use logicontrol_common::{ConfigurationId, Micros};
 use logicontrol_hid::testing::{
     FakeHid, FakeInputReader, devices, input_report, synthetic_wheel_device,
 };
@@ -19,7 +19,7 @@ use logicontrol_protocol::control::{
 };
 use logicontrol_protocol::ipc::provider::{ProviderRequest, device_state_from_flags};
 use logicontrol_protocol::ipc::{DeviceStateFlags, ErrorKind, ResultCode, opcode};
-use logicontrol_protocol::{ForceTestDirection, WheelModel};
+use logicontrol_protocol::{ForceTestDirection, LifecycleReason, WheelModel};
 use logicontrol_service::StartError;
 use std::time::Duration;
 
@@ -70,7 +70,7 @@ fn force_request(harness: &Harness, direction: ForceTestDirection) -> ForceTestR
     ForceTestRequest {
         wheel_configuration_id: wheel.configuration_id,
         direction,
-        model: wheel.model,
+        model: wheel.definition.model,
         vendor_id: wheel.vendor_id,
         product_id: wheel.presented_product_id,
         revision: wheel.version_number,
@@ -364,7 +364,7 @@ fn a_connected_wheel_cannot_be_removed_but_a_saved_one_can() {
         .iter()
         .find(|w| w.configuration_id == wheel)
         .unwrap();
-    assert_eq!(saved.device_id, DeviceId::AUTOMATIC);
+    assert_eq!(saved.device_id, None);
     assert!(!saved.is_ready);
     // A detach still finishing is refused as "try again".
     assert!(eventually(|| control
@@ -387,7 +387,7 @@ fn overview_revision_changes_exactly_when_content_changes() {
     assert!(
         harness
             .host()
-            .wait_for_devices(WAIT, |s| s.lifecycle_reason != "initial")
+            .wait_for_devices(WAIT, |s| s.lifecycle_reason != LifecycleReason::Initial)
     );
     let mut control = harness.control();
     let first = overview(&mut control);
@@ -444,11 +444,11 @@ fn selection_changes_the_overview() {
         harness
             .host()
             .wait_for_devices(WAIT, |s| s.candidates.len() == 2
-                && s.lifecycle_reason == "selection-required")
+                && s.lifecycle_reason == LifecycleReason::SelectionRequired)
     );
     let mut control = harness.control();
     let before = overview(&mut control);
-    assert!(before.is_automatic_selection);
+    assert_eq!(before.pinned_device_id, None);
     let g27 = before
         .wheels
         .iter()
@@ -575,7 +575,7 @@ fn force_test_refusals_have_specific_kinds() {
         harness
             .host()
             .wait_for_devices(WAIT, |s| s.candidates.len() == 2
-                && s.lifecycle_reason == "selection-required")
+                && s.lifecycle_reason == LifecycleReason::SelectionRequired)
     );
     let mut control = harness.control();
     let (_, kind, _) = broker_error(control.set_force_test(&request));

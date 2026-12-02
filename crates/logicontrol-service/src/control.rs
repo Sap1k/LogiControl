@@ -216,10 +216,9 @@ fn select_wheel(
             service.log(
                 Severity::Info,
                 "wheels",
-                if request.device_id.is_automatic() {
-                    "automatic wheel selection".to_owned()
-                } else {
-                    format!("wheel {} selected", request.device_id)
+                match request.device_id {
+                    None => "automatic wheel selection".to_owned(),
+                    Some(device) => format!("wheel {device} selected"),
                 },
             );
             Ok(overview::current(service))
@@ -452,7 +451,7 @@ fn force_test(
     }
     let mismatch = if request.wheel_configuration_id != wheel.configuration_id {
         Some("wheelConfigurationId")
-    } else if request.model != wheel.model {
+    } else if request.model != wheel.definition.model {
         Some("model")
     } else if request.vendor_id != wheel.vendor_id {
         Some("vendorId")
@@ -487,7 +486,7 @@ fn force_test(
             "force-test",
             format!(
                 "force test started ({direction:?}) on {}",
-                wheel.display_name
+                wheel.definition.display_name
             ),
         );
     }
@@ -536,7 +535,7 @@ fn start_monitor(service: &Service, control: SessionId) -> Result<(), Failure> {
         control.get(),
         MonitorStart {
             device,
-            selected: snapshot.selected_device,
+            selected: wheel.device_id,
             devices: Arc::clone(&service.devices),
             counters: Arc::clone(&service.counters),
             diagnostics: Arc::clone(&service.diagnostics),

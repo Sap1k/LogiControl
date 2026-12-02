@@ -250,7 +250,7 @@ fn force_test(broker: &Broker, direction: ForceTestDirection) -> ForceTestReques
     ForceTestRequest {
         wheel_configuration_id: wheel.configuration_id,
         direction,
-        model: wheel.model,
+        model: wheel.definition.model,
         vendor_id: wheel.vendor_id,
         product_id: wheel.presented_product_id,
         revision: wheel.version_number,

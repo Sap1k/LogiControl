@@ -19,7 +19,7 @@ use logicontrol_hid::testing::{
     OutputPath, devices,
 };
 use logicontrol_hid::{HidDeviceInfo, HidTransport};
-use logicontrol_protocol::{ClassicWheelProtocol, RuntimeSettings, WheelModel};
+use logicontrol_protocol::{ClassicWheelProtocol, LifecycleReason, RuntimeSettings, WheelModel};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -32,14 +32,14 @@ pub const DISABLE_AUTOCENTER: [u8; 8] = [0, 0xF5, 0, 0, 0, 0, 0, 0];
 /// the native-mode poll interval equal to the debounce like the legacy loop.
 pub fn test_options() -> DeviceOptions {
     DeviceOptions {
-        rescan_debounce: Micros::from_millis(1),
-        native_mode_timeout: Micros::from_millis(100),
-        native_mode_poll_interval: Micros::from_millis(1),
-        calibration_timeout: Micros::from_millis(100),
-        native_mode_settle_delay: Micros::ZERO,
-        output_ready_timeout: Micros::from_secs(1),
-        power_retry_delay: Micros::from_secs(1),
-        select_timeout: Micros::from_secs(10),
+        rescan_debounce: Duration::from_millis(1),
+        native_mode_timeout: Duration::from_millis(100),
+        native_mode_poll_interval: Duration::from_millis(1),
+        calibration_timeout: Duration::from_millis(100),
+        native_mode_settle_delay: Duration::ZERO,
+        output_ready_timeout: Duration::from_secs(1),
+        power_retry_delay: Duration::from_secs(1),
+        select_timeout: Duration::from_secs(10),
     }
 }
 
@@ -78,7 +78,7 @@ pub enum LinkEvent {
     },
     Detach {
         attach: AttachId,
-        reason: String,
+        reason: LifecycleReason,
         reset_effects: bool,
     },
     DeviceRemoved,
@@ -265,7 +265,7 @@ impl OutputLink for RecordingLink {
         let mut state = self.lock();
         state.events.push(LinkEvent::Detach {
             attach: request.attach,
-            reason: request.reason.clone(),
+            reason: request.reason,
             reset_effects: request.reset_effects,
         });
         if request.reset_effects {
@@ -551,7 +551,7 @@ pub fn id_of(snapshot: &DeviceSnapshot, model: WheelModel) -> DeviceId {
     snapshot
         .candidates
         .iter()
-        .find(|c| c.model == model)
+        .find(|c| c.definition.model == model)
         .map(|c| c.device_id)
         .expect("candidate of model")
 }

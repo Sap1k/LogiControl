@@ -16,13 +16,12 @@
 //! while effects play the tick counter changes and so does the revision.)
 
 use crate::service::{RuntimeView, Service, lock};
-use logicontrol_common::DeviceId;
 use logicontrol_devices::{DeviceSnapshot, WheelCandidate};
 use logicontrol_protocol::catalog::definition;
 use logicontrol_protocol::control::{
     Overview, TelemetrySummary, WheelControlInfo, WheelTuningSettings,
 };
-use logicontrol_protocol::{DeviceLifecycleState, WheelIdentityStatus};
+use logicontrol_protocol::{DeviceLifecycleState, LifecycleReason, WheelIdentityStatus};
 use logicontrol_store::file_name;
 
 #[derive(Default)]
@@ -48,20 +47,24 @@ impl OverviewTracker {
 fn connected_wheel(candidate: &WheelCandidate) -> WheelControlInfo {
     WheelControlInfo {
         configuration_id: candidate.configuration_id,
-        device_id: candidate.device_id,
-        model: candidate.model,
-        display_name: candidate.display_name.to_owned(),
+        device_id: Some(candidate.device_id),
+        model: candidate.definition.model,
+        display_name: candidate.definition.display_name.to_owned(),
         vendor_id: candidate.vendor_id,
         presented_product_id: candidate.presented_product_id,
         version_number: candidate.version_number,
         device_path: candidate.device_path.clone(),
         lifecycle_state: candidate.lifecycle_state,
-        lifecycle_reason: candidate.lifecycle_reason.clone(),
+        lifecycle_reason: candidate.lifecycle_reason,
         is_selected: candidate.is_selected,
         is_ready: candidate.is_ready,
-        minimum_range_degrees: candidate.minimum_range_degrees,
-        maximum_range_degrees: candidate.maximum_range_degrees,
-        discrete_ranges: candidate.discrete_ranges.to_vec(),
+        minimum_range_degrees: candidate.definition.minimum_range_degrees(),
+        maximum_range_degrees: candidate.definition.maximum_range_degrees(),
+        discrete_ranges: candidate
+            .definition
+            .steering_range
+            .discrete_degrees
+            .to_vec(),
         driver_service: candidate.driver.service.clone(),
         driver_provider: candidate.driver.provider.clone(),
         driver_inf_path: candidate.driver.inf_path.clone(),
@@ -90,7 +93,7 @@ fn build(service: &Service, snapshot: &DeviceSnapshot, view: &RuntimeView) -> Ov
         let wheel_definition = definition(saved.model);
         wheels.push(WheelControlInfo {
             configuration_id: saved.configuration_id,
-            device_id: DeviceId::AUTOMATIC,
+            device_id: None,
             model: saved.model,
             display_name: saved.display_name.clone(),
             vendor_id: logicontrol_protocol::catalog::LOGITECH_VENDOR_ID,
@@ -98,7 +101,7 @@ fn build(service: &Service, snapshot: &DeviceSnapshot, view: &RuntimeView) -> Ov
             version_number: saved.version_number,
             device_path: String::new(),
             lifecycle_state: DeviceLifecycleState::Absent,
-            lifecycle_reason: "saved".to_owned(),
+            lifecycle_reason: LifecycleReason::Saved,
             is_selected: false,
             is_ready: false,
             minimum_range_degrees: wheel_definition.minimum_range_degrees(),
@@ -156,11 +159,10 @@ fn build(service: &Service, snapshot: &DeviceSnapshot, view: &RuntimeView) -> Ov
         has_active_effects: view.status.has_active_effects,
         provider_session_count: view.status.session_count,
         downloaded_effect_count: view.status.downloaded_effect_count,
-        is_automatic_selection: snapshot.automatic_selection,
-        selected_device_id: snapshot.selected_device,
+        pinned_device_id: snapshot.pinned_device,
         active_configuration_id,
         lifecycle_state: snapshot.lifecycle_state,
-        lifecycle_reason: snapshot.lifecycle_reason.clone(),
+        lifecycle_reason: snapshot.lifecycle_reason,
         active_executable_path: executable,
         active_application_name: application_name,
         active_profile_name: profile.map(|(info, _)| info.name),

@@ -75,7 +75,6 @@ pub fn redact_snapshot(snapshot: &DiagnosticSnapshot, user_name: &str) -> Diagno
     o.active_configuration_id = o
         .active_configuration_id
         .map(|_| ConfigurationId(Uuid::nil()));
-    o.lifecycle_reason = redact_text(&o.lifecycle_reason, user_name);
     o.store_warning = o
         .store_warning
         .as_deref()
@@ -84,7 +83,6 @@ pub fn redact_snapshot(snapshot: &DiagnosticSnapshot, user_name: &str) -> Diagno
         wheel.configuration_id = ConfigurationId(Uuid::nil());
         wheel.device_path = REDACTED_DEVICE_PATH.to_owned();
         wheel.driver_inf_path = wheel.driver_inf_path.as_deref().map(redact_path);
-        wheel.lifecycle_reason = redact_text(&wheel.lifecycle_reason, user_name);
     }
     s.recent_events = redact_events(&s.recent_events, user_name);
     s
