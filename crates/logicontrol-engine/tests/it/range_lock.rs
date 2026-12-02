@@ -12,9 +12,7 @@
 //! positive force and the high raw end a negative one. The legacy code and
 //! the recorded engine traces have the opposite sign.
 
-mod common;
-
-use common::*;
+use crate::common::*;
 use logicontrol_common::SessionId;
 use logicontrol_engine::{
     Coordinator, MAXIMUM_RAW_STEERING_POSITION, Mixer, RANGE_LOCK_ENGAGE_HIGH,

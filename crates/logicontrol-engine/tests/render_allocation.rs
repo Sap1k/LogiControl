@@ -4,6 +4,9 @@
 //! must not allocate in steady state. A counting global allocator observes
 //! allocations made by this thread while the render path runs.
 
+// Shared with the `it` binary; this binary uses part of it.
+#[allow(dead_code)]
+#[path = "it/common/mod.rs"]
 mod common;
 
 use common::*;

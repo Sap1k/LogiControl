@@ -3,9 +3,7 @@
 //! Deterministic pseudo-random drivers: the software force never leaves
 //! `-10_000..=10_000`, and no sequence of valid or invalid calls panics.
 
-mod common;
-
-use common::*;
+use crate::common::*;
 use logicontrol_common::{Micros, SessionId};
 use logicontrol_engine::{Coordinator, EffectEngine, Mixer, RangeLockState};
 use logicontrol_protocol::ipc::StartFlags;

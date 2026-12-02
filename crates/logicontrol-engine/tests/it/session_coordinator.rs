@@ -8,9 +8,7 @@
 //! `OtherApplicationHasPriority`); the force test needs a ready device, so the
 //! tests mark it ready; Emergency Stop is a control-role call.
 
-mod common;
-
-use common::*;
+use crate::common::*;
 use logicontrol_common::SessionId;
 use logicontrol_engine::{Coordinator, Mixer};
 use logicontrol_protocol::FirmwareSlotOperation;

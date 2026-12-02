@@ -61,9 +61,7 @@
 //! used it; the player checks that gain and direction are 10 000 and compares
 //! the kind and every condition parameter.
 
-mod common;
-
-use common::*;
+use crate::common::*;
 use logicontrol_common::{Micros, SessionId};
 use logicontrol_engine::{
     ConditionSlotChange, Coordinator, EffectEngine, FixedSettingsPolicy, Mixer, MixerSnapshot,

@@ -2,8 +2,6 @@
 
 //! Shared test helpers: effect builders and legacy-fixture JSON decoding.
 
-#![allow(dead_code)]
-
 use logicontrol_common::{Micros, SessionId};
 use logicontrol_engine::{ConditionSlotChange, Coordinator, EffectEngine, Mixer};
 use logicontrol_protocol::ipc::StartFlags;

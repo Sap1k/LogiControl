@@ -4,9 +4,7 @@
 //! numbers match the fix list in the crate's commit message and in
 //! `tests/legacy_traces.rs`.
 
-mod common;
-
-use common::*;
+use crate::common::*;
 use logicontrol_common::SessionId;
 use logicontrol_engine::{
     Coordinator, CoordinatorEvent, EffectEngine, Mixer, RangeLockState, SettingsPolicy,

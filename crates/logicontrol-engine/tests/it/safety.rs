@@ -2,9 +2,7 @@
 
 //! One test per safety behaviour required of the engine and coordinator.
 
-mod common;
-
-use common::*;
+use crate::common::*;
 use logicontrol_common::{Micros, SessionId};
 use logicontrol_engine::{Coordinator, CoordinatorEvent, EffectEngine, Mixer, SettingsPolicy};
 use logicontrol_protocol::FirmwareSlotOperation;

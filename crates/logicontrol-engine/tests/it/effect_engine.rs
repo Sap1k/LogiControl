@@ -4,9 +4,7 @@
 //! Legacy firmware slots 1..=3 are zero-based slots 0..=2 here, and the legacy
 //! condition mask bit `1 << slot` is `1 << (slot - 1)`.
 
-mod common;
-
-use common::*;
+use crate::common::*;
 use logicontrol_engine::{Coordinator, EffectEngine};
 use logicontrol_protocol::FirmwareSlotOperation;
 use logicontrol_protocol::ipc::StartFlags;
