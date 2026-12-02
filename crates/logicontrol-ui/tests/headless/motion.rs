@@ -7,9 +7,7 @@
 //! A still screenshot cannot show any of this; these tests are the only
 //! automated evidence that the motion plays.
 
-mod common;
-
-use common::headless::{Running, click, find, launch, step};
+use crate::common::{Running, click, find, launch, step};
 use i_slint_backend_testing::{AccessibleRole, ElementHandle};
 use logicontrol_ui::MainWindow;
 use logicontrol_ui::prefs::ThemeMode;

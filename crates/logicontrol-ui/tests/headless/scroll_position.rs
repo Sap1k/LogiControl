@@ -10,9 +10,7 @@
 //! filter loads is pinned by the reducer test
 //! `changing_the_severity_filter_keeps_the_rows_until_the_new_page_arrives`.
 
-mod common;
-
-use common::headless::{click, launch, step, try_find};
+use crate::common::{click, launch, step, try_find};
 use i_slint_backend_testing::AccessibleRole;
 use logicontrol_ui::MainWindow;
 use logicontrol_ui::prefs::ThemeMode;

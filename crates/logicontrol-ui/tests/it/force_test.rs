@@ -4,9 +4,7 @@
 //! identity echo, renewal, one test per stop trigger, and "no automatic
 //! retry after a failure".
 
-mod common;
-
-use common::*;
+use crate::common::*;
 use logicontrol_client::ClientError;
 use logicontrol_common::DeviceId;
 use logicontrol_protocol::ipc::{ErrorKind, ResultCode};

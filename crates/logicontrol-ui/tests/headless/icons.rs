@@ -4,9 +4,7 @@
 //! steering wheel; its E804 glyph is a car), drawn at the size the call site
 //! asks for.
 
-mod common;
-
-use common::headless::{Running, launch, realize, step};
+use crate::common::{Running, launch, realize, step};
 use i_slint_backend_testing::{AccessibleRole, ElementHandle, ElementQuery};
 use logicontrol_ui::MainWindow;
 use logicontrol_ui::prefs::ThemeMode;

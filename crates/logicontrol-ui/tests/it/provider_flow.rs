@@ -3,9 +3,7 @@
 //! Reducer and presentation tests for the provider setup flow, soft stop,
 //! the broker restart and the tray status. Pure: no Slint backend.
 
-mod common;
-
-use common::*;
+use crate::common::*;
 use logicontrol_ui::harness::Harness;
 use logicontrol_ui::present;
 use logicontrol_ui::provider::{ProviderState, SetupAction, SetupExit, SetupOutcome, SetupReport};

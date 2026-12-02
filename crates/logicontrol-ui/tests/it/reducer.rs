@@ -5,9 +5,7 @@
 //! manual clock). Force-test rules are in `force_test.rs`, end-to-end flows
 //! in `scenarios.rs`.
 
-mod common;
-
-use common::*;
+use crate::common::*;
 use logicontrol_client::ClientError;
 use logicontrol_common::DeviceId;
 use logicontrol_protocol::ipc::{ErrorKind, ResultCode};

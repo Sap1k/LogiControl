@@ -3,9 +3,7 @@
 //! End-to-end flows: reducer + in-memory broker driven synchronously by the
 //! deterministic harness.
 
-mod common;
-
-use common::*;
+use crate::common::*;
 use logicontrol_protocol::control::ImportConflictPolicy;
 use logicontrol_protocol::ipc::ErrorKind;
 use logicontrol_protocol::model::{ForceTestDirection, WheelModel};

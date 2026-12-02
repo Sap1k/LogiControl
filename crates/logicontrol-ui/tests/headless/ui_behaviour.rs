@@ -6,12 +6,10 @@
 //! The window runs the real state machine against the in-memory broker of
 //! each scenario, with requests executed synchronously on the test thread.
 
-mod common;
-
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use common::headless::{Running, centre, click_at, find, init, launch, realize, step};
+use crate::common::{Running, centre, click_at, find, init, launch, realize, step};
 use i_slint_backend_testing::{AccessibleRole, ElementHandle};
 use logicontrol_protocol::model::ForceTestDirection;
 use logicontrol_ui::fake::demo;

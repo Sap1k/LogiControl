@@ -5,9 +5,7 @@
 //! soft-stop settings and the soft-stop note. Slint testing backend,
 //! in-memory broker, no window, no hardware, no registry.
 
-mod common;
-
-use common::headless::{Running, launch, realize, step, try_find};
+use crate::common::{Running, launch, realize, step, try_find};
 use i_slint_backend_testing::{AccessibleRole, ElementQuery};
 use logicontrol_ui::host::window::{WindowTracker, handle_event};
 use logicontrol_ui::prefs::ThemeMode;

@@ -5,12 +5,10 @@
 //! Popups are found through their parent element (the testing backend visits
 //! open popups), so "gone" means the popup really closed.
 
-mod common;
-
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use common::headless::{Running, centre, find, key, launch, mouse_click, realize, step, try_find};
+use crate::common::{Running, centre, find, key, launch, mouse_click, realize, step, try_find};
 use i_slint_backend_testing::{AccessibleRole, ElementHandle, ElementQuery};
 use logicontrol_ui::MainWindow;
 use logicontrol_ui::prefs::ThemeMode;

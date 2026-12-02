@@ -7,9 +7,7 @@
 //! it never sees the old value. The entrance components in `ui/` therefore
 //! assign the animated property itself in `init`.
 
-mod common;
-
-use common::headless::{init, step};
+use crate::common::{init, step};
 
 // No `#[edition]`: build.rs compiles ui/ without one, and this pins the
 // behaviour of that same language edition.

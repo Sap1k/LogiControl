@@ -10,12 +10,10 @@
 //! * info bars grow in and collapse before they report the dismissal;
 //! * icon-only buttons show a tooltip after a rest.
 
-mod common;
-
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use common::headless::{centre, find, hover, init, key, mouse_click, realize, step, try_find};
+use crate::common::{centre, find, hover, init, key, mouse_click, realize, step, try_find};
 use i_slint_backend_testing::{AccessibleRole, ElementHandle, ElementQuery};
 use logicontrol_ui::MainWindow;
 use logicontrol_ui::ui::{AppState, ConfirmRequest, InfoMessage, MessageKind, Page};
