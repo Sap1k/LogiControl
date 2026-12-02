@@ -117,10 +117,8 @@ impl Harness {
             }
             Effect::StartTimer(timer) => {
                 let ms = timer.interval().as_millis() as u64;
-                self.timers.insert(
-                    timer,
-                    (self.elapsed_ms + ms, timer.repeats().then_some(ms)),
-                );
+                self.timers
+                    .insert(timer, (self.elapsed_ms + ms, timer.repeats().then_some(ms)));
             }
             Effect::StopTimer(timer) => {
                 self.timers.remove(&timer);

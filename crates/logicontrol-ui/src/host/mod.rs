@@ -176,7 +176,6 @@ impl RealHost {
         files::Owner(self.ui.upgrade().and_then(|ui| window::hwnd(&ui)))
     }
 
-
     fn launch(&self, soft_stop: bool) -> Option<UiEvent> {
         let system = Arc::clone(&self.system);
         let child_slot = Arc::clone(&self.child);
@@ -188,25 +187,25 @@ impl RealHost {
             .first()
             .map(|path| path.display().to_string())
             .unwrap_or_default();
-        let work = move || match broker::launch(&*system, &candidates, &args, broker::LAUNCH_TIMEOUT)
-        {
-            LaunchOutcome::Attached => {
-                sink(UiEvent::Host(HostEvent::BrokerStarted {
-                    started_by_us: false,
-                }));
-            }
-            LaunchOutcome::Started(child) => {
-                *child_slot.lock().unwrap_or_else(PoisonError::into_inner) =
-                    Some(Arc::clone(&child));
-                sink(UiEvent::Host(HostEvent::BrokerStarted {
-                    started_by_us: true,
-                }));
-                watch(child, child_slot, sink);
-            }
-            LaunchOutcome::Failed(failure) => {
-                sink(UiEvent::Host(HostEvent::BrokerLaunchFailed(failure)));
-            }
-        };
+        let work =
+            move || match broker::launch(&*system, &candidates, &args, broker::LAUNCH_TIMEOUT) {
+                LaunchOutcome::Attached => {
+                    sink(UiEvent::Host(HostEvent::BrokerStarted {
+                        started_by_us: false,
+                    }));
+                }
+                LaunchOutcome::Started(child) => {
+                    *child_slot.lock().unwrap_or_else(PoisonError::into_inner) =
+                        Some(Arc::clone(&child));
+                    sink(UiEvent::Host(HostEvent::BrokerStarted {
+                        started_by_us: true,
+                    }));
+                    watch(child, child_slot, sink);
+                }
+                LaunchOutcome::Failed(failure) => {
+                    sink(UiEvent::Host(HostEvent::BrokerLaunchFailed(failure)));
+                }
+            };
         background("broker-launch", work, |error| {
             UiEvent::Host(HostEvent::BrokerLaunchFailed(LaunchFailure {
                 executable_path: first,

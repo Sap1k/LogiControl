@@ -41,5 +41,8 @@ pub fn safety_client(instance: Option<&InstanceName>) -> ClientResult<PipeContro
 pub fn pipe_factories(instance: Option<&InstanceName>) -> ClientResult<(ApiFactory, ApiFactory)> {
     let main = main_client(instance)?;
     let safety = safety_client(instance)?;
-    Ok((Box::new(move || Box::new(main)), Box::new(move || Box::new(safety))))
+    Ok((
+        Box::new(move || Box::new(main)),
+        Box::new(move || Box::new(safety)),
+    ))
 }

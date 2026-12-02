@@ -457,7 +457,8 @@ pub fn client_error(error: &ClientError) -> &'static str {
 /// `--mock` answer to a file save: the demo writes no file.
 pub const DEMO_SAVE_NOT_AVAILABLE: &str = "Saving files is not available in this build.";
 /// `--mock` answer to launch at sign-in: the demo touches no registry.
-pub const DEMO_SIGN_IN_NOT_AVAILABLE: &str = "Changing launch at sign-in is not available in this build.";
+pub const DEMO_SIGN_IN_NOT_AVAILABLE: &str =
+    "Changing launch at sign-in is not available in this build.";
 
 pub const MSG_PROFILE_DELETED: &str = "Profile deleted.";
 pub const MSG_WHEEL_REMOVED: &str = "Saved wheel removed.";
