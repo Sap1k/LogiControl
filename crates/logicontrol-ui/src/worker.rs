@@ -107,8 +107,9 @@ impl RequestWorker {
         Ok(Self { sender })
     }
 
-    /// Queues a request. If the thread is gone the request is answered with
-    /// `Disconnected` through `fallback`.
+    /// Queues a request. Returns `false` when the worker thread is gone and
+    /// the request was not queued; the caller answers it itself (the app
+    /// completes it with `Disconnected`).
     pub fn submit(&self, id: RequestId, request: Request) -> bool {
         self.sender.send((id, request)).is_ok()
     }

@@ -169,7 +169,6 @@ fn run(options: &Options) -> Result<(), Box<dyn std::error::Error>> {
         window_visible: !start_hidden,
         launch_at_sign_in: false,
         auto_launch: true,
-        note: None,
     });
     app.dispatch(UiEvent::Navigate(options.page));
     if let Err(error) = &tray {

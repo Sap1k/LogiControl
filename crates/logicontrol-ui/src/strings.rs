@@ -15,7 +15,6 @@ use logicontrol_protocol::model::{DeviceLifecycleState, WheelModel};
 
 use crate::document::ImportFileError;
 use crate::provider::{ChangeGroup, SetupAction, SetupExit, SetupOutcome};
-use crate::reduce::Feature;
 use crate::state::MessageKind;
 
 pub const APP_NAME: &str = "LogiControl";
@@ -349,7 +348,6 @@ pub const STATUS_LOADING: &str = "Loading wheel information…";
 pub const STATUS_VERSION_MISMATCH: &str = "Broker version mismatch";
 pub const STATUS_NOT_OWNED: &str = "Broker belongs to another user";
 pub const STATUS_NOT_OWNED_DETAIL: &str = "A broker pipe exists but is owned by another Windows account. LogiControl refuses to talk to it. Sign out other sessions or restart Windows.";
-pub const MSG_BUILD_NOTE_TITLE: &str = "Note";
 pub const MSG_RECONNECTED: &str = "Connected to the broker again.";
 pub const RETRY: &str = "Retry";
 pub const START_BROKER: &str = "Start broker";
@@ -456,21 +454,10 @@ pub fn client_error(error: &ClientError) -> &'static str {
     }
 }
 
-pub fn not_available(feature: Feature) -> String {
-    let what = match feature {
-        Feature::FilePicker => "Choosing files",
-        Feature::FileSave => "Saving files",
-        Feature::Clipboard => "Copying to the clipboard",
-        Feature::OpenLink => "Opening links",
-        Feature::BrokerLaunch => "Starting the broker",
-        Feature::BrokerStop => "Stopping the broker",
-        Feature::LaunchAtSignIn => "Changing launch at sign-in",
-        Feature::Persistence => "Saving preferences",
-        Feature::WindowControl => "Hiding the window",
-        Feature::ProviderSetup => "Setting up the force-feedback provider",
-    };
-    format!("{what} is not available in this build.")
-}
+/// `--mock` answer to a file save: the demo writes no file.
+pub const DEMO_SAVE_NOT_AVAILABLE: &str = "Saving files is not available in this build.";
+/// `--mock` answer to launch at sign-in: the demo touches no registry.
+pub const DEMO_SIGN_IN_NOT_AVAILABLE: &str = "Changing launch at sign-in is not available in this build.";
 
 pub const MSG_PROFILE_DELETED: &str = "Profile deleted.";
 pub const MSG_WHEEL_REMOVED: &str = "Saved wheel removed.";
@@ -730,8 +717,10 @@ pub const PROVIDER_BITS_64: &str = "64-bit games";
 pub const PROVIDER_BITS_32: &str = "32-bit games";
 pub const PROVIDER_READY: &str = "Ready";
 pub const PROVIDER_NOT_READY: &str = "Not set up";
-pub const PROVIDER_STATUS_NOT_AVAILABLE: &str =
-    "Checking the force-feedback provider is not available in this build.";
+/// Provider summary when its status could not be read at all (the detail
+/// says why).
+pub const PROVIDER_STATUS_UNREAD: &str =
+    "LogiControl cannot tell whether the force-feedback provider is installed.";
 
 /// Label of a wheel line in the provider details, e.g. "Driving Force GT (C29A)".
 pub fn provider_wheel(model: &str, product_id: &str) -> String {

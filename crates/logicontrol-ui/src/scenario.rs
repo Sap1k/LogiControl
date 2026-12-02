@@ -11,7 +11,7 @@ use logicontrol_common::DeviceId;
 use logicontrol_protocol::model::{WheelIdentityStatus, WheelModel};
 use time::{OffsetDateTime, UtcOffset};
 
-use crate::app::{App, Backend, MockHost, StubHost};
+use crate::app::{App, Backend, MockHost};
 use crate::document;
 use crate::fake::{FakeBroker, FakeWheel, demo};
 use crate::prefs::{Preferences, ThemeMode};
@@ -244,7 +244,6 @@ pub fn demo_startup(theme: ThemeMode) -> Startup {
         window_visible: true,
         launch_at_sign_in: false,
         auto_launch: false,
-        note: None,
     }
 }
 
@@ -285,7 +284,6 @@ pub fn launch(
     };
     let host = MockHost {
         broker: fake.clone(),
-        stub: StubHost,
         provider: scenario.provider(),
         setup: scenario.setup_outcome(),
         executable,

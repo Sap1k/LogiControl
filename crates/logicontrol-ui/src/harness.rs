@@ -80,7 +80,6 @@ impl Harness {
             window_visible: true,
             launch_at_sign_in: false,
             auto_launch: false,
-            note: None,
         }));
     }
 
@@ -116,14 +115,12 @@ impl Harness {
                     queue.push_back(UiEvent::Completed { id, result });
                 }
             }
-            Effect::StartTimer {
-                timer,
-                interval,
-                repeat,
-            } => {
-                let ms = interval.as_millis() as u64;
-                self.timers
-                    .insert(timer, (self.elapsed_ms + ms, repeat.then_some(ms)));
+            Effect::StartTimer(timer) => {
+                let ms = timer.interval().as_millis() as u64;
+                self.timers.insert(
+                    timer,
+                    (self.elapsed_ms + ms, timer.repeats().then_some(ms)),
+                );
             }
             Effect::StopTimer(timer) => {
                 self.timers.remove(&timer);

@@ -18,7 +18,7 @@ use crate::icons::{BoundedCache, ICON_CACHE_CAPACITY, IconPixels, icon_key};
 use crate::keyed_model::KeyedVecModel;
 use crate::present::{self, Limits, View};
 use crate::provider::SetupAction;
-use crate::reduce::{Effect, Feature, TimerId, UiEvent, reduce};
+use crate::reduce::{Effect, TimerId, UiEvent, reduce};
 use crate::state::{
     AppState as UiModel, HoldDirection, TuningField as StField, TuningTarget as StTarget,
 };
@@ -49,64 +49,11 @@ pub trait HostHandler {
     fn handle(&mut self, effect: Effect, out: &mut Vec<UiEvent>);
 }
 
-/// Reports every host effect as "not available in this build".
-#[derive(Default)]
-pub struct StubHost;
-
-/// The feature an effect needs, for "not available" messages.
-pub fn feature_of(effect: &Effect) -> Option<Feature> {
-    Some(match effect {
-        Effect::PickFile { .. } => Feature::FilePicker,
-        Effect::SaveFile { .. } => Feature::FileSave,
-        Effect::CopyToClipboard(_) => Feature::Clipboard,
-        Effect::OpenUrl(_) => Feature::OpenLink,
-        Effect::LaunchBroker { .. } => Feature::BrokerLaunch,
-        Effect::StopBroker => Feature::BrokerStop,
-        Effect::SetLaunchAtSignIn(_) => Feature::LaunchAtSignIn,
-        Effect::PersistPreferences(_) => Feature::Persistence,
-        Effect::ShowWindow | Effect::HideWindow => Feature::WindowControl,
-        Effect::RunSetup(_) => Feature::ProviderSetup,
-        _ => return None,
-    })
-}
-
-impl HostHandler for StubHost {
-    fn handle(&mut self, effect: Effect, out: &mut Vec<UiEvent>) {
-        match effect {
-            // Preferences are not persisted yet; nothing to report each time.
-            Effect::PersistPreferences(_) | Effect::ShowWindow => {}
-            Effect::Exit { .. } => {
-                let _ = slint::quit_event_loop();
-            }
-            Effect::ReadProviderStatus => out.push(UiEvent::ProviderStatusRead(
-                crate::provider::ProviderInfo::unknown(
-                    strings::PROVIDER_STATUS_NOT_AVAILABLE,
-                    strings::not_available(Feature::ProviderSetup),
-                ),
-            )),
-            // Without a tray icon, hiding the window would strand the
-            // process: closing the window ends the program in this build.
-            Effect::HideWindow => {
-                let _ = slint::quit_event_loop();
-            }
-            Effect::SetLaunchAtSignIn(_) => out.push(UiEvent::LaunchAtSignInResult {
-                enabled: false,
-                error: Some(strings::not_available(Feature::LaunchAtSignIn)),
-            }),
-            other => {
-                if let Some(feature) = feature_of(&other) {
-                    out.push(UiEvent::EffectUnavailable(feature));
-                }
-            }
-        }
-    }
-}
-
 /// Demo host for `--mock`: starting and stopping the broker act on the fake,
-/// and file pickers answer with demo files (no file is read or written).
+/// file pickers answer with demo files, and nothing real is touched (no
+/// file, registry, clipboard, browser or preferences file).
 pub struct MockHost {
     pub broker: crate::fake::FakeBroker,
-    pub stub: StubHost,
     /// What the executable picker "chooses".
     pub executable: crate::reduce::PickOutcome,
     /// What the import picker "chooses".
@@ -126,6 +73,14 @@ impl HostHandler for MockHost {
                     crate::reduce::PickKind::Executable => self.executable.clone(),
                     crate::reduce::PickKind::ImportFile => self.import.clone(),
                 },
+            }),
+            Effect::SaveFile { token, .. } => out.push(UiEvent::FileSaved {
+                token,
+                outcome: Err(strings::DEMO_SAVE_NOT_AVAILABLE.to_owned()),
+            }),
+            Effect::SetLaunchAtSignIn(_) => out.push(UiEvent::LaunchAtSignInResult {
+                enabled: false,
+                error: Some(strings::DEMO_SIGN_IN_NOT_AVAILABLE.to_owned()),
             }),
             Effect::ReadProviderStatus => {
                 out.push(UiEvent::ProviderStatusRead(self.provider.clone()));
@@ -169,7 +124,21 @@ impl HostHandler for MockHost {
                     exit_code: Some(0),
                 }));
             }
-            other => self.stub.handle(other, out),
+            // There is no tray icon to come back from: closing the window
+            // ends the demo.
+            Effect::HideWindow => {
+                let _ = slint::quit_event_loop();
+            }
+            // Nothing real is touched, and the window is always shown.
+            Effect::CopyToClipboard(_)
+            | Effect::OpenUrl(_)
+            | Effect::PersistPreferences(_)
+            | Effect::ShowWindow => {}
+            // Requests and timers are executed by the app, never here.
+            Effect::Request { .. }
+            | Effect::Safety { .. }
+            | Effect::StartTimer(_)
+            | Effect::StopTimer(_) => {}
         }
     }
 }
@@ -476,21 +445,17 @@ impl Inner {
                     self.push(event);
                 }
             }
-            Effect::StartTimer {
-                timer,
-                interval,
-                repeat,
-            } => {
+            Effect::StartTimer(timer) => {
                 let weak = Rc::downgrade(self);
                 let clock = self.clock.clone();
-                let mode = if repeat {
+                let mode = if timer.repeats() {
                     TimerMode::Repeated
                 } else {
                     TimerMode::SingleShot
                 };
                 self.timers.borrow_mut().entry(timer).or_default().start(
                     mode,
-                    interval,
+                    timer.interval(),
                     move || {
                         if let Some(inner) = weak.upgrade() {
                             inner.dispatch(UiEvent::Timer {

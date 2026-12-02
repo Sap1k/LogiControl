@@ -62,7 +62,7 @@ pub fn count_overview(fx: &[Effect]) -> usize {
 
 pub fn has_timer_start(fx: &[Effect], timer: TimerId) -> bool {
     fx.iter()
-        .any(|e| matches!(e, Effect::StartTimer { timer: t, .. } if *t == timer))
+        .any(|e| matches!(e, Effect::StartTimer(t) if *t == timer))
 }
 
 pub fn has_timer_stop(fx: &[Effect], timer: TimerId) -> bool {

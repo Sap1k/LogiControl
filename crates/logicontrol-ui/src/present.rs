@@ -342,10 +342,7 @@ pub fn status(s: &AppState) -> (BrokerStatus, String, String, MessageKind) {
         Connection::Stopped => (
             BrokerStatus::Stopped,
             strings::STATUS_STOPPED.into(),
-            s.host
-                .note
-                .clone()
-                .unwrap_or_else(|| strings::STATUS_STOPPED_DETAIL.into()),
+            strings::STATUS_STOPPED_DETAIL.into(),
             MessageKind::Info,
         ),
         Connection::Lost(e) => (

@@ -81,8 +81,6 @@ pub struct Startup {
     pub launch_at_sign_in: bool,
     /// Launch the broker once if the first refresh finds none.
     pub auto_launch: bool,
-    /// Shown while the broker is stopped (e.g. "this build has no real broker").
-    pub note: Option<String>,
 }
 
 /// Broker process events raised by the host (E3).
@@ -123,21 +121,6 @@ pub enum PickOutcome {
         bytes: Vec<u8>,
     },
     Failed(String),
-}
-
-/// Host features that a build may not implement yet.
-#[derive(Copy, Clone, Eq, PartialEq, Hash, Debug)]
-pub enum Feature {
-    FilePicker,
-    FileSave,
-    Clipboard,
-    OpenLink,
-    BrokerLaunch,
-    BrokerStop,
-    LaunchAtSignIn,
-    Persistence,
-    WindowControl,
-    ProviderSetup,
 }
 
 /// Kind of file the host should let the user pick.
@@ -193,8 +176,6 @@ pub enum UiEvent {
         enabled: bool,
         error: Option<String>,
     },
-    /// The host cannot perform an effect in this build.
-    EffectUnavailable(Feature),
     /// Answer to [`Effect::ReadProviderStatus`] (read errors arrive as
     /// [`ProviderState::Unknown`](crate::provider::ProviderState::Unknown)).
     ProviderStatusRead(ProviderInfo),
@@ -388,12 +369,10 @@ pub enum Effect {
         id: RequestId,
         request: SafetyRequest,
     },
-    /// (Re)start a timer; fire [`UiEvent::Timer`]. Restarting resets its phase.
-    StartTimer {
-        timer: TimerId,
-        interval: Duration,
-        repeat: bool,
-    },
+    /// (Re)start a timer with its [`TimerId::interval`], repeating when
+    /// [`TimerId::repeats`]; fire [`UiEvent::Timer`]. Restarting resets its
+    /// phase.
+    StartTimer(TimerId),
     StopTimer(TimerId),
     /// Show an open-file dialog off the UI thread; answer with `FilePicked`.
     PickFile {
@@ -469,7 +448,6 @@ fn handle(s: &mut AppState, event: UiEvent, fx: &mut Fx) {
         E::LaunchAtSignInResult { enabled, error } => {
             s.launch_at_sign_in = LaunchAtSignIn { enabled, error };
         }
-        E::EffectUnavailable(feature) => unavailable(s, feature),
         E::ProviderStatusRead(info) => {
             s.provider.reading = false;
             s.provider.status = Some(info);
@@ -835,11 +813,7 @@ fn send_safety(s: &mut AppState, fx: &mut Fx, purpose: Purpose, request: SafetyR
 }
 
 fn start_timer(fx: &mut Fx, timer: TimerId) {
-    fx.push(Effect::StartTimer {
-        timer,
-        interval: timer.interval(),
-        repeat: timer.repeats(),
-    });
+    fx.push(Effect::StartTimer(timer));
 }
 
 fn persist(fx: &mut Fx) {
@@ -1030,17 +1004,6 @@ fn started(s: &mut AppState, startup: Startup, fx: &mut Fx) {
     s.window.visible = startup.window_visible;
     s.launch_at_sign_in.enabled = startup.launch_at_sign_in;
     s.host.auto_launch = startup.auto_launch;
-    s.host.note = startup.note;
-    if let Some(note) = s.host.note.clone() {
-        post(
-            s,
-            "build-note",
-            MessageKind::Info,
-            strings::MSG_BUILD_NOTE_TITLE,
-            &note,
-            None,
-        );
-    }
     read_provider(s, fx);
     if s.window.visible {
         start_timer(fx, TimerId::Refresh);
@@ -1149,7 +1112,6 @@ fn on_connected(s: &mut AppState, fx: &mut Fx) {
     s.host.stopping = false;
     s.input.start_allowed = true;
     dismiss(s, "connection");
-    dismiss(s, "build-note");
     if was_lost {
         post(
             s,
@@ -1374,33 +1336,6 @@ fn host_event(s: &mut AppState, event: HostEvent, fx: &mut Fx) {
             );
         }
     }
-}
-
-fn unavailable(s: &mut AppState, feature: Feature) {
-    match feature {
-        Feature::FilePicker => s.pick = None,
-        Feature::FileSave => s.saving_file = None,
-        Feature::BrokerLaunch => {
-            s.host.launching = false;
-            if matches!(s.connection, Connection::Connecting) {
-                s.connection = Connection::Stopped;
-            }
-        }
-        Feature::BrokerStop => {
-            s.host.stopping = false;
-            s.host.restart_after_stop = false;
-        }
-        Feature::ProviderSetup => s.provider.running = None,
-        _ => {}
-    }
-    post(
-        s,
-        "unavailable",
-        MessageKind::Info,
-        "",
-        &strings::not_available(feature),
-        None,
-    );
 }
 
 // ============================================================================

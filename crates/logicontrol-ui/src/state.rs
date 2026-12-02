@@ -146,8 +146,6 @@ pub struct HostState {
     pub stopping: bool,
     /// Launch the broker again once the requested stop completes (restart).
     pub restart_after_stop: bool,
-    /// Shown in the stopped state when this build cannot reach a real broker.
-    pub note: Option<String>,
 }
 
 #[derive(Copy, Clone, Eq, PartialEq, Debug)]

@@ -135,7 +135,7 @@ impl Driver {
                         id,
                         result: execute_safety(self.safety.as_mut(), &request),
                     }),
-                    Effect::StartTimer { .. } | Effect::StopTimer(_) => {}
+                    Effect::StartTimer(_) | Effect::StopTimer(_) => {}
                     other => self.host.push(other),
                 }
             }
@@ -168,7 +168,6 @@ fn started(broker: &Broker) -> Driver {
         window_visible: true,
         launch_at_sign_in: false,
         auto_launch: false,
-        note: None,
     }));
     d
 }
