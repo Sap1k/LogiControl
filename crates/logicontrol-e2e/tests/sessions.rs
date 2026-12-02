@@ -14,21 +14,21 @@ use logicontrol_protocol::ipc::{ErrorKind, ResultCode};
 use logicontrol_protocol::{FirmwareSlotOperation, ForceTestDirection, WheelModel};
 use windows::Win32::Devices::HumanInterfaceDevice::{DISFFC_RESET, DISFFC_STOPALL};
 
-fn wheel_broker(model: WheelModel) -> (Broker, String) {
+fn wheel_broker(model: WheelModel) -> (TestBroker, String) {
     let device = devices::native(model, "e2e-sessions");
     let path = device.path.clone();
     let hid = FakeHid {
         enumerator: FakeEnumerator::with_devices(vec![device]),
         ..FakeHid::new()
     };
-    let broker = Builder::new(hid).start();
+    let broker = Builder::new(hid).start_for_dll();
     broker.wait_ready();
     (broker, path)
 }
 
 /// Every record since `mark` repeats the report `same` (the output stage
 /// re-sends the current force after every broker request).
-fn only_repeats(broker: &Broker, mark: usize, same: &[u8]) -> bool {
+fn only_repeats(broker: &TestBroker, mark: usize, same: &[u8]) -> bool {
     broker.records()[mark..]
         .iter()
         .all(|r| r.outcome.is_ok() && r.report == same)
@@ -244,7 +244,7 @@ fn driving_force_pro_profiles_accept_only_200_and_900_degrees() {
     broker.finish();
 }
 
-fn force_test(broker: &Broker, direction: ForceTestDirection) -> ForceTestRequest {
+fn force_test(broker: &TestBroker, direction: ForceTestDirection) -> ForceTestRequest {
     let snapshot = broker.host().device_snapshot();
     let wheel = snapshot.selected().expect("selected wheel");
     ForceTestRequest {

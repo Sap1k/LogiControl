@@ -2,9 +2,11 @@
 
 //! The end-to-end harness: the real provider DLL (loaded with `LoadLibraryW`
 //! and driven through its COM vtables exactly as DirectInput drives it), the
-//! real broker service hosted in-process on fake HID, and helpers that compute
-//! the HID bytes a wheel should receive from the protocol encoder, the effect
-//! engine and the legacy golden vectors.
+//! real broker service hosted in-process on fake HID
+//! (`logicontrol_service::testing`, started with [`StartForDll::start_for_dll`]
+//! so the DLL finds it), and helpers that compute the HID bytes a wheel should
+//! receive from the protocol encoder, the effect engine and the legacy golden
+//! vectors.
 //!
 //! # Process-wide state
 //!
@@ -22,24 +24,22 @@
 
 #![allow(dead_code)]
 
-pub mod broker;
 pub mod dll;
 pub mod effects;
 pub mod expect;
 
-pub use broker::*;
 pub use dll::*;
 pub use effects::*;
 pub use expect::*;
+pub use logicontrol_service::testing::{
+    Builder, RecordingSteering, SteeringEvent, TestBroker, WAIT, eventually, has_diagnostic,
+    own_executable,
+};
 
+use logicontrol_ipc::testing::unique_instance;
 use logicontrol_ipc::{INSTANCE_ENV_VAR, InstanceName};
-use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
-
-/// Bound for waits on real threads. Generous: the suite also runs with
-/// several copies in parallel to prove it holds up under CPU contention.
-pub const WAIT: Duration = Duration::from_secs(20);
+use std::time::{Duration, Instant};
 
 /// Held for the whole of every test; see the module documentation.
 pub struct Serial {
@@ -59,19 +59,6 @@ pub fn serial() -> Serial {
     Serial { _guard: guard }
 }
 
-/// A fresh instance name, unique across processes and tests
-/// (`[a-z0-9-]{1,32}`).
-pub fn unique_instance() -> InstanceName {
-    static COUNTER: AtomicU32 = AtomicU32::new(0);
-    let count = COUNTER.fetch_add(1, Ordering::Relaxed);
-    let nanos = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.subsec_nanos() ^ (d.as_secs() as u32))
-        .unwrap_or(0);
-    let text = format!("e2e{:x}-{:x}-{:x}", std::process::id(), count, nanos);
-    InstanceName::new(&text).expect("generated instance name is valid")
-}
-
 /// Points every provider DLL driver created from now on at `instance`.
 ///
 /// Only called with the [`serial`] lock held, before the test starts any
@@ -83,17 +70,56 @@ pub fn set_instance_env(instance: &InstanceName) {
     unsafe { std::env::set_var(INSTANCE_ENV_VAR, instance.as_str()) };
 }
 
-/// Polls `check` every 2 ms until it holds or [`WAIT`] passes.
-pub fn eventually(mut check: impl FnMut() -> bool) -> bool {
-    let deadline = Instant::now() + WAIT;
-    loop {
-        if check() {
-            return true;
-        }
-        if Instant::now() >= deadline {
-            return false;
-        }
-        std::thread::sleep(Duration::from_millis(2));
+/// Starting a [`Builder`] so that the provider DLL finds the broker.
+pub trait StartForDll {
+    /// Picks the instance (a fresh unique one unless the builder names one),
+    /// points the provider DLL at it with [`set_instance_env`], and starts
+    /// the broker. Call with the [`serial`] lock held.
+    fn start_for_dll(self) -> TestBroker;
+}
+
+impl StartForDll for Builder {
+    fn start_for_dll(self) -> TestBroker {
+        let instance = self.instance.clone().unwrap_or_else(unique_instance);
+        set_instance_env(&instance);
+        self.instance(instance).start()
+    }
+}
+
+/// Assertions on a [`TestBroker`]'s write log in terms of this crate's
+/// expectation helpers.
+pub trait BrokerExpect {
+    /// Waits until the write log, from index `mark` on, satisfies
+    /// `predicate`; panics with the log otherwise.
+    fn expect_writes(&self, mark: usize, what: &str, predicate: impl FnMut(&[Vec<u8>]) -> bool);
+
+    /// Waits until the writes from `mark` on that change the wheel's state
+    /// (see [`effective_since`]) are exactly `expected`.
+    fn expect_changes(&self, mark: usize, what: &str, expected: &[Vec<u8>]);
+}
+
+impl BrokerExpect for TestBroker {
+    fn expect_writes(
+        &self,
+        mark: usize,
+        what: &str,
+        mut predicate: impl FnMut(&[Vec<u8>]) -> bool,
+    ) {
+        let ok = self.wait_writes(|w| w.len() >= mark && predicate(&w[mark..]));
+        assert!(
+            ok,
+            "{what}: writes since {mark}: {:02x?}",
+            &self.writes()[mark.min(self.writes().len())..]
+        );
+    }
+
+    fn expect_changes(&self, mark: usize, what: &str, expected: &[Vec<u8>]) {
+        let ok = self.wait_writes(|w| effective_since(w, mark) == expected);
+        assert!(
+            ok,
+            "{what}: expected {expected:02x?}, got {:02x?}",
+            effective_since(&self.writes(), mark)
+        );
     }
 }
 

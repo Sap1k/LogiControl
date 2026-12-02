@@ -50,7 +50,7 @@ fn scripted_dfgt() -> (FakeHid, String) {
 
 /// Sets the wheel default to 540 degrees with soft stop at 30 % (the lock only
 /// engages below 900 degrees) and waits for the range report.
-fn narrow_range(broker: &Broker) {
+fn narrow_range(broker: &TestBroker) {
     let wheel = Wheel::new(WheelModel::DrivingForceGT);
     let mut control = broker.control();
     let mark = broker.writes().len();
@@ -69,7 +69,7 @@ fn narrow_range(broker: &Broker) {
 }
 
 /// Waits until the wheel applies `force` (slot 0).
-fn expect_force(broker: &Broker, force: i32, what: &str) {
+fn expect_force(broker: &TestBroker, force: i32, what: &str) {
     let wheel = Wheel::new(WheelModel::DrivingForceGT);
     let byte = wheel.constant(FirmwareSlotOperation::Update, force)[3];
     assert!(
@@ -80,11 +80,11 @@ fn expect_force(broker: &Broker, force: i32, what: &str) {
 }
 
 /// Pushes a steering report and waits until the feed has published it.
-fn steer(broker: &Broker, observer: &RecordingSteering, raw: i32, normalised: i32) {
+fn steer(broker: &TestBroker, observer: &RecordingSteering, raw: i32, normalised: i32) {
     let before = observer.events().len();
     broker.hid.input.push_report(steering(raw));
     assert!(
-        observer.wait_until(|events| events[before.min(events.len())..]
+        observer.wait_until(WAIT, |events| events[before.min(events.len())..]
             .contains(&SteeringEvent::Publish(normalised))),
         "sample {raw} never published: {:?}",
         observer.events()
@@ -99,7 +99,9 @@ fn soft_stop_without_a_game_pushes_back_at_both_ends_and_releases() {
     let _serial = serial();
     let (hid, _path) = scripted_dfgt();
     let observer = Arc::new(RecordingSteering::default());
-    let broker = Builder::new(hid).soft_stop(Arc::clone(&observer)).start();
+    let broker = Builder::new(hid)
+        .soft_stop(Arc::clone(&observer))
+        .start_for_dll();
     broker.wait_ready();
     narrow_range(&broker);
     assert!(eventually(|| broker.hid.input.open_count() == 1));
@@ -125,7 +127,7 @@ fn soft_stop_without_a_game_pushes_back_at_both_ends_and_releases() {
 
     // A reader error clears the position: the boundary force releases.
     broker.hid.input.push_error(HidError::NotConnected);
-    assert!(observer.wait_until(|e| e.last() == Some(&SteeringEvent::Clear)));
+    assert!(observer.wait_until(WAIT, |e| e.last() == Some(&SteeringEvent::Clear)));
     broker.advance(Micros::from_millis(4));
     expect_force(&broker, 0, "reader error");
     assert!(eventually(|| broker
@@ -141,7 +143,9 @@ fn soft_stop_replaces_a_playing_game_force_and_detach_clears_it() {
     let _serial = serial();
     let (hid, path) = scripted_dfgt();
     let observer = Arc::new(RecordingSteering::default());
-    let broker = Builder::new(hid).soft_stop(Arc::clone(&observer)).start();
+    let broker = Builder::new(hid)
+        .soft_stop(Arc::clone(&observer))
+        .start_for_dll();
     broker.wait_ready();
     narrow_range(&broker);
     assert!(eventually(|| broker.hid.input.open_count() == 1));
@@ -169,7 +173,7 @@ fn soft_stop_replaces_a_playing_game_force_and_detach_clears_it() {
     let mark = broker.writes().len();
     assert!(broker.hid.enumerator.remove_device(&path));
     let _ = broker.hid.notifications.trigger();
-    assert!(observer.wait_until(|e| e.last() == Some(&SteeringEvent::Clear)));
+    assert!(observer.wait_until(WAIT, |e| e.last() == Some(&SteeringEvent::Clear)));
     broker.wait_not_ready();
     broker.expect_writes(mark, "detach", |w| stop_all_after(w, 0).is_some());
     assert_eq!(wire_force(&broker.writes()), None);
@@ -189,7 +193,7 @@ fn soft_stop_replaces_a_playing_game_force_and_detach_clears_it() {
 fn soft_stop_disabled_by_default_opens_no_input_and_writes_nothing() {
     let _serial = serial();
     let (hid, _path) = scripted_dfgt();
-    let broker = Builder::new(hid).start();
+    let broker = Builder::new(hid).start_for_dll();
     broker.wait_ready();
     narrow_range(&broker);
     let mark = broker.records().len();

@@ -32,7 +32,7 @@ fn native_hid(model: WheelModel) -> (FakeHid, String) {
 
 /// Bind, download and start a constant force, update its magnitude, stop,
 /// destroy and release; returns the write-log index after the attach.
-fn play_constant_lifecycle(broker: &Broker, dll: &Dll, wheel: &Wheel, path: &str) {
+fn play_constant_lifecycle(broker: &TestBroker, dll: &Dll, wheel: &Wheel, path: &str) {
     assert!(eventually(|| broker.host().open_connections() == 0));
     let game = dll.game();
     assert_eq!(game.bind(path), S_OK);
@@ -94,7 +94,7 @@ fn play_constant_lifecycle(broker: &Broker, dll: &Dll, wheel: &Wheel, path: &str
     assert_eq!(game.status(handle), Err(DIERR_NOTDOWNLOADED));
     assert_eq!(game.unbind(), S_OK);
     assert_eq!(game.release(), 0);
-    wait_no_sessions(broker);
+    broker.wait_no_sessions();
     assert!(
         !broker
             .hid
@@ -110,7 +110,7 @@ fn play_constant_lifecycle(broker: &Broker, dll: &Dll, wheel: &Wheel, path: &str
 fn happy_path(model: WheelModel) {
     let _serial = serial();
     let (hid, path) = native_hid(model);
-    let broker = Builder::new(hid).start();
+    let broker = Builder::new(hid).start_for_dll();
     broker.wait_ready();
     let wheel = Wheel::new(model);
 
@@ -170,7 +170,7 @@ fn compatibility_arrival(model: WheelModel) {
         calibration: FakeCalibrationMonitor::succeeding(),
         ..FakeHid::new()
     };
-    let broker = Builder::new(hid).start();
+    let broker = Builder::new(hid).start_for_dll();
     let wheel = Wheel::new(model);
 
     // Calibration first, then the switch on SetOutput only.
@@ -263,7 +263,7 @@ fn unknown_compatibility_revision_is_read_only_and_refuses_the_game() {
         )),
         ..FakeHid::new()
     };
-    let broker = Builder::new(hid).start();
+    let broker = Builder::new(hid).start_for_dll();
     assert!(eventually(|| has_diagnostic(
         broker.host(),
         "devices",

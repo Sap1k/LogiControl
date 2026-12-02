@@ -32,16 +32,16 @@ fn dfgt() -> (FakeHid, String) {
     )
 }
 
-fn started() -> (Broker, String) {
+fn started() -> (TestBroker, String) {
     let (hid, path) = dfgt();
-    let broker = Builder::new(hid).start();
+    let broker = Builder::new(hid).start_for_dll();
     broker.wait_ready();
     (broker, path)
 }
 
 /// Binds, downloads and starts a constant force of `magnitude`, and waits
 /// until the wheel applies it. Returns the handle.
-fn play(broker: &Broker, game: &Game<'_>, path: &str, magnitude: i32) -> u32 {
+fn play(broker: &TestBroker, game: &Game<'_>, path: &str, magnitude: i32) -> u32 {
     assert_eq!(game.bind(path), S_OK);
     let mut effect = Effect::constant(magnitude);
     let handle = game.create(&mut effect).expect("download");
@@ -57,7 +57,7 @@ fn play(broker: &Broker, game: &Game<'_>, path: &str, magnitude: i32) -> u32 {
 }
 
 /// After `mark`, a StopAll is written and the wheel applies no force.
-fn expect_stopped(broker: &Broker, mark: usize, what: &str) {
+fn expect_stopped(broker: &TestBroker, mark: usize, what: &str) {
     broker.expect_writes(mark, what, |w| stop_all_after(w, 0).is_some());
     // The reports published together with the StopAll (slot stop, idle
     // autocenter) follow it within the same pump drain: let the log settle.
@@ -73,7 +73,7 @@ fn expect_stopped(broker: &Broker, mark: usize, what: &str) {
 }
 
 /// Waits (bounded) until nothing has been written for 100 ms.
-fn settle(broker: &Broker) {
+fn settle(broker: &TestBroker) {
     let log = broker.hid.transports.log();
     let settled = (0..200).any(|_| {
         let count = log.len();
@@ -87,7 +87,7 @@ fn settle(broker: &Broker) {
 }
 
 /// Nothing more reaches the wheel for a short while.
-fn expect_quiet(broker: &Broker, what: &str) {
+fn expect_quiet(broker: &TestBroker, what: &str) {
     let count = broker.records().len();
     assert!(
         !broker
@@ -110,7 +110,7 @@ fn game_releases_the_driver_mid_effect() {
     let mark = broker.writes().len();
     assert_eq!(game.release(), 0);
     expect_stopped(&broker, mark, "release mid-effect");
-    wait_no_sessions(&broker);
+    broker.wait_no_sessions();
     assert!(broker.host().cached_status().owner.is_none());
     expect_quiet(&broker, "after release");
     dll.unload();
@@ -128,7 +128,7 @@ fn directinput_unbinding_mid_effect_stops_the_wheel() {
     // DeviceID(begin = 0): DirectInput releasing the device ends the session.
     assert_eq!(game.unbind(), S_OK);
     expect_stopped(&broker, mark, "unbind mid-effect");
-    wait_no_sessions(&broker);
+    broker.wait_no_sessions();
     // The driver forgot the device: calls need DeviceID again.
     assert_eq!(game.start(handle), E_INVALIDARG);
     assert_eq!(game.release(), 0);
@@ -198,7 +198,7 @@ fn game_process_crash_without_goodbye_stops_the_wheel() {
     child.kill().expect("TerminateProcess");
     let _ = child.wait();
     expect_stopped(&broker, mark, "game crash");
-    wait_no_sessions(&broker);
+    broker.wait_no_sessions();
     assert!(broker.host().cached_status().owner.is_none());
     assert!(
         !has_diagnostic(broker.host(), "sessions", "Goodbye"),
@@ -288,7 +288,7 @@ fn hung_game_loses_its_lease() {
 fn dll_heartbeat_holds_the_lease_in_real_time() {
     let _serial = serial();
     let (hid, path) = dfgt();
-    let broker = Builder::new(hid).real_time().start();
+    let broker = Builder::new(hid).real_time().start_for_dll();
     broker.wait_ready();
     let dll = Dll::load();
     let game = dll.game();
@@ -359,7 +359,10 @@ fn broker_shutdown_and_restart_under_a_playing_game() {
     }
     let count = broker.records().len();
 
-    let broker = Builder::new(hid).instance(instance).dir(dir).start();
+    let broker = Builder::new(hid)
+        .instance(instance)
+        .dir(dir)
+        .start_for_dll();
     broker.wait_ready();
     let wheel = Wheel::new(WheelModel::DrivingForceGT);
     assert_eq!(
@@ -762,7 +765,10 @@ fn stale_handle_after_reconnect_never_addresses_a_new_effect() {
     let instance = broker.instance.clone();
     let dir = broker.dir.clone();
     drop(broker.shutdown());
-    let broker = Builder::new(hid).instance(instance).dir(dir).start();
+    let broker = Builder::new(hid)
+        .instance(instance)
+        .dir(dir)
+        .start_for_dll();
     broker.wait_ready();
     assert_eq!(
         retry(|| game.set_gain(10_000), |hr| *hr == S_OK),

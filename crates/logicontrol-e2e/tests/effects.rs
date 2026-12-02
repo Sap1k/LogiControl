@@ -30,7 +30,7 @@ use windows::Win32::Devices::HumanInterfaceDevice::{
 const KEEPALIVE: Micros = Micros::from_millis(50);
 
 struct Rig<'d> {
-    broker: Broker,
+    broker: TestBroker,
     wheel: Wheel,
     game: Game<'d>,
     mirror: Mirror,
@@ -42,7 +42,7 @@ fn rig(dll: &Dll) -> Rig<'_> {
         enumerator: FakeEnumerator::with_devices(vec![device.clone()]),
         ..FakeHid::new()
     };
-    let broker = Builder::new(hid).start();
+    let broker = Builder::new(hid).start_for_dll();
     broker.wait_ready();
     let game = dll.game();
     assert_eq!(game.bind(&device.path), S_OK);

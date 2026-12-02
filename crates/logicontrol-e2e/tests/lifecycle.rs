@@ -2,7 +2,7 @@
 
 //! Scenario 9: lifecycle hygiene. Every scenario in this suite already ends
 //! with `Dll::unload` (`DllCanUnloadNow == S_OK`, no heartbeat thread left,
-//! `FreeLibrary`) and `Broker::finish` (StopAll last per wheel, every
+//! `FreeLibrary`) and `TestBroker::finish` (StopAll last per wheel, every
 //! transport dropped, every broker thread joined, nothing written after
 //! shutdown). This file repeats a whole connect/play/disconnect cycle many
 //! times in one process to catch leaks of threads and handles.
@@ -58,7 +58,7 @@ fn cycle(model: WheelModel, magnitude: i32) {
         enumerator: FakeEnumerator::with_devices(vec![device]),
         ..FakeHid::new()
     };
-    let broker = Builder::new(hid).start();
+    let broker = Builder::new(hid).start_for_dll();
     broker.wait_ready();
     let wheel = Wheel::new(model);
     let dll = Dll::load();
@@ -77,7 +77,7 @@ fn cycle(model: WheelModel, magnitude: i32) {
         assert_eq!(game.destroy(handle), S_OK);
         assert_eq!(game.release(), 0);
     }
-    wait_no_sessions(&broker);
+    broker.wait_no_sessions();
     assert!(eventually(|| broker.host().open_connections() == 0));
     dll.unload();
     broker.finish();
@@ -121,7 +121,7 @@ fn drivers_created_and_released_in_any_state_leave_the_dll_unloadable() {
         enumerator: FakeEnumerator::with_devices(vec![device]),
         ..FakeHid::new()
     };
-    let broker = Builder::new(hid).start();
+    let broker = Builder::new(hid).start_for_dll();
     broker.wait_ready();
     let dll = Dll::load();
     // Never bound, bound but never connected, connected and idle, connected
@@ -148,7 +148,7 @@ fn drivers_created_and_released_in_any_state_leave_the_dll_unloadable() {
         assert_eq!(game.release(), 0);
     }
     broker.expect_writes(mark, "owner released", |w| stop_all_after(w, 0).is_some());
-    wait_no_sessions(&broker);
+    broker.wait_no_sessions();
     dll.unload();
     broker.finish();
 }

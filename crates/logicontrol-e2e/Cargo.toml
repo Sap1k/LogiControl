@@ -15,21 +15,18 @@ publish.workspace = true
 logicontrol-common = { workspace = true }
 logicontrol-protocol = { workspace = true, features = ["control"] }
 logicontrol-hid = { workspace = true, features = ["testing"] }
-logicontrol-service = { workspace = true }
+# The in-process test broker (logicontrol_service::testing).
+logicontrol-service = { workspace = true, features = ["testing"] }
 logicontrol-client = { workspace = true }
-logicontrol-ipc = { workspace = true }
+logicontrol-ipc = { workspace = true, features = ["testing"] }
 logicontrol-engine = { workspace = true }
-logicontrol-runtime = { workspace = true, features = ["testing"] }
-logicontrol-store = { workspace = true }
 # The provider DLL under test. Depending on it makes cargo build its `cdylib`
 # for the same target and profile before these tests are compiled (the
 # harness loads that file with LoadLibraryW); the `rlib` half supplies the
 # marshaller used to derive expected effect definitions from the very same
 # DIEFFECT structures the tests pass to the DLL.
 logicontrol-ffb = { workspace = true }
-tempfile = { workspace = true }
 serde_json = { workspace = true }
-time = { workspace = true }
 windows = { workspace = true, features = [
     "Win32_Foundation",
     "Win32_Devices_HumanInterfaceDevice",

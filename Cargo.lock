@@ -2760,12 +2760,8 @@ dependencies = [
  "logicontrol-hid",
  "logicontrol-ipc",
  "logicontrol-protocol",
- "logicontrol-runtime",
  "logicontrol-service",
- "logicontrol-store",
  "serde_json",
- "tempfile",
- "time",
  "windows",
 ]
 
