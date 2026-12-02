@@ -12,7 +12,10 @@ use crate::status;
 use logicontrol_protocol::provider_registry as pr;
 use std::path::Path;
 
-const LEGACY_REMEDY: &str = "This is most likely a registration made by the old development script Register-Development.ps1 (from the earlier C++ provider, kept on the repository's `old` branch). To continue, either run its counterpart Unregister-Development.ps1 from an elevated PowerShell and then install again, or install again with --replace-existing-provider: the existing entries are backed up first and are put back by uninstall.";
+/// The remedy for a live registration of LogiControl's CLSID that this tool has
+/// no record of, which the old development script leaves behind.
+const DEV_SCRIPT_REMEDY: &str = "This is most likely a registration made by the old development script Register-Development.ps1 (from the earlier C++ provider, kept on the repository's `old` branch). To continue, either run its counterpart Unregister-Development.ps1 from an elevated PowerShell and then install again, or install again with --replace-existing-provider: the existing entries are backed up first and are put back by uninstall.";
+/// The remedy for another provider's registration.
 const OTHER_REMEDY: &str = "Another force-feedback provider is registered for these wheels. Install again with --replace-existing-provider to replace it: its entries are backed up first and are put back exactly by uninstall.";
 
 pub(super) fn run_install(
@@ -173,7 +176,7 @@ fn install_error(result: &mut CommandResult, error: RegisterError) {
                 .iter()
                 .any(|c| c.is_legacy_logicontrol() && !c.is_stale())
             {
-                result.messages.push(LEGACY_REMEDY.to_owned());
+                result.messages.push(DEV_SCRIPT_REMEDY.to_owned());
             }
             if conflicts.iter().any(|c| !c.is_legacy_logicontrol()) {
                 result.messages.push(OTHER_REMEDY.to_owned());

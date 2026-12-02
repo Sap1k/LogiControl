@@ -4,7 +4,8 @@
 //! and the directory that holds them.
 //!
 //! Both are this tool's own serde formats with a `format` name and
-//! `format_version`; nothing reads or writes the legacy PowerShell files.
+//! `format_version`. Files of the old PowerShell development scripts are
+//! neither read nor written.
 
 use crate::plan::Plan;
 use crate::registry::KeyTree;

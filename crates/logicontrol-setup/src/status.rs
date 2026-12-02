@@ -52,7 +52,8 @@ pub enum Ownership {
     /// LogiControl's CLSID without this tool's record, and its DLL is gone.
     StaleLogicontrol,
     /// LogiControl's CLSID without this tool's record, with a live DLL
-    /// (typically the legacy `Register-Development.ps1` and the C++ DLL).
+    /// (typically the old development script `Register-Development.ps1` with
+    /// the C++ provider DLL).
     UnmanagedLogicontrol,
     /// Another provider.
     Other,

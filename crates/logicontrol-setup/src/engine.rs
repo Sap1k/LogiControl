@@ -69,7 +69,8 @@ pub enum Conflict {
 }
 
 impl Conflict {
-    /// Whether this looks like a registration left by the legacy script.
+    /// Whether this is LogiControl's own CLSID registered without this tool's
+    /// record, as the old development script `Register-Development.ps1` leaves it.
     pub fn is_legacy_logicontrol(&self) -> bool {
         matches!(
             self,
@@ -521,7 +522,7 @@ fn restore_previous_manifest(
         None => state.remove_manifest(),
     };
     match restored {
-        // The registry is back where it started and the old manifest is in
+        // The registry is back where it started and the previous manifest is in
         // place, so this run's backup is unreferenced.
         Ok(()) => {
             let _ = state.remove_backup(backup);
