@@ -34,7 +34,7 @@ fn enabled_only_for_a_selected_ready_unique_wheel_without_game_or_latch() {
 
     let blocked = |setup: &dyn Fn(&FakeBroker), expected: ForceBlock, text: &str| {
         let mut h = input_page();
-        setup(&h.fake);
+        setup(h.fake());
         h.advance(1000);
         assert_eq!(h.state.force_block(), Some(expected));
         let view = present(&h.state);
@@ -74,7 +74,7 @@ fn enabled_only_for_a_selected_ready_unique_wheel_without_game_or_latch() {
 #[test]
 fn a_press_while_disabled_sends_nothing_and_bounces_the_button() {
     let mut h = input_page();
-    h.fake.add_provider_session("Game", r"C:\g.exe");
+    h.fake().add_provider_session("Game", r"C:\g.exe");
     h.advance(1000);
     let before = epoch(&h);
     let fx = h.send(UiEvent::ForceTestPressed(Left, true));
@@ -109,7 +109,7 @@ fn press_starts_at_once_with_the_displayed_identity_and_renews_every_100_ms() {
         "the echo matches what is shown"
     );
     assert!(has_timer_start(&fx, TimerId::ForceRenew));
-    assert_eq!(h.fake.force_active(), Some(ForceTestDirection::Left));
+    assert_eq!(h.fake().force_active(), Some(ForceTestDirection::Left));
     let fx = h.advance(100);
     assert_eq!(force_requests(&fx).len(), 1, "renewed");
     let fx = h.advance(300);
@@ -138,7 +138,7 @@ fn stops_on_release() {
     let e = epoch(&h);
     let fx = h.send(UiEvent::ForceTestPressed(Left, false));
     assert_stopped(&h, &fx, e);
-    assert_eq!(h.fake.force_active(), None);
+    assert_eq!(h.fake().force_active(), None);
 }
 
 #[test]
@@ -154,7 +154,7 @@ fn release_of_the_other_button_is_ignored() {
 fn stops_on_any_error_reply_and_does_not_retry() {
     let mut h = input_page();
     hold(&mut h, Left);
-    h.fake.fail_next(
+    h.fake().fail_next(
         Call::SetForceTest,
         ClientError::Broker {
             code: ResultCode::Conflict,
@@ -186,7 +186,7 @@ fn stops_on_any_error_reply_and_does_not_retry() {
 #[test]
 fn a_failed_start_is_not_retried() {
     let mut h = input_page();
-    h.fake.fail_next(
+    h.fake().fail_next(
         Call::SetForceTest,
         ClientError::Broker {
             code: ResultCode::InvalidArgument,
@@ -220,7 +220,7 @@ fn direction_change_stops_then_starts_the_new_direction() {
     );
     assert_eq!(h.state.force.held.unwrap().direction, Right);
     assert_eq!(epoch(&h), e, "the newly pressed button is not released");
-    assert_eq!(h.fake.force_active(), Some(ForceTestDirection::Right));
+    assert_eq!(h.fake().force_active(), Some(ForceTestDirection::Right));
 }
 
 #[test]
@@ -287,14 +287,14 @@ fn stops_when_the_overview_shows_another_selected_wheel() {
     let fake = logicontrol_ui::scenario::Scenario::DrivingForcePro.broker();
     // Both wheels connected and ready; the DFP is selected manually.
     let mut h = harness_with(fake);
-    h.fake.select_manual(DeviceId::new(5));
+    h.fake().select_manual(DeviceId::new(5));
     go(&mut h, Page::InputTest);
     h.advance(20);
     hold(&mut h, Left);
     assert_eq!(h.state.force.held.unwrap().target.wheel, DFP);
     let e = epoch(&h);
-    h.fake.select_manual(None);
-    h.fake.disconnect_wheel(DFP);
+    h.fake().select_manual(None);
+    h.fake().disconnect_wheel(DFP);
     let fx = h.advance(1000);
     assert_stopped(&h, &fx, e);
 }
@@ -307,7 +307,7 @@ fn stops_on_emergency_stop() {
     let fx = h.send(UiEvent::EmergencyStop);
     assert_stopped(&h, &fx, e);
     assert!(safety(&fx).contains(&SafetyRequest::EmergencyStop));
-    assert!(h.fake.emergency_stop_latched());
+    assert!(h.fake().emergency_stop_latched());
     assert!(h.state.overview.as_ref().unwrap().emergency_stop_latched);
 }
 
@@ -316,7 +316,7 @@ fn stops_on_disconnect() {
     let mut h = input_page();
     hold(&mut h, Left);
     let e = epoch(&h);
-    h.fake.set_running(false);
+    h.fake().set_running(false);
     let fx = h.advance(100);
     assert_stopped(&h, &fx, e);
 }
@@ -326,7 +326,7 @@ fn stops_when_a_provider_session_appears() {
     let mut h = input_page();
     hold(&mut h, Left);
     let e = epoch(&h);
-    h.fake.add_provider_session("Game", r"C:\g.exe");
+    h.fake().add_provider_session("Game", r"C:\g.exe");
     // The renewal is refused (ProviderActive) or the next refresh shows the
     // session; either way the hold ends.
     let fx = h.advance(1000);
@@ -340,7 +340,7 @@ fn stops_when_the_overview_shows_a_provider_session() {
     h.hold_safety = true;
     h.send(UiEvent::ForceTestPressed(Left, true));
     let e = epoch(&h);
-    h.fake.add_provider_session("Game", r"C:\g.exe");
+    h.fake().add_provider_session("Game", r"C:\g.exe");
     let fx = h.send(UiEvent::RefreshRequested);
     assert_stopped(&h, &fx, e);
 }
@@ -351,7 +351,7 @@ fn stops_when_the_wheel_is_no_longer_ready() {
     h.hold_safety = true;
     h.send(UiEvent::ForceTestPressed(Left, true));
     let e = epoch(&h);
-    h.fake.disconnect_wheel(DFGT);
+    h.fake().disconnect_wheel(DFGT);
     let fx = h.send(UiEvent::RefreshRequested);
     assert_stopped(&h, &fx, e);
 }
@@ -362,7 +362,7 @@ fn stops_when_the_overview_shows_a_latch() {
     h.hold_safety = true;
     h.send(UiEvent::ForceTestPressed(Left, true));
     let e = epoch(&h);
-    h.fake.latch_emergency_stop();
+    h.fake().latch_emergency_stop();
     let fx = h.send(UiEvent::RefreshRequested);
     assert_stopped(&h, &fx, e);
 }
@@ -449,7 +449,7 @@ fn emergency_stop_is_sent_even_without_a_connection() {
 #[test]
 fn emergency_stop_state_comes_from_the_overview() {
     let mut h = demo_harness();
-    h.fake.latch_emergency_stop();
+    h.fake().latch_emergency_stop();
     h.advance(1000);
     let view = present(&h.state);
     assert!(view.app.emergency_stop_latched);
@@ -463,7 +463,7 @@ fn emergency_stop_state_comes_from_the_overview() {
 fn reset_needs_an_explicit_confirmation() {
     let mut h = demo_harness();
     h.send(UiEvent::EmergencyStop);
-    assert!(h.fake.emergency_stop_latched());
+    assert!(h.fake().emergency_stop_latched());
     let fx = h.send(UiEvent::ResetEmergencyStopRequested);
     assert!(
         requests(&fx).is_empty(),
@@ -475,12 +475,12 @@ fn reset_needs_an_explicit_confirmation() {
         ConfirmSubject::ResetEmergencyStop
     ));
     h.send(UiEvent::ConfirmCancelled(token));
-    assert!(h.fake.emergency_stop_latched());
+    assert!(h.fake().emergency_stop_latched());
     h.send(UiEvent::ResetEmergencyStopRequested);
     let token = h.confirm_token().unwrap();
     let fx = h.send(UiEvent::ConfirmAccepted(token));
     assert!(requests(&fx).contains(&Request::ResetEmergencyStop));
-    assert!(!h.fake.emergency_stop_latched());
+    assert!(!h.fake().emergency_stop_latched());
     assert!(!h.state.overview.as_ref().unwrap().emergency_stop_latched);
 }
 

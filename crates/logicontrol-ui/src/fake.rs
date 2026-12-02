@@ -900,6 +900,11 @@ impl FakeClient {
         self.conn
     }
 
+    /// The broker this client is connected to.
+    pub fn broker(&self) -> &FakeBroker {
+        &self.broker
+    }
+
     fn call<T>(
         &mut self,
         call: Call,

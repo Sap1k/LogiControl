@@ -499,7 +499,7 @@ fn changing_soft_stop_offers_to_restart_a_broker_we_started() {
     assert!(fx.contains(&Effect::StopBroker));
     assert!(h.state.host.restart_after_stop);
     // The broker exits: it is launched again with the new option.
-    h.fake.set_running(false);
+    h.fake().set_running(false);
     h.host.clear();
     h.send(UiEvent::Host(HostEvent::BrokerExited {
         exit_code: Some(0),
@@ -551,7 +551,7 @@ fn lost_connection_while_hidden_shows_in_the_tray_and_waits_in_the_window() {
     assert!(!h.state.window.visible);
     let before = present::tray(&h.state);
     assert!(before.broker_running);
-    h.fake.set_running(false);
+    h.fake().set_running(false);
     h.send(UiEvent::Host(HostEvent::BrokerExited {
         exit_code: Some(1),
     }));

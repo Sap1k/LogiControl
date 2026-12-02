@@ -21,7 +21,7 @@ use std::thread;
 
 use logicontrol_client::{ClientError, ControlApi};
 
-use crate::reduce::{Request, Response, SafetyRequest, UiEvent};
+use crate::reduce::{Effect, Request, Response, SafetyRequest, UiEvent};
 use crate::state::RequestId;
 
 /// Creates the `ControlApi` a worker uses. Called on the worker thread.
@@ -84,6 +84,27 @@ pub fn execute_safety(
         }
         SafetyRequest::ForceTest(r) => Response::ForceTest(api.set_force_test(r)?),
     })
+}
+
+/// Runs a request effect at once, on the calling thread: a
+/// [`Effect::Request`] on `main`, a [`Effect::Safety`] request on `safety`.
+/// Returns its completion; `None` for any other effect.
+pub fn run_inline(
+    main: &mut dyn ControlApi,
+    safety: &mut dyn ControlApi,
+    effect: &Effect,
+) -> Option<UiEvent> {
+    match effect {
+        Effect::Request { id, request } => Some(UiEvent::Completed {
+            id: *id,
+            result: execute(main, request),
+        }),
+        Effect::Safety { id, request } => Some(UiEvent::Completed {
+            id: *id,
+            result: execute_safety(safety, request),
+        }),
+        _ => None,
+    }
 }
 
 /// Executes main-worker requests in order on its own thread.

@@ -13,6 +13,10 @@ publish.workspace = true
 name = "logicontrol_ui"
 path = "src/lib.rs"
 
+[features]
+# The deterministic reducer driver (`harness`) for tests.
+testing = []
+
 [[bin]]
 name = "logicontrol-ui"
 path = "src/main.rs"
@@ -76,6 +80,8 @@ slint-build = { workspace = true }
 embed-resource = { workspace = true }
 
 [dev-dependencies]
+# This crate's own test support (`harness`) for the integration tests.
+logicontrol-ui = { path = ".", features = ["testing"] }
 i-slint-backend-testing = { workspace = true }
 logicontrol-ipc = { workspace = true, features = ["testing"] }
 # The real broker service in process, with fake HID (integration tests only).

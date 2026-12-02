@@ -21,7 +21,7 @@ use crate::provider::SetupAction;
 use crate::reduce::{Effect, TimerId, UiEvent, reduce};
 use crate::state;
 use crate::ui::*;
-use crate::worker::{ApiFactory, RequestWorker, SafetyWorker, Sink, execute, execute_safety};
+use crate::worker::{ApiFactory, RequestWorker, SafetyWorker, Sink, run_inline};
 use crate::{color_scheme, install_helpers, strings};
 
 /// How request effects are executed.
@@ -152,6 +152,31 @@ enum Exec {
         safety: Box<dyn ControlApi>,
     },
     Silent,
+}
+
+impl Exec {
+    /// Hands a request effect to its worker, or runs it inline. Returns the
+    /// completion when it is already known: the inline result, or
+    /// `Disconnected` when the request worker is gone.
+    fn submit(&mut self, effect: Effect) -> Option<UiEvent> {
+        match self {
+            Exec::Threaded { main, safety } => match effect {
+                Effect::Request { id, request } => {
+                    (!main.submit(id, request)).then_some(UiEvent::Completed {
+                        id,
+                        result: Err(ClientError::Disconnected),
+                    })
+                }
+                Effect::Safety { id, request } => {
+                    safety.submit(id, request);
+                    None
+                }
+                _ => None,
+            },
+            Exec::Inline { main, safety } => run_inline(main.as_mut(), safety.as_mut(), &effect),
+            Exec::Silent => None,
+        }
+    }
 }
 
 /// The list models behind the globals. Each keeps the same `Rc` forever.
@@ -406,41 +431,9 @@ impl Inner {
 
     fn run(self: &Rc<Self>, effect: Effect) {
         match effect {
-            Effect::Request { id, request } => {
-                let event = match &mut *self.exec.borrow_mut() {
-                    Exec::Threaded { main, .. } => {
-                        if main.submit(id, request) {
-                            None
-                        } else {
-                            Some(UiEvent::Completed {
-                                id,
-                                result: Err(ClientError::Disconnected),
-                            })
-                        }
-                    }
-                    Exec::Inline { main, .. } => Some(UiEvent::Completed {
-                        id,
-                        result: execute(main.as_mut(), &request),
-                    }),
-                    Exec::Silent => None,
-                };
-                if let Some(event) = event {
-                    self.push(event);
-                }
-            }
-            Effect::Safety { id, request } => {
-                let event = match &mut *self.exec.borrow_mut() {
-                    Exec::Threaded { safety, .. } => {
-                        safety.submit(id, request);
-                        None
-                    }
-                    Exec::Inline { safety, .. } => Some(UiEvent::Completed {
-                        id,
-                        result: execute_safety(safety.as_mut(), &request),
-                    }),
-                    Exec::Silent => None,
-                };
-                if let Some(event) = event {
+            Effect::Request { .. } | Effect::Safety { .. } => {
+                let completed = self.exec.borrow_mut().submit(effect);
+                if let Some(event) = completed {
                     self.push(event);
                 }
             }

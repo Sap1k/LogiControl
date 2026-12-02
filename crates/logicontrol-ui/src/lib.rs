@@ -17,7 +17,7 @@
 //! - [`keyed_model`]: `VecModel`s updated in place by key.
 //! - [`worker`]: request and safety worker threads around `ControlApi`.
 //! - [`fake`]: an in-memory broker for tests and `--mock`.
-//! - [`harness`]: a deterministic driver for scenario tests.
+//! - `harness` (feature `testing`): a deterministic driver for tests.
 //! - [`app`]: glue between Slint, the reducer and the workers.
 //! - [`document`], [`bundle`], [`input`], [`prefs`]: pure helpers.
 //!
@@ -40,6 +40,7 @@ pub mod cli;
 pub mod connection;
 pub mod document;
 pub mod fake;
+#[cfg(feature = "testing")]
 pub mod harness;
 pub mod host;
 pub mod icons;

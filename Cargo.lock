@@ -2907,6 +2907,7 @@ dependencies = [
  "logicontrol-service",
  "logicontrol-setup",
  "logicontrol-store",
+ "logicontrol-ui",
  "png",
  "regex",
  "rfd",

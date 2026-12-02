@@ -1,30 +1,35 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! A deterministic driver for the state machine: request effects run
-//! immediately against a [`FakeBroker`] (one connection for the main worker,
-//! one for the safety worker), timers run on a manual millisecond counter,
-//! and every other effect is recorded for the test to inspect or answer.
-//! No threads, no Slint, no wall clock.
+//! A deterministic driver for the state machine (feature `testing`): request
+//! effects run immediately on the calling thread against two `ControlApi`
+//! clients (one for the main worker, one for the safety worker), timers run
+//! on a manual millisecond counter, and every other effect is recorded for
+//! the test to inspect or answer. No threads, no Slint, no wall clock.
+//!
+//! The clients are usually connections to a [`FakeBroker`]
+//! ([`Harness::new`]); [`Harness::with_clients`] drives any other
+//! `ControlApi`, such as pipe clients to a real broker.
 
 use std::collections::{BTreeMap, VecDeque};
 use std::time::Duration;
 
+use logicontrol_client::ControlApi;
 use time::{OffsetDateTime, UtcOffset};
 
 use crate::fake::{FakeBroker, FakeClient};
 use crate::prefs::Preferences;
 use crate::reduce::{Effect, PickKind, Startup, TimerId, UiEvent, reduce};
 use crate::state::AppState;
-use crate::worker::{execute, execute_safety};
+use crate::worker::run_inline;
 
 /// Wall clock at harness time zero.
 pub const START: OffsetDateTime = time::macros::datetime!(2026-11-28 14:00:00 UTC);
 
-pub struct Harness {
+/// Drives [`reduce`] with requests executed inline on `A`.
+pub struct Harness<A: ControlApi = FakeClient> {
     pub state: AppState,
-    pub fake: FakeBroker,
-    main: FakeClient,
-    safety: FakeClient,
+    main: A,
+    safety: A,
     /// Milliseconds since start.
     pub elapsed_ms: u64,
     /// Running timers: due time and repeat interval.
@@ -41,13 +46,33 @@ pub struct Harness {
     held_safety: VecDeque<Effect>,
 }
 
-impl Harness {
+impl Harness<FakeClient> {
+    /// A harness on two connections to `fake`, not started.
     pub fn new(fake: FakeBroker) -> Self {
+        Self::with_clients(fake.connect(), fake.connect())
+    }
+
+    /// A harness with the demo broker, started.
+    pub fn demo() -> Self {
+        let mut h = Self::new(FakeBroker::demo());
+        h.start();
+        h
+    }
+
+    /// The simulated broker the clients talk to.
+    pub fn fake(&self) -> &FakeBroker {
+        self.main.broker()
+    }
+}
+
+impl<A: ControlApi> Harness<A> {
+    /// A harness that sends main-worker requests on `main` and safety
+    /// requests on `safety`; not started.
+    pub fn with_clients(main: A, safety: A) -> Self {
         Self {
             state: AppState::default(),
-            main: fake.connect(),
-            safety: fake.connect(),
-            fake,
+            main,
+            safety,
             elapsed_ms: 0,
             timers: BTreeMap::new(),
             log: Vec::new(),
@@ -57,13 +82,6 @@ impl Harness {
             held: VecDeque::new(),
             held_safety: VecDeque::new(),
         }
-    }
-
-    /// A harness with the demo broker, started.
-    pub fn demo() -> Self {
-        let mut h = Self::new(FakeBroker::demo());
-        h.start();
-        h
     }
 
     pub fn now(&self) -> OffsetDateTime {
@@ -99,22 +117,8 @@ impl Harness {
 
     fn run(&mut self, effect: Effect, queue: &mut VecDeque<UiEvent>) {
         match effect {
-            Effect::Request { id, request } => {
-                if self.hold_requests {
-                    self.held.push_back(Effect::Request { id, request });
-                } else {
-                    let result = execute(&mut self.main, &request);
-                    queue.push_back(UiEvent::Completed { id, result });
-                }
-            }
-            Effect::Safety { id, request } => {
-                if self.hold_safety {
-                    self.held_safety.push_back(Effect::Safety { id, request });
-                } else {
-                    let result = execute_safety(&mut self.safety, &request);
-                    queue.push_back(UiEvent::Completed { id, result });
-                }
-            }
+            Effect::Request { .. } if self.hold_requests => self.held.push_back(effect),
+            Effect::Safety { .. } if self.hold_safety => self.held_safety.push_back(effect),
             Effect::StartTimer(timer) => {
                 let ms = timer.interval().as_millis() as u64;
                 self.timers
@@ -123,26 +127,33 @@ impl Harness {
             Effect::StopTimer(timer) => {
                 self.timers.remove(&timer);
             }
-            other => self.host.push(other),
+            effect => match run_inline(&mut self.main, &mut self.safety, &effect) {
+                Some(completed) => queue.push_back(completed),
+                None => self.host.push(effect),
+            },
         }
     }
 
-    /// Executes queued requests (see [`Self::hold_requests`]), oldest first.
+    /// Executes queued requests (see [`Self::hold_requests`]), oldest first,
+    /// including any queued while releasing.
     pub fn release_held(&mut self) -> Vec<Effect> {
         let mut produced = Vec::new();
-        while let Some(Effect::Request { id, request }) = self.held.pop_front() {
-            let result = execute(&mut self.main, &request);
-            produced.extend(self.send(UiEvent::Completed { id, result }));
+        while let Some(effect) = self.held.pop_front() {
+            if let Some(completed) = run_inline(&mut self.main, &mut self.safety, &effect) {
+                produced.extend(self.send(completed));
+            }
         }
         produced
     }
 
-    /// Executes queued safety requests (see [`Self::hold_safety`]) in order.
+    /// Executes queued safety requests (see [`Self::hold_safety`]) in order,
+    /// including any queued while releasing.
     pub fn release_safety(&mut self) -> Vec<Effect> {
         let mut produced = Vec::new();
-        while let Some(Effect::Safety { id, request }) = self.held_safety.pop_front() {
-            let result = execute_safety(&mut self.safety, &request);
-            produced.extend(self.send(UiEvent::Completed { id, result }));
+        while let Some(effect) = self.held_safety.pop_front() {
+            if let Some(completed) = run_inline(&mut self.main, &mut self.safety, &effect) {
+                produced.extend(self.send(completed));
+            }
         }
         produced
     }

@@ -36,7 +36,7 @@ fn create_profile_with_validation_errors_then_save() {
     assert!(!view.profiles.editor_status.can_save);
     // Saving is impossible while issues are shown.
     h.send(UiEvent::Save(TuningTarget::Profile));
-    assert_eq!(h.fake.count(Call::UpsertProfile), 0);
+    assert_eq!(h.fake().count(Call::UpsertProfile), 0);
 
     h.send(UiEvent::BrowseExecutable);
     pick_file(
@@ -65,7 +65,7 @@ fn create_profile_with_validation_errors_then_save() {
     assert!(view.profiles.editor_status.can_save);
 
     h.send(UiEvent::Save(TuningTarget::Profile));
-    let stored = h.fake.stored_profiles(DFGT);
+    let stored = h.fake().stored_profiles(DFGT);
     let saved = stored
         .iter()
         .find(|p| p.name == "Kart Racer")
@@ -88,7 +88,7 @@ fn create_profile_with_validation_errors_then_save() {
     // Edit and save again: an update, not a second profile.
     h.send(UiEvent::NameEdited("Kart Racer (night)".into()));
     h.send(UiEvent::Save(TuningTarget::Profile));
-    assert_eq!(h.fake.stored_profiles(DFGT).len(), stored.len());
+    assert_eq!(h.fake().stored_profiles(DFGT).len(), stored.len());
 }
 
 #[test]
@@ -136,7 +136,7 @@ fn duplicate_executable_is_caught_locally_and_by_the_broker() {
     h.advance(300);
     assert!(present(&h.state).profiles.editor_status.can_save);
     h.send(UiEvent::Save(TuningTarget::Profile));
-    assert_eq!(h.fake.stored_profiles(DFGT).len(), 7);
+    assert_eq!(h.fake().stored_profiles(DFGT).len(), 7);
 }
 
 #[test]
@@ -172,7 +172,7 @@ fn import_preview_policy_change_and_commit() {
     );
     assert!(view.profiles.import_preview.can_import);
     assert_eq!(
-        h.fake.stored_profiles(DFGT).len(),
+        h.fake().stored_profiles(DFGT).len(),
         6,
         "a dry run writes nothing"
     );
@@ -184,14 +184,14 @@ fn import_preview_policy_change_and_commit() {
         ImportAction::Replace
     );
     assert_eq!(
-        h.fake.count(Call::ImportProfiles),
+        h.fake().count(Call::ImportProfiles),
         2,
         "the dry run ran again"
     );
 
     h.send(UiEvent::ImportConfirm);
     assert!(h.state.import.is_none(), "dialog closed");
-    assert_eq!(h.fake.stored_profiles(DFGT).len(), 8);
+    assert_eq!(h.fake().stored_profiles(DFGT).len(), 8);
     let message = h.state.messages.iter().find(|m| m.key == "import").unwrap();
     assert_eq!(message.text, strings::import_done(2, 1, 0));
 }
@@ -216,10 +216,14 @@ fn import_with_an_entry_to_relink_cannot_be_committed() {
     assert_eq!(last.executable.as_str(), "pcsx2-qt.exe");
     assert!(!view.profiles.import_preview.can_import);
     h.send(UiEvent::ImportConfirm);
-    assert_eq!(h.fake.count(Call::ImportProfiles), 1, "no commit attempted");
+    assert_eq!(
+        h.fake().count(Call::ImportProfiles),
+        1,
+        "no commit attempted"
+    );
     h.send(UiEvent::ImportCancel);
     assert!(h.state.import.is_none());
-    assert_eq!(h.fake.stored_profiles(DFGT).len(), 6);
+    assert_eq!(h.fake().stored_profiles(DFGT).len(), 6);
 }
 
 #[test]
@@ -236,7 +240,7 @@ fn import_of_a_file_for_another_model_is_refused_up_front() {
         },
     );
     assert!(h.state.import.is_none());
-    assert_eq!(h.fake.count(Call::ImportProfiles), 0);
+    assert_eq!(h.fake().count(Call::ImportProfiles), 0);
     let message = h.state.messages.iter().find(|m| m.key == "import").unwrap();
     assert!(message.text.contains("G27"));
 }
@@ -285,7 +289,7 @@ fn export_without_paths_then_import_elsewhere_needs_relinking() {
                 && e.reason.as_str() == strings::IMPORT_NEEDS_RELINK)
     );
     assert!(!view.profiles.import_preview.can_import);
-    assert!(h2.fake.stored_profiles(DFGT).is_empty());
+    assert!(h2.fake().stored_profiles(DFGT).is_empty());
 }
 
 #[test]
@@ -312,7 +316,7 @@ fn wheel_removed_elsewhere_while_editing_discards_its_drafts() {
     assert!(h.state.wheel_editor.is_dirty());
     h.send(UiEvent::RemoveSavedWheel(G27.to_string()));
     assert!(h.state.confirm.is_some());
-    h.fake.remove_wheel(G27);
+    h.fake().remove_wheel(G27);
     h.advance(1000);
     assert!(
         h.state.confirm.is_none(),
@@ -338,11 +342,11 @@ fn emergency_stop_during_a_force_test() {
     let mut h = input_page();
     hold(&mut h, HoldDirection::Right);
     h.advance(200);
-    assert_eq!(h.fake.force_active(), Some(ForceTestDirection::Right));
+    assert_eq!(h.fake().force_active(), Some(ForceTestDirection::Right));
     let fx = h.send(UiEvent::EmergencyStop);
     assert!(h.state.force.held.is_none());
-    assert_eq!(h.fake.force_active(), None);
-    assert!(h.fake.emergency_stop_latched());
+    assert_eq!(h.fake().force_active(), None);
+    assert!(h.fake().emergency_stop_latched());
     assert!(fx.iter().any(|e| matches!(
         e,
         Effect::StopTimer(logicontrol_ui::reduce::TimerId::ForceRenew)
@@ -357,7 +361,7 @@ fn emergency_stop_during_a_force_test() {
     h.send(UiEvent::ResetEmergencyStopRequested);
     let token = h.confirm_token().unwrap();
     h.send(UiEvent::ConfirmAccepted(token));
-    assert!(!h.fake.emergency_stop_latched());
+    assert!(!h.fake().emergency_stop_latched());
     assert!(present(&h.state).input.force_test_enabled);
 }
 
@@ -366,7 +370,7 @@ fn broker_disappearing_and_reappearing() {
     let mut h = demo_harness();
     go(&mut h, Page::Profiles);
     h.send(UiEvent::NameEdited("Kept".into()));
-    h.fake.set_running(false);
+    h.fake().set_running(false);
     h.advance(1000);
     assert!(matches!(h.state.connection, Connection::Lost(_)));
     let view = present(&h.state);
@@ -379,20 +383,20 @@ fn broker_disappearing_and_reappearing() {
         logicontrol_ui::ui::BrokerStatus::ConnectionLost
     );
     // Restarted broker: re-attached on the next tick, drafts kept.
-    h.fake.set_running(true);
+    h.fake().set_running(true);
     h.advance(1000);
     assert_eq!(h.state.connection, Connection::Connected);
     let editor = h.state.profile_editor.as_ref().unwrap();
     assert_eq!(editor.draft.name, "Kept");
     assert!(editor.is_dirty());
     h.send(UiEvent::Save(TuningTarget::Profile));
-    assert_eq!(h.fake.stored_profiles(DFGT)[0].name, "Kept");
+    assert_eq!(h.fake().stored_profiles(DFGT)[0].name, "Kept");
 }
 
 #[test]
 fn support_bundle_is_built_redacted_and_handed_to_a_save_effect() {
     let mut h = demo_harness();
-    h.fake
+    h.fake()
         .add_provider_session("Truck", r"C:\Users\Tester\Games\Truck.exe");
     h.advance(1000);
     go(&mut h, Page::Diagnostics);
