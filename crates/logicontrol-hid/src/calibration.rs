@@ -7,12 +7,10 @@
 //! mode switch during that sweep confuses the firmware, so the broker waits
 //! until the axis has moved and then rested near the centre.
 //!
-//! [`SteeringCalibrationTracker`] is a faithful port of the legacy
-//! `SteeringCalibrationTracker.cs` (thresholds, integer arithmetic and the
-//! completion rule are unchanged); times are [`Micros`] instead of `TimeSpan`.
-//! [`wait_for_calibration`] is the blocking loop of the legacy
-//! `WindowsHidCalibrationMonitor`, separated from the Win32 reads so that it
-//! can be driven on fake time.
+//! [`SteeringCalibrationTracker`] keeps the legacy implementation's
+//! thresholds, integer arithmetic and completion rule unchanged, with times
+//! as [`Micros`]. [`wait_for_calibration`] is the blocking wait loop,
+//! separated from the Win32 reads so that it can be driven on fake time.
 
 use crate::api::{HidError, SteeringCalibrationObservation};
 use crate::input::ValueCapability;
@@ -253,7 +251,8 @@ mod tests {
         Micros::from_millis(value)
     }
 
-    // Ported from HidContractTests.CalibrationUsesDescriptorLogicalBoundsIncludingNonzeroMinimum.
+    // The thresholds come from the descriptor's logical bounds, even when the
+    // minimum is not zero.
     #[test]
     fn calibration_uses_descriptor_logical_bounds_including_nonzero_minimum() {
         let mut calibration = SteeringCalibrationTracker::new(100, 4_195).unwrap();
@@ -263,7 +262,8 @@ mod tests {
         assert!(calibration.is_complete(ms(600), ms(350)));
     }
 
-    // Ported from HidContractTests.CalibrationRequiresMovementFollowedByStableCenter.
+    // Completion needs movement first, then a rest near the centre for the
+    // whole stable duration.
     #[test]
     fn calibration_requires_movement_followed_by_stable_center() {
         let mut calibration = SteeringCalibrationTracker::new(0, 1023).unwrap();
@@ -284,7 +284,8 @@ mod tests {
         );
     }
 
-    // Ported from HidContractTests.CalibrationRejectsStationaryAndOffCenterInput.
+    // An axis that never moved, or that rests away from the centre, never
+    // completes.
     #[test]
     fn calibration_rejects_stationary_and_off_center_input() {
         let mut stationary = SteeringCalibrationTracker::new(0, 1023).unwrap();

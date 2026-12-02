@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 use super::calibration::FakeCalibrationMonitor;
-use super::devices::{LOGITECH_VENDOR_ID, PID_DRIVING_FORCE_GT, REVISION_DRIVING_FORCE_GT};
+use super::devices::{PID_DRIVING_FORCE_GT, REVISION_DRIVING_FORCE_GT};
 use super::enumerator::FakeEnumerator;
 use super::input::FakeInputReader;
 use super::notifications::FakeNotificationSource;
 use super::transport::FakeTransportFactory;
 use crate::api::{DriverInfo, HidDeviceInfo, HidInputReport, HidInputValue};
+use logicontrol_protocol::catalog::LOGITECH_VENDOR_ID;
 use std::time::{Duration, SystemTime};
 use uuid::Uuid;
 
