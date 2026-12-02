@@ -20,6 +20,7 @@ logicontrol-common = { workspace = true }
 uuid = { workspace = true }
 num_enum = { workspace = true }
 bitflags = { workspace = true }
+thiserror = { workspace = true }
 serde = { workspace = true, optional = true }
 time = { workspace = true, optional = true }
 

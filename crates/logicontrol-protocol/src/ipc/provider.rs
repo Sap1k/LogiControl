@@ -21,35 +21,23 @@ use crate::model::{
 };
 use crate::validate::ValidationError;
 use crate::wire::{put_u16, put_u32, u16_at, u32_at};
-use std::fmt;
 
 /// Length of the `handle`, `mask`, `reserved` prefix of an effect request.
 pub const EFFECT_REQUEST_PREFIX_LEN: usize = 8;
 
 /// Why a provider message cannot be encoded.
-#[derive(Copy, Clone, Eq, PartialEq, Hash, Debug)]
+#[derive(Copy, Clone, Eq, PartialEq, Hash, Debug, thiserror::Error)]
 pub enum EncodeError {
     /// The device path is empty or longer than 512 UTF-8 bytes.
+    #[error("device path of {len} bytes is outside 1..=512")]
     DevicePathLength {
         /// Path length in UTF-8 bytes.
         len: usize,
     },
     /// The effect definition failed validation; invalid effects are never sent.
+    #[error(transparent)]
     Effect(ValidationError),
 }
-
-impl fmt::Display for EncodeError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::DevicePathLength { len } => {
-                write!(f, "device path of {len} bytes is outside 1..=512")
-            }
-            Self::Effect(error) => fmt::Display::fmt(error, f),
-        }
-    }
-}
-
-impl std::error::Error for EncodeError {}
 
 /// ValidateEffect / UpsertEffect request body.
 #[derive(Clone, Eq, PartialEq, Hash, Debug)]

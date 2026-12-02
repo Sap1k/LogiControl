@@ -23,7 +23,6 @@ use super::{
     FrameFlags, HEADER_LEN, MAGIC, PROTOCOL_MAJOR, PROTOCOL_MINOR, ResultCode, Role, opcode,
 };
 use crate::wire::{u16_at, u32_at, u64_at};
-use std::fmt;
 
 /// A decoded frame header. Field meanings follow `docs/ipc-v2.md`; this type
 /// itself enforces nothing, the `check_*` functions do.
@@ -136,16 +135,19 @@ impl FrameHeader {
 }
 
 /// A header that violates the receiver rules.
-#[derive(Copy, Clone, Eq, PartialEq, Hash, Debug)]
+#[derive(Copy, Clone, Eq, PartialEq, Hash, Debug, thiserror::Error)]
 pub enum HeaderError {
     /// Rule 1: close the connection without replying.
+    #[error("bad frame magic")]
     BadMagic,
     /// Rule 2: reply `VersionMismatch` (with an error body) and close.
+    #[error("protocol major {major} is not 2")]
     MajorMismatch {
         /// The major version received.
         major: u16,
     },
     /// Rule 3: reply `ProtocolError` and close. Never read the payload.
+    #[error("payload of {payload_len} bytes exceeds the {max}-byte limit")]
     PayloadTooLarge {
         /// Declared payload length in bytes.
         payload_len: u32,
@@ -153,13 +155,16 @@ pub enum HeaderError {
         max: u32,
     },
     /// Rule 4: a request with non-zero flags.
+    #[error("request flags {flags:#06x} are not zero")]
     RequestFlagsNotZero {
         /// The flags received.
         flags: u16,
     },
     /// Rule 4: request ID zero.
+    #[error("request ID is zero")]
     ZeroRequestId,
     /// Rule 4: request ID not greater than the previous one on this connection.
+    #[error("request ID {request_id} does not exceed {previous}")]
     RequestIdNotIncreasing {
         /// The request ID received.
         request_id: u64,
@@ -167,27 +172,32 @@ pub enum HeaderError {
         previous: u64,
     },
     /// Rule 4: a request with non-zero status.
+    #[error("request status {status} is not zero")]
     RequestStatusNotZero {
         /// The status received.
         status: i32,
     },
     /// Rule 4: non-zero reserved field.
+    #[error("reserved header field {reserved:#x} is not zero")]
     ReservedNotZero {
         /// The reserved word received.
         reserved: u32,
     },
     /// Response: flag bits outside `RESPONSE | ERROR`, `RESPONSE` missing, or
     /// `ERROR` not set exactly when `status != Ok`.
+    #[error("invalid response flags {flags:#06x}")]
     ResponseFlagsInvalid {
         /// The flags received.
         flags: u16,
     },
     /// Response: `status` is not a known `ResultCode`.
+    #[error("unknown result code {status}")]
     UnknownStatus {
         /// The status received.
         status: i32,
     },
     /// Response: opcode or request ID do not echo the request.
+    #[error("response does not echo the request")]
     ResponseMismatch,
 }
 
@@ -229,42 +239,6 @@ impl HeaderError {
         !self.closes_connection()
     }
 }
-
-impl fmt::Display for HeaderError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::BadMagic => f.write_str("bad frame magic"),
-            Self::MajorMismatch { major } => write!(f, "protocol major {major} is not 2"),
-            Self::PayloadTooLarge { payload_len, max } => {
-                write!(
-                    f,
-                    "payload of {payload_len} bytes exceeds the {max}-byte limit"
-                )
-            }
-            Self::RequestFlagsNotZero { flags } => {
-                write!(f, "request flags {flags:#06x} are not zero")
-            }
-            Self::ZeroRequestId => f.write_str("request ID is zero"),
-            Self::RequestIdNotIncreasing {
-                request_id,
-                previous,
-            } => write!(f, "request ID {request_id} does not exceed {previous}"),
-            Self::RequestStatusNotZero { status } => {
-                write!(f, "request status {status} is not zero")
-            }
-            Self::ReservedNotZero { reserved } => {
-                write!(f, "reserved header field {reserved:#x} is not zero")
-            }
-            Self::ResponseFlagsInvalid { flags } => {
-                write!(f, "invalid response flags {flags:#06x}")
-            }
-            Self::UnknownStatus { status } => write!(f, "unknown result code {status}"),
-            Self::ResponseMismatch => f.write_str("response does not echo the request"),
-        }
-    }
-}
-
-impl std::error::Error for HeaderError {}
 
 /// Applies receiver rules 1 to 4 (except request-ID ordering) to a request
 /// header received on `role`'s pipe, in the documented order.

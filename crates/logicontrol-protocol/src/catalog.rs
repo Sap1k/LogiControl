@@ -293,56 +293,42 @@ pub struct WheelProtocolProfile {
 }
 
 /// Why a wheel definition violates a catalog invariant.
-#[derive(Copy, Clone, Eq, PartialEq, Hash, Debug)]
+#[derive(Copy, Clone, Eq, PartialEq, Hash, Debug, thiserror::Error)]
 pub enum CatalogError {
     /// The display name is empty or whitespace.
+    #[error("the display name is empty")]
     EmptyDisplayName,
     /// No revision matcher.
+    #[error("at least one revision matcher is required")]
     NoRevisionMatcher,
     /// No presentation.
+    #[error("at least one presentation is required")]
     NoPresentation,
     /// Two presentations share a product ID.
+    #[error("presentation PIDs must be unique")]
     DuplicatePresentationProductId,
     /// A presentation's report layout cannot hold a command.
+    #[error("the HID report layout is invalid")]
     InvalidReportLayout,
     /// Not exactly one presentation is preferred.
+    #[error("exactly one preferred presentation is required")]
     PreferredPresentationCount,
     /// The protocol profile's layout differs from the preferred presentation's.
+    #[error("the protocol and preferred presentation report layouts must match")]
     NativeLayoutMismatch,
     /// The mode-switch plan has no step.
+    #[error("at least one mode-switch step is required")]
     EmptyModeSwitchPlan,
     /// A step other than the last expects a detach, or the last does not.
+    #[error("only the final mode-switch step may expect detach")]
     DetachNotOnlyOnFinalStep,
     /// `minimum_degrees <= 0` or `maximum_degrees < minimum_degrees`.
+    #[error("the steering range bounds are invalid")]
     InvalidSteeringBounds,
     /// Discrete ranges are not strictly increasing from minimum to maximum.
+    #[error("discrete steering ranges must be unique, bounded, and include both endpoints")]
     InvalidDiscreteRanges,
 }
-
-impl fmt::Display for CatalogError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let text = match self {
-            Self::EmptyDisplayName => "the display name is empty",
-            Self::NoRevisionMatcher => "at least one revision matcher is required",
-            Self::NoPresentation => "at least one presentation is required",
-            Self::DuplicatePresentationProductId => "presentation PIDs must be unique",
-            Self::InvalidReportLayout => "the HID report layout is invalid",
-            Self::PreferredPresentationCount => "exactly one preferred presentation is required",
-            Self::NativeLayoutMismatch => {
-                "the protocol and preferred presentation report layouts must match"
-            }
-            Self::EmptyModeSwitchPlan => "at least one mode-switch step is required",
-            Self::DetachNotOnlyOnFinalStep => "only the final mode-switch step may expect detach",
-            Self::InvalidSteeringBounds => "the steering range bounds are invalid",
-            Self::InvalidDiscreteRanges => {
-                "discrete steering ranges must be unique, bounded, and include both endpoints"
-            }
-        };
-        f.write_str(text)
-    }
-}
-
-impl std::error::Error for CatalogError {}
 
 /// A physical wheel model and everything needed to drive it.
 #[derive(Copy, Clone, Eq, PartialEq, Hash, Debug)]
@@ -692,11 +678,13 @@ pub fn try_identify(vendor_id: u16, product_id: u16, version_number: u16) -> Opt
     })
 }
 
-/// Why a tuning cannot be applied to a wheel (feature `control`).
+/// Why a tuning cannot be applied to a wheel (feature `control`). The English
+/// text is the legacy `WheelTuningSettings.TryValidate` text.
 #[cfg(feature = "control")]
-#[derive(Copy, Clone, Eq, PartialEq, Hash, Debug)]
+#[derive(Copy, Clone, Eq, PartialEq, Hash, Debug, thiserror::Error)]
 pub enum TuningValidationError {
     /// The wheel cannot be set to this range.
+    #[error("{display_name} does not support a {degrees}-degree range.")]
     RangeUnsupported {
         /// Display name of the wheel.
         display_name: &'static str,
@@ -704,6 +692,7 @@ pub enum TuningValidationError {
         degrees: i32,
     },
     /// A percentage is outside `0..=100`.
+    #[error("Force-feedback percentages must be between 0 and 100.")]
     PercentOutOfRange,
 }
 
@@ -717,28 +706,6 @@ impl TuningValidationError {
         }
     }
 }
-
-#[cfg(feature = "control")]
-impl fmt::Display for TuningValidationError {
-    /// Same English text as the legacy `WheelTuningSettings.TryValidate`.
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::RangeUnsupported {
-                display_name,
-                degrees,
-            } => write!(
-                f,
-                "{display_name} does not support a {degrees}-degree range."
-            ),
-            Self::PercentOutOfRange => {
-                f.write_str("Force-feedback percentages must be between 0 and 100.")
-            }
-        }
-    }
-}
-
-#[cfg(feature = "control")]
-impl std::error::Error for TuningValidationError {}
 
 /// Checks a tuning against a wheel exactly as the legacy
 /// `WheelTuningSettings.TryValidate` did: the range first, then the percentages.

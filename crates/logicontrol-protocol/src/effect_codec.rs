@@ -21,7 +21,6 @@ use crate::model::{
 };
 use crate::validate::{MAXIMUM_CUSTOM_SAMPLES, ValidationError, validate_effect};
 use crate::wire::{i32_at, put_i32, put_u32, u32_at};
-use std::fmt;
 
 /// Length of the common block.
 pub const EFFECT_COMMON_LEN: usize = 28;
@@ -39,21 +38,28 @@ const PERIODIC_TAIL: usize = 16;
 const CONDITION_TAIL: usize = 28;
 
 /// Why an encoded effect definition has the wrong shape.
-#[derive(Copy, Clone, Eq, PartialEq, Hash, Debug)]
+#[derive(Copy, Clone, Eq, PartialEq, Hash, Debug, thiserror::Error)]
 pub enum EffectDecodeError {
     /// Shorter than the 28-byte common block.
+    #[error(
+        "effect definition is {actual} bytes, shorter than the {EFFECT_COMMON_LEN}-byte common block"
+    )]
     TooShort {
         /// Received length in bytes.
         actual: usize,
     },
     /// Flag bits other than bit 0 are set.
+    #[error("unknown effect flags {0:#04x}")]
     UnknownFlags(u8),
     /// Bytes 2..4 of the common block, or the condition tail's reserved word, are not zero.
+    #[error("reserved effect field is not zero")]
     ReservedNotZero,
     /// Byte 0 is not a `ForceEffectKind`.
+    #[error("unknown effect kind {0}")]
     UnknownKind(u8),
     /// The payload does not end exactly where the layout says it must.
     /// For a custom effect whose count is missing, `expected` is the length up to and including the count.
+    #[error("effect definition is {actual} bytes, expected {expected}")]
     WrongLength {
         /// Required length in bytes.
         expected: usize,
@@ -61,37 +67,13 @@ pub enum EffectDecodeError {
         actual: usize,
     },
     /// A custom effect's sample count is outside `1..=4096`.
+    #[error("custom sample count {0} is outside 1..=4096")]
     CustomCountOutOfRange(u32),
     /// Shape is valid but [`validate_effect`] rejected the values
     /// (only from [`decode_validated_effect`]).
+    #[error(transparent)]
     Invalid(ValidationError),
 }
-
-impl fmt::Display for EffectDecodeError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::TooShort { actual } => write!(
-                f,
-                "effect definition is {actual} bytes, shorter than the {EFFECT_COMMON_LEN}-byte common block"
-            ),
-            Self::UnknownFlags(flags) => write!(f, "unknown effect flags {flags:#04x}"),
-            Self::ReservedNotZero => f.write_str("reserved effect field is not zero"),
-            Self::UnknownKind(kind) => write!(f, "unknown effect kind {kind}"),
-            Self::WrongLength { expected, actual } => {
-                write!(
-                    f,
-                    "effect definition is {actual} bytes, expected {expected}"
-                )
-            }
-            Self::CustomCountOutOfRange(count) => {
-                write!(f, "custom sample count {count} is outside 1..=4096")
-            }
-            Self::Invalid(error) => fmt::Display::fmt(error, f),
-        }
-    }
-}
-
-impl std::error::Error for EffectDecodeError {}
 
 /// Exact encoded length of `definition` (no validation).
 pub fn encoded_len(definition: &EffectDefinition) -> usize {

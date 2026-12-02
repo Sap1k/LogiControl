@@ -7,15 +7,19 @@
 //! The accepted ranges match the legacy `EffectDefinitionValidator` exactly.
 
 use crate::model::{EffectDefinition, EffectParameters, NOMINAL_MAX, RuntimeSettings};
-use std::fmt;
 
+/// Most effects one provider session may have downloaded at once.
 pub const MAXIMUM_EFFECTS_PER_SESSION: usize = 16;
+/// Most samples in a custom effect.
 pub const MAXIMUM_CUSTOM_SAMPLES: usize = 4096;
+/// Smallest steering range any wheel supports, degrees lock to lock.
 pub const MINIMUM_RANGE_DEGREES: i32 = 40;
+/// Largest steering range any wheel supports, degrees lock to lock.
 pub const MAXIMUM_RANGE_DEGREES: i32 = 900;
 
-/// Why a value was rejected at the trust boundary.
-#[derive(Copy, Clone, Eq, PartialEq, Hash, Debug)]
+/// Why a value was rejected at the trust boundary. `Display` is [`Self::message`].
+#[derive(Copy, Clone, Eq, PartialEq, Hash, Debug, thiserror::Error)]
+#[error("{}", self.message())]
 pub enum ValidationError {
     /// Gain or direction is outside the DirectInput range.
     CommonOutOfRange,
@@ -28,6 +32,7 @@ pub enum ValidationError {
 }
 
 impl ValidationError {
+    /// The English description shown to users and written to logs.
     pub const fn message(self) -> &'static str {
         match self {
             Self::CommonOutOfRange => "Gain or direction is outside the DirectInput range.",
@@ -37,14 +42,6 @@ impl ValidationError {
         }
     }
 }
-
-impl fmt::Display for ValidationError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(self.message())
-    }
-}
-
-impl std::error::Error for ValidationError {}
 
 const fn in_signed_range(value: i32) -> bool {
     value >= -NOMINAL_MAX && value <= NOMINAL_MAX

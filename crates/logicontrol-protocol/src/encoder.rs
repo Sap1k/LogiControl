@@ -79,23 +79,12 @@ impl FirmwareSlot {
 }
 
 /// The requested steering range is not supported by this wheel.
-#[derive(Copy, Clone, Eq, PartialEq, Hash, Debug)]
+#[derive(Copy, Clone, Eq, PartialEq, Hash, Debug, thiserror::Error)]
+#[error("the steering range {degrees} is not supported by this wheel")]
 pub struct RangeUnsupported {
     /// The rejected range in degrees.
     pub degrees: i32,
 }
-
-impl fmt::Display for RangeUnsupported {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(
-            f,
-            "the steering range {} is not supported by this wheel",
-            self.degrees
-        )
-    }
-}
-
-impl std::error::Error for RangeUnsupported {}
 
 /// The protocol profile cannot be driven by these encoders.
 #[derive(Copy, Clone, Eq, PartialEq, Hash, Debug)]
