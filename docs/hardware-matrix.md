@@ -251,6 +251,11 @@ with a recorded run (date, commit, wheel, result) added under a new
 - The 100 ms staleness constant: unplugging input or a reader error
   releases the force promptly and does not cause pulsing during normal
   holds.
+- Steering clear after the 2026-12 cleanup: a reader error, detach, selection
+  change or stop now reaches the mixer as a clear of the steering position,
+  not as a synthetic neutral sample. With the wheel held in an end stop,
+  unplugging input or stopping the feed releases the boundary force at once
+  and no centre-position push is felt. Automated-test-only.
 - Interaction with idle autocenter.
 - Feel and magnitude at the default boundary force (3000).
 
