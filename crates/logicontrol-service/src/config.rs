@@ -99,7 +99,7 @@ impl fmt::Debug for HostHid {
 
 /// How the 500 Hz runtime keeps time.
 pub enum RuntimeTiming {
-    /// `QueryPerformanceCounter` clock and the high-resolution waitable timer.
+    /// The production `MonotonicClock` and the high-resolution waitable timer.
     Production,
     /// An injected clock and tick timer (tests: a `ManualClock` shared with
     /// [`HostConfig::clock`] and a `ManualTimer` over it).

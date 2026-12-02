@@ -3,8 +3,8 @@
 //! `bench-runtime`: the 500 Hz runtime timing benchmark (the legacy
 //! `profile-runtime`).
 //!
-//! Each run starts the real runtime (`start_default`: QPC clock, high-resolution
-//! waitable timer, raised priority and MMCSS as in production) with the real
+//! Each run starts the real runtime (`start_default`: `MonotonicClock`,
+//! high-resolution waitable timer, raised priority and MMCSS as in production) with the real
 //! [`Coordinator`], attaches a [`NullSink`] (no HID: every report is
 //! discarded), opens one provider session with 16 periodic effects, toggles
 //! the session gain every 10 ms (which also renews the owner lease), and

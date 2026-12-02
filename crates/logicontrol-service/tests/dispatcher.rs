@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! `BrokerRequestDispatcherTests.cs` (14 tests) ported in spirit to IPC v2,
-//! against the real host over real pipes.
+//! Request dispatch on both pipes: roles, binding, selection, limits and
+//! malformed frames, against the real host over real pipes. The cases follow
+//! the legacy `BrokerRequestDispatcherTests.cs` (14 tests), in IPC v2 terms.
 
 mod common;
 
