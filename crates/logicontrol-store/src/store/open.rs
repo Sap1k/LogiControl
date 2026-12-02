@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! Opening the store: loading the file or its backup, quarantining what
-//! cannot be loaded, or starting empty.
+//! Opening the store: load the file, else its backup; quarantine whichever
+//! exists but cannot be loaded; else start empty.
 
 use super::{DIAGNOSTIC_AREA, ProfileStore, StoreOptions, StoreWarning};
 use crate::StoreError;
@@ -12,37 +12,137 @@ use logicontrol_protocol::ipc::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, RwLock};
 use time::OffsetDateTime;
+use time::macros::format_description;
+
 /// UTC timestamp for quarantine file names: `yyyyMMddTHHmmssZ`.
 fn quarantine_stamp(now: OffsetDateTime) -> String {
-    let utc = now.to_offset(time::UtcOffset::UTC);
-    format!(
-        "{:04}{:02}{:02}T{:02}{:02}{:02}Z",
-        utc.year(),
-        u8::from(utc.month()),
-        utc.day(),
-        utc.hour(),
-        utc.minute(),
-        utc.second()
-    )
+    let format = format_description!("[year][month][day]T[hour][minute][second]Z");
+    now.to_offset(time::UtcOffset::UTC)
+        .format(format)
+        .unwrap_or_else(|_| "unknown".to_owned())
 }
 
-enum Candidate {
-    Missing,
-    Loaded(Document),
-    Failed(String, ErrorKind),
-}
-
-fn load_candidate(path: &Path) -> Candidate {
-    let loaded = match fsio::read_bounded(path, MAX_STORE_BYTES) {
-        ReadOutcome::Missing => return Candidate::Missing,
+/// Reads and loads one file; `Ok(None)` when it does not exist.
+fn load_file(path: &Path) -> Result<Option<Document>, LoadError> {
+    match fsio::read_bounded(path, MAX_STORE_BYTES) {
+        ReadOutcome::Missing => Ok(None),
         ReadOutcome::TooLarge(size) => Err(LoadError::TooLarge(size)),
         ReadOutcome::Unreadable(error) => Err(LoadError::Unreadable(error)),
-        ReadOutcome::Bytes(bytes) => document::load_bytes(&bytes),
-    };
-    match loaded {
-        Ok(document) => Candidate::Loaded(document),
-        Err(error) => Candidate::Failed(error.to_string(), error.error_kind()),
+        ReadOutcome::Bytes(bytes) => document::load_bytes(&bytes).map(Some),
     }
+}
+
+/// A file that could not be loaded and was moved (or copied) aside.
+struct Quarantined {
+    /// `<file>: <reason>; kept as <new name>`.
+    detail: String,
+    kind: ErrorKind,
+    kept_as: PathBuf,
+}
+
+fn display_name(path: &Path) -> String {
+    path.file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_default()
+}
+
+/// Moves `file` aside. Fails when it could be neither moved nor copied,
+/// because continuing would risk overwriting it.
+fn quarantine(file: &Path, error: &LoadError, stamp: &str) -> Result<Quarantined, StoreError> {
+    let kind = error.error_kind();
+    match fsio::quarantine(file, stamp) {
+        Ok(kept_as) => Ok(Quarantined {
+            detail: format!(
+                "{}: {error}; kept as {}",
+                display_name(file),
+                display_name(&kept_as)
+            ),
+            kind,
+            kept_as,
+        }),
+        Err(io) => Err(StoreError::new(
+            kind,
+            None,
+            format!(
+                "The profile store file {} could not be loaded ({error}) and could not be moved aside ({io}); refusing to continue so it is not overwritten.",
+                file.display()
+            ),
+        )),
+    }
+}
+
+/// What opening found.
+struct Recovered {
+    document: Document,
+    /// Set when the backup was loaded in place of the primary file.
+    note: Option<&'static str>,
+    quarantined: Vec<Quarantined>,
+}
+
+/// Loads `primary`, else `backup`, quarantining each that exists but cannot
+/// be loaded; with neither, the document is empty.
+fn recover(primary: &Path, backup: &Path, stamp: &str) -> Result<Recovered, StoreError> {
+    let mut quarantined = Vec::new();
+    let note = match load_file(primary) {
+        Ok(Some(document)) => {
+            return Ok(Recovered {
+                document,
+                note: None,
+                quarantined,
+            });
+        }
+        Ok(None) => "The profile store was missing; loaded the backup copy.",
+        Err(error) => {
+            quarantined.push(quarantine(primary, &error, stamp)?);
+            "Loaded the backup copy of the profile store."
+        }
+    };
+    let (document, note) = match load_file(backup) {
+        Ok(Some(document)) => (document, Some(note)),
+        Ok(None) => (Document::default(), None),
+        Err(error) => {
+            quarantined.push(quarantine(backup, &error, stamp)?);
+            (Document::default(), None)
+        }
+    };
+    Ok(Recovered {
+        document,
+        note,
+        quarantined,
+    })
+}
+
+/// The warning for the files moved aside, if any.
+fn warning(document: &Document, quarantined: Vec<Quarantined>) -> Option<StoreWarning> {
+    if quarantined.is_empty() {
+        return None;
+    }
+    let kind = if quarantined
+        .iter()
+        .any(|file| file.kind == ErrorKind::StoreSchemaUnsupported)
+    {
+        ErrorKind::StoreSchemaUnsupported
+    } else {
+        ErrorKind::StoreCorrupt
+    };
+    let outcome = if *document == Document::default() {
+        "Started with an empty profile store."
+    } else {
+        "Loaded the backup copy instead."
+    };
+    let details: Vec<&str> = quarantined
+        .iter()
+        .map(|file| file.detail.as_str())
+        .collect();
+    let message = format!(
+        "The saved profiles could not be loaded ({}). {outcome} The unreadable data was preserved next to the store.",
+        details.join("; ")
+    );
+    Some(StoreWarning {
+        kind,
+        message,
+        preserved: quarantined.into_iter().map(|file| file.kept_as).collect(),
+    })
 }
 
 impl ProfileStore {
@@ -66,128 +166,22 @@ impl ProfileStore {
         let path = directory.into().join(Self::FILE_NAME);
         let backup = fsio::with_suffix(&path, ".bak");
         let stamp = quarantine_stamp(options.clock.now());
-        let mut problems: Vec<(String, ErrorKind)> = Vec::new();
-        let mut preserved: Vec<PathBuf> = Vec::new();
-        let mut events: Vec<(Severity, String)> = Vec::new();
-
-        let mut preserve = |file: &Path,
-                            reason: String,
-                            kind: ErrorKind,
-                            problems: &mut Vec<(String, ErrorKind)>|
-         -> Result<(), StoreError> {
-            match fsio::quarantine(file, &stamp) {
-                Ok(target) => {
-                    let label = file
-                        .file_name()
-                        .map(|n| n.to_string_lossy().into_owned())
-                        .unwrap_or_default();
-                    let kept = target
-                        .file_name()
-                        .map(|n| n.to_string_lossy().into_owned())
-                        .unwrap_or_default();
-                    problems.push((format!("{label}: {reason}; kept as {kept}"), kind));
-                    preserved.push(target);
-                    Ok(())
-                }
-                Err(error) => Err(StoreError::new(
-                    kind,
-                    None,
-                    format!(
-                        "The profile store file {} could not be loaded ({reason}) and could not be moved aside ({error}); refusing to continue so it is not overwritten.",
-                        file.display()
-                    ),
-                )),
-            }
-        };
-
-        let result = (|| -> Result<Document, StoreError> {
-            match load_candidate(&path) {
-                Candidate::Loaded(document) => Ok(document),
-                Candidate::Missing => match load_candidate(&backup) {
-                    Candidate::Loaded(document) => {
-                        events.push((
-                            Severity::Warning,
-                            "The profile store was missing; loaded the backup copy.".to_owned(),
-                        ));
-                        Ok(document)
-                    }
-                    Candidate::Missing => Ok(Document::default()),
-                    Candidate::Failed(reason, kind) => {
-                        preserve(&backup, reason, kind, &mut problems)?;
-                        Ok(Document::default())
-                    }
-                },
-                Candidate::Failed(reason, kind) => {
-                    preserve(&path, reason, kind, &mut problems)?;
-                    match load_candidate(&backup) {
-                        Candidate::Loaded(document) => {
-                            events.push((
-                                Severity::Warning,
-                                "Loaded the backup copy of the profile store.".to_owned(),
-                            ));
-                            Ok(document)
-                        }
-                        Candidate::Missing => Ok(Document::default()),
-                        Candidate::Failed(reason, kind) => {
-                            preserve(&backup, reason, kind, &mut problems)?;
-                            Ok(Document::default())
-                        }
-                    }
-                }
-            }
-        })();
-
-        let document = match result {
-            Ok(document) => document,
-            Err(error) => {
-                options
-                    .diagnostics
-                    .record(Severity::Error, DIAGNOSTIC_AREA, error.message.clone());
-                return Err(error);
-            }
-        };
-
-        let warning = if problems.is_empty() {
-            None
-        } else {
-            let kind = if problems
-                .iter()
-                .any(|(_, k)| *k == ErrorKind::StoreSchemaUnsupported)
-            {
-                ErrorKind::StoreSchemaUnsupported
-            } else {
-                ErrorKind::StoreCorrupt
-            };
-            let outcome = if document == Document::default() {
-                "Started with an empty profile store."
-            } else {
-                "Loaded the backup copy instead."
-            };
-            let details: Vec<&str> = problems.iter().map(|(text, _)| text.as_str()).collect();
-            Some(StoreWarning {
-                kind,
-                message: format!(
-                    "The saved profiles could not be loaded ({}). {outcome} The unreadable data was preserved next to the store.",
-                    details.join("; ")
-                ),
-                preserved,
-            })
-        };
-        for (severity, message) in events {
-            options
-                .diagnostics
-                .record(severity, DIAGNOSTIC_AREA, message);
+        let diagnostics = &options.diagnostics;
+        let recovered = recover(&path, &backup, &stamp).inspect_err(|error| {
+            diagnostics.record(Severity::Error, DIAGNOSTIC_AREA, error.message.clone());
+        })?;
+        if let Some(note) = recovered.note {
+            diagnostics.record(Severity::Warning, DIAGNOSTIC_AREA, note.to_owned());
         }
+        let warning = warning(&recovered.document, recovered.quarantined);
         if let Some(warning) = &warning {
-            options
-                .diagnostics
-                .record(Severity::Error, DIAGNOSTIC_AREA, warning.message.clone());
+            diagnostics.record(Severity::Error, DIAGNOSTIC_AREA, warning.message.clone());
         }
         Ok(Self {
             path,
             options,
             write_gate: Mutex::new(()),
-            state: RwLock::new(Arc::new(document)),
+            state: RwLock::new(Arc::new(recovered.document)),
             warning,
         })
     }
