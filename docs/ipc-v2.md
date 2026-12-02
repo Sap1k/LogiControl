@@ -336,8 +336,8 @@ unknown fields. A zero-length response to GetOverview or GetInputSnapshot means
 | 0x010D | GetDiagnostics | empty | `DiagnosticSnapshot` |
 | 0x010E | GetDiagnosticEvents | `DiagnosticPageRequest` | `DiagnosticEventPage` |
 | 0x010F | GetTelemetry | empty | `BrokerTelemetryStatus` |
-| 0x0110 | GetRuntimeSettings | empty | `RuntimeSettingsDto` |
-| 0x0111 | SetRuntimeSettings | `RuntimeSettingsDto` | empty |
+| 0x0110 | GetRuntimeSettings | empty | `RuntimeSettings` |
+| 0x0111 | SetRuntimeSettings | `RuntimeSettings` | empty |
 | 0x0112 | EmergencyStop | empty | empty |
 | 0x0113 | ResetEmergencyStop | `ResetEmergencyStopRequest` | empty |
 | 0x0114 | SetForceTest | `ForceTestRequest` | `ForceTestLease` |

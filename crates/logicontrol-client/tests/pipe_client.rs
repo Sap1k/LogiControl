@@ -239,7 +239,7 @@ fn canned_reply(opcode_value: u16) -> Vec<u8> {
             entries: vec![diagnostic_entry()],
         }),
         opcode::GET_TELEMETRY => to_vec(&telemetry()),
-        opcode::GET_RUNTIME_SETTINGS => to_vec(&RuntimeSettingsDto::from(runtime_settings())),
+        opcode::GET_RUNTIME_SETTINGS => to_vec(&runtime_settings()),
         opcode::SET_FORCE_TEST => to_vec(&ForceTestLease { lease_ms: 350 }),
         opcode::GET_BROKER_INFO => to_vec(&broker_info()),
         _ => Vec::new(),
@@ -415,7 +415,7 @@ fn every_method_sends_its_opcode_and_json_and_decodes_the_reply() {
         (
             "set_runtime_settings",
             opcode::SET_RUNTIME_SETTINGS,
-            Some(serde_json::to_value(RuntimeSettingsDto::from(runtime_settings())).unwrap()),
+            Some(serde_json::to_value(runtime_settings()).unwrap()),
             |c| c.set_runtime_settings(&runtime_settings()).unwrap(),
         ),
         ("emergency_stop", opcode::EMERGENCY_STOP, None, |c| {
@@ -508,12 +508,13 @@ fn round_trips_status_settings_telemetry_and_emergency_stop() {
                 opcode::GET_OVERVIEW => {
                     Action::ok(to_vec(&overview(state.commands, state.latched)))
                 }
-                opcode::GET_RUNTIME_SETTINGS => Action::ok(to_vec(&RuntimeSettingsDto::from(
-                    state.settings.unwrap_or(RuntimeSettings::DEFAULT),
-                ))),
+                opcode::GET_RUNTIME_SETTINGS => {
+                    Action::ok(to_vec(&state.settings.unwrap_or(RuntimeSettings::DEFAULT)))
+                }
                 opcode::SET_RUNTIME_SETTINGS => {
-                    let dto: RuntimeSettingsDto = serde_json::from_slice(&request.payload).unwrap();
-                    state.settings = Some(dto.into());
+                    let settings: RuntimeSettings =
+                        serde_json::from_slice(&request.payload).unwrap();
+                    state.settings = Some(settings);
                     Action::ok_empty()
                 }
                 opcode::GET_TELEMETRY => Action::ok(to_vec(&BrokerTelemetryStatus {

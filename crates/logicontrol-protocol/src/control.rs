@@ -560,50 +560,6 @@ pub struct ShutdownRequest {
     pub reason: String,
 }
 
-/// Raw runtime settings as used by the CLI (`0..=10_000` gains).
-#[derive(Copy, Clone, Eq, PartialEq, Hash, Debug, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct RuntimeSettingsDto {
-    pub range_degrees: i32,
-    pub master_gain: i32,
-    pub periodic_gain: i32,
-    pub spring_gain: i32,
-    pub damper_gain: i32,
-    pub friction_gain: i32,
-    pub boundary_force: i32,
-    pub idle_autocenter: i32,
-}
-
-impl From<RuntimeSettings> for RuntimeSettingsDto {
-    fn from(value: RuntimeSettings) -> Self {
-        Self {
-            range_degrees: value.range_degrees,
-            master_gain: value.master_gain,
-            periodic_gain: value.periodic_gain,
-            spring_gain: value.spring_gain,
-            damper_gain: value.damper_gain,
-            friction_gain: value.friction_gain,
-            boundary_force: value.boundary_force,
-            idle_autocenter: value.idle_autocenter,
-        }
-    }
-}
-
-impl From<RuntimeSettingsDto> for RuntimeSettings {
-    fn from(value: RuntimeSettingsDto) -> Self {
-        Self {
-            range_degrees: value.range_degrees,
-            master_gain: value.master_gain,
-            periodic_gain: value.periodic_gain,
-            spring_gain: value.spring_gain,
-            damper_gain: value.damper_gain,
-            friction_gain: value.friction_gain,
-            boundary_force: value.boundary_force,
-            idle_autocenter: value.idle_autocenter,
-        }
-    }
-}
-
 #[derive(Clone, Eq, PartialEq, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BrokerInfo {
@@ -701,6 +657,37 @@ mod tests {
             serde_json::from_value::<ForceTestRequest>(json).unwrap(),
             request
         );
+    }
+
+    #[test]
+    fn runtime_settings_wire_form() {
+        let json = serde_json::to_value(RuntimeSettings::DEFAULT).unwrap();
+        assert_eq!(
+            json,
+            serde_json::json!({
+                "rangeDegrees": 900,
+                "masterGain": 10000,
+                "periodicGain": 10000,
+                "springGain": 10000,
+                "damperGain": 10000,
+                "frictionGain": 10000,
+                "boundaryForce": 3000,
+                "idleAutocenter": 0
+            })
+        );
+        assert_eq!(
+            serde_json::to_string(&RuntimeSettings::DEFAULT).unwrap(),
+            r#"{"rangeDegrees":900,"masterGain":10000,"periodicGain":10000,"springGain":10000,"damperGain":10000,"frictionGain":10000,"boundaryForce":3000,"idleAutocenter":0}"#
+        );
+        let mut extended = json.clone();
+        extended["futureField"] = serde_json::json!(true);
+        assert_eq!(
+            serde_json::from_value::<RuntimeSettings>(extended).unwrap(),
+            RuntimeSettings::DEFAULT
+        );
+        let mut missing = json;
+        missing.as_object_mut().unwrap().remove("idleAutocenter");
+        assert!(serde_json::from_value::<RuntimeSettings>(missing).is_err());
     }
 
     #[test]

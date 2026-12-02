@@ -267,8 +267,14 @@ pub struct ProviderDeviceState {
     pub downloaded_effect_count: u32,
 }
 
-/// Live tuning applied by the broker. Gains use the DirectInput `0..=10_000` scale.
+/// Live tuning applied by the broker. Gains use the DirectInput `0..=10_000`
+/// scale, the range is in degrees lock to lock.
+///
+/// In JSON (the control plane's runtime-settings requests) the field names are
+/// camelCase, every field is required and unknown fields are ignored.
 #[derive(Copy, Clone, Eq, PartialEq, Hash, Debug)]
+#[cfg_attr(feature = "control", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "control", serde(rename_all = "camelCase"))]
 pub struct RuntimeSettings {
     pub range_degrees: i32,
     pub master_gain: i32,

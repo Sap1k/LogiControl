@@ -25,9 +25,8 @@ use logicontrol_ipc::{HelloAccept, ServerConnection, ServerSession};
 use logicontrol_protocol::control::{
     BrokerInfo, BrokerTelemetryStatus, DeleteProfileRequest, DiagnosticPageRequest,
     DiagnosticSnapshot, ForceTestLease, ForceTestRequest, ImportRequest, InputSnapshotRequest,
-    OverviewRequest, ResetEmergencyStopRequest, RuntimeSettingsDto, SelectWheelRequest,
-    SetWheelDefaultRequest, ShutdownRequest, UpsertProfileRequest, ValidationIssue,
-    WheelConfigurationRequest,
+    OverviewRequest, ResetEmergencyStopRequest, SelectWheelRequest, SetWheelDefaultRequest,
+    ShutdownRequest, UpsertProfileRequest, ValidationIssue, WheelConfigurationRequest,
 };
 use logicontrol_protocol::ipc::limits::FORCE_TEST_LEASE_MS;
 use logicontrol_protocol::ipc::{ErrorKind, PROTOCOL_MAJOR, PROTOCOL_MINOR, ResultCode, opcode};
@@ -280,15 +279,13 @@ fn remove_wheel(service: &Service, wheel: ConfigurationId) -> Result<(), Failure
     removed
 }
 
-fn runtime_settings(service: &Service) -> RuntimeSettingsDto {
+fn runtime_settings(service: &Service) -> RuntimeSettings {
     service
         .call(|c, _| c.runtime_settings())
         .unwrap_or_else(|_| service.runtime.view().settings)
-        .into()
 }
 
-fn set_runtime_settings(service: &Service, dto: RuntimeSettingsDto) -> Result<(), Failure> {
-    let settings = RuntimeSettings::from(dto);
+fn set_runtime_settings(service: &Service, settings: RuntimeSettings) -> Result<(), Failure> {
     if validate_runtime_settings(&settings).is_err() {
         let field = if !(40..=900).contains(&settings.range_degrees) {
             "rangeDegrees"
@@ -732,7 +729,7 @@ fn dispatch(service: &Service, control: SessionId, op: u16, payload: &[u8]) -> R
             json(&runtime_settings(service))
         }
         opcode::SET_RUNTIME_SETTINGS => {
-            let request: RuntimeSettingsDto = parse!(decode(payload));
+            let request: RuntimeSettings = parse!(decode(payload));
             empty(set_runtime_settings(service, request))
         }
         opcode::EMERGENCY_STOP => {

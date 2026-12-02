@@ -9,9 +9,9 @@ use logicontrol_protocol::control::{
     BrokerInfo, BrokerTelemetryStatus, DeleteProfileRequest, DiagnosticEventPage,
     DiagnosticPageRequest, DiagnosticSnapshot, ForceTestLease, ForceTestRequest, GameProfileInfo,
     ImportRequest, ImportSummary, InputSnapshot, InputSnapshotRequest, Overview, OverviewRequest,
-    RecentApplicationInfo, ResetEmergencyStopRequest, RuntimeSettingsDto, SelectWheelRequest,
-    SetWheelDefaultRequest, ShutdownRequest, UpsertProfileRequest, ValidationReport,
-    WheelConfigurationRequest, WheelProfileSet,
+    RecentApplicationInfo, ResetEmergencyStopRequest, SelectWheelRequest, SetWheelDefaultRequest,
+    ShutdownRequest, UpsertProfileRequest, ValidationReport, WheelConfigurationRequest,
+    WheelProfileSet,
 };
 use logicontrol_protocol::ipc::error_body::ErrorBody;
 use logicontrol_protocol::ipc::hello::{BUILD_ID_LEN, HelloRequest, HelloResponse, pack_version};
@@ -432,12 +432,11 @@ impl ControlApi for PipeControlClient {
     }
 
     fn runtime_settings(&mut self) -> ClientResult<RuntimeSettings> {
-        self.call_json::<RuntimeSettingsDto>(opcode::GET_RUNTIME_SETTINGS, &[])
-            .map(RuntimeSettings::from)
+        self.call_json(opcode::GET_RUNTIME_SETTINGS, &[])
     }
 
     fn set_runtime_settings(&mut self, settings: &RuntimeSettings) -> ClientResult<()> {
-        let payload = to_json(&RuntimeSettingsDto::from(*settings))?;
+        let payload = to_json(settings)?;
         self.call_empty(opcode::SET_RUNTIME_SETTINGS, &payload)
     }
 

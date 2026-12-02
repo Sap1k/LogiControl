@@ -8,7 +8,7 @@
 use logicontrol_common::Severity;
 use logicontrol_protocol::control::{
     BrokerInfo, BrokerTelemetryStatus, DiagnosticEntry, DiagnosticEventPage, Overview,
-    RuntimeSettingsDto, WheelControlInfo, WheelProfileSet, WheelTuningSettings,
+    WheelControlInfo, WheelProfileSet, WheelTuningSettings,
 };
 use logicontrol_protocol::{DeviceLifecycleState, RuntimeSettings, WheelIdentityStatus};
 use serde::Serialize;
@@ -350,7 +350,7 @@ pub fn settings_text(settings: &RuntimeSettings) -> String {
 }
 
 pub fn settings_json(settings: &RuntimeSettings) -> String {
-    json(&RuntimeSettingsDto::from(*settings))
+    json(settings)
 }
 
 /// `telemetry`.
