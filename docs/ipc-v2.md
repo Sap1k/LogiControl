@@ -1,7 +1,9 @@
 # LogiControl IPC v2
 
-Status: normative for the Rust implementation. Automated-test-only; no part of
-this protocol has been exercised against a physical wheel yet.
+Status: normative for the Rust implementation. Automated-test-only: the Rust
+stack has run end to end on a physical wheel once, informally (2026-11-29),
+but no recorded validation run covers this protocol (see the
+[hardware matrix](hardware-matrix.md)).
 
 IPC v2 replaces the v1.3 protocol (`LCFF`, pipe `LogiControl.Broker.v1`). It is
 a clean break: v1 and v2 components cannot talk to each other, and a v1
@@ -9,8 +11,15 @@ provider DLL left running inside a game simply finds no pipe and reports
 `DIERR_INPUTLOST`.
 
 The numeric contract (opcodes, result codes, error kinds, limits) lives in
-`crates/logicontrol-protocol/src/ipc.rs`. Control-plane record shapes live in
-`crates/logicontrol-protocol/src/control.rs`. This document describes framing,
+`crates/logicontrol-protocol/src/ipc.rs`; its submodules in `src/ipc/` encode
+the header (`frame.rs`), Hello (`hello.rs`), the provider payloads
+(`provider.rs`) and the error body (`error_body.rs`). Control-plane record
+shapes live in `crates/logicontrol-protocol/src/control.rs` (with
+`LifecycleReason` in `lifecycle.rs` and `RuntimeSettings` and the shared enums
+in `model.rs`). `control.rs` also defines every control operation once, as a
+typed request (`ControlRequest`, one type per opcode, and `AnyControlRequest`),
+which fixes its opcode, request body and reply; the broker and the client both
+encode and decode through those types. This document describes framing,
 handshake, security and message semantics.
 
 ## Roles and pipes
@@ -316,7 +325,10 @@ sides of the pipe.
 Request and response payloads are UTF-8 JSON documents (camelCase names;
 shapes in `control.rs`). "empty" means a zero-length payload. Readers ignore
 unknown fields. A zero-length response to GetOverview or GetInputSnapshot means
-"not modified".
+"not modified". A payload on a request listed as empty, or JSON that does not
+decode into the request's record, is `InvalidArgument` / `MalformedRequest` and
+counts as a protocol error (EmergencyStop is the exception: it ignores any
+payload unread, so a stop never waits on a parse).
 
 | Opcode | Name | Request | Response |
 |---|---|---|---|
@@ -338,8 +350,8 @@ unknown fields. A zero-length response to GetOverview or GetInputSnapshot means
 | 0x010F | GetTelemetry | empty | `BrokerTelemetryStatus` |
 | 0x0110 | GetRuntimeSettings | empty | `RuntimeSettings` |
 | 0x0111 | SetRuntimeSettings | `RuntimeSettings` | empty |
-| 0x0112 | EmergencyStop | empty | empty |
-| 0x0113 | ResetEmergencyStop | `ResetEmergencyStopRequest` | empty |
+| 0x0112 | EmergencyStop | empty (any payload ignored) | empty |
+| 0x0113 | ResetEmergencyStop | `ResetEmergencyStopRequest` or empty (`confirm: false`) | empty |
 | 0x0114 | SetForceTest | `ForceTestRequest` | `ForceTestLease` |
 | 0x0115 | Shutdown | `ShutdownRequest` or empty | empty |
 | 0x0116 | GetBrokerInfo | empty | `BrokerInfo` |
@@ -389,6 +401,14 @@ Semantics:
   `InputMonitorBusy`. Ownership ends on StopInputMonitor, Goodbye or
   disconnect.
 - **GetDiagnosticEvents**: `offset` 0 is the newest event; `count` 1..=256.
+- **GetRuntimeSettings / SetRuntimeSettings** read and set the live tuning,
+  `RuntimeSettings` (`logicontrol_protocol::model`): `rangeDegrees`,
+  `masterGain`, `periodicGain`, `springGain`, `damperGain`, `frictionGain`,
+  `boundaryForce` and `idleAutocenter`, every field required. Gains and forces
+  are `0..=10000`; the range is `40..=900` degrees. A value outside those bounds
+  is `InvalidArgument` (`field` `rangeDegrees` when the range is the offender);
+  a range the selected wheel does not support is `InvalidArgument` /
+  `RangeUnsupported`. Accepted settings take effect at once.
 - **EmergencyStop** latches: output is forced to zero, every provider effect is
   stopped, and provider Hello and StartEffect are refused until
   **ResetEmergencyStop** with `confirm: true` (`ConfirmationRequired`
