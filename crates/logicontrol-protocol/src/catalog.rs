@@ -174,14 +174,9 @@ impl SteeringRange {
         discrete_degrees: &DRIVING_FORCE_PRO_DEGREES,
     };
 
-    /// Whether only the listed discrete ranges are supported.
-    pub const fn is_discrete(&self) -> bool {
-        !self.discrete_degrees.is_empty()
-    }
-
     /// Whether `degrees` can be set on this wheel.
     pub const fn supports(&self, degrees: i32) -> bool {
-        if self.is_discrete() {
+        if !self.discrete_degrees.is_empty() {
             let mut index = 0;
             while index < self.discrete_degrees.len() {
                 if self.discrete_degrees[index] == degrees {
@@ -332,15 +327,20 @@ impl WheelDefinition {
     ///
     /// Relies on the "exactly one preferred presentation" invariant; for a
     /// definition that violates it this returns the first presentation.
-    pub fn preferred_presentation(&self) -> &'static WheelPresentation {
-        self.presentations
-            .iter()
-            .find(|presentation| presentation.is_preferred)
-            .unwrap_or(&self.presentations[0])
+    pub const fn preferred_presentation(&self) -> &'static WheelPresentation {
+        let presentations = self.presentations;
+        let mut index = 0;
+        while index < presentations.len() {
+            if presentations[index].is_preferred {
+                return &presentations[index];
+            }
+            index += 1;
+        }
+        &presentations[0]
     }
 
     /// Product ID of the preferred presentation.
-    pub fn preferred_product_id(&self) -> u16 {
+    pub const fn preferred_product_id(&self) -> u16 {
         self.preferred_presentation().product_id
     }
 

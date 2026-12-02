@@ -9,24 +9,81 @@
 //! IDs; the setup tool writes the registry values. Nothing here touches the
 //! registry.
 
+use crate::catalog::CATALOG;
 use crate::model::ForceEffectKind;
 use uuid::Uuid;
+
+/// Length of a GUID in registry form, `{XXXXXXXX-XXXX-XXXX-XXXX-XXXXXXXXXXXX}`.
+const GUID_TEXT_LEN: usize = 38;
+
+/// `uuid` in registry form: braced, hyphenated, upper-case hex.
+const fn registry_form(uuid: Uuid) -> [u8; GUID_TEXT_LEN] {
+    const DIGITS: &[u8; 16] = b"0123456789ABCDEF";
+    let bytes = uuid.as_bytes();
+    let mut out = [0u8; GUID_TEXT_LEN];
+    out[0] = b'{';
+    let mut at = 1;
+    let mut index = 0;
+    while index < bytes.len() {
+        if matches!(index, 4 | 6 | 8 | 10) {
+            out[at] = b'-';
+            at += 1;
+        }
+        out[at] = DIGITS[(bytes[index] >> 4) as usize];
+        out[at + 1] = DIGITS[(bytes[index] & 0x0F) as usize];
+        at += 2;
+        index += 1;
+    }
+    out[at] = b'}';
+    out
+}
+
+/// `prefix` followed by `suffix`; fails to compile unless `N` is their total length.
+const fn concat<const N: usize>(prefix: &str, suffix: &str) -> [u8; N] {
+    let (prefix, suffix) = (prefix.as_bytes(), suffix.as_bytes());
+    assert!(prefix.len() + suffix.len() == N);
+    let mut out = [0u8; N];
+    let mut index = 0;
+    while index < N {
+        out[index] = if index < prefix.len() {
+            prefix[index]
+        } else {
+            suffix[index - prefix.len()]
+        };
+        index += 1;
+    }
+    out
+}
+
+/// Text built by the const functions above; it is ASCII by construction, so
+/// the conversion is checked at compile time.
+const fn as_str(bytes: &'static [u8]) -> &'static str {
+    match core::str::from_utf8(bytes) {
+        Ok(text) => text,
+        Err(_) => panic!("registry text must be UTF-8"),
+    }
+}
 
 /// COM class ID of the LogiControl DirectInput effect driver.
 pub const PROVIDER_CLSID: Uuid = Uuid::from_u128(0x32FC17A4_0050_419A_BB41_59B228B5CFF4);
 /// [`PROVIDER_CLSID`] in registry form (braced, upper case).
-pub const PROVIDER_CLSID_STRING: &str = "{32FC17A4-0050-419A-BB41-59B228B5CFF4}";
+pub const PROVIDER_CLSID_STRING: &str = as_str(&PROVIDER_CLSID_TEXT);
+const PROVIDER_CLSID_TEXT: [u8; GUID_TEXT_LEN] = registry_form(PROVIDER_CLSID);
 /// Default value of the COM class key.
 pub const COM_CLASS_NAME: &str = "LogiControl DirectInput FFB Provider";
 /// `InprocServer32\ThreadingModel` (`REG_SZ`).
 pub const COM_THREADING_MODEL: &str = "Both";
 
 /// `HKLM\SOFTWARE\Classes\CLSID\{clsid}` (64-bit DLL); relative to `HKLM`.
-pub const COM_CLASS_KEY_64: &str =
-    "SOFTWARE\\Classes\\CLSID\\{32FC17A4-0050-419A-BB41-59B228B5CFF4}";
+pub const COM_CLASS_KEY_64: &str = as_str(&COM_CLASS_KEY_64_TEXT);
+const COM_CLASS_ROOT_64: &str = "SOFTWARE\\Classes\\CLSID\\";
+const COM_CLASS_KEY_64_TEXT: [u8; COM_CLASS_ROOT_64.len() + GUID_TEXT_LEN] =
+    concat(COM_CLASS_ROOT_64, PROVIDER_CLSID_STRING);
 /// `HKLM\SOFTWARE\Classes\WOW6432Node\CLSID\{clsid}` (32-bit DLL); relative to `HKLM`.
-pub const COM_CLASS_KEY_32: &str =
-    "SOFTWARE\\Classes\\WOW6432Node\\CLSID\\{32FC17A4-0050-419A-BB41-59B228B5CFF4}";
+pub const COM_CLASS_KEY_32: &str = as_str(&COM_CLASS_KEY_32_TEXT);
+const COM_CLASS_ROOT_32: &str = "SOFTWARE\\Classes\\WOW6432Node\\CLSID\\";
+const COM_CLASS_KEY_32_TEXT: [u8; COM_CLASS_ROOT_32.len() + GUID_TEXT_LEN] =
+    concat(COM_CLASS_ROOT_32, PROVIDER_CLSID_STRING);
 
 /// Joystick OEM key, below which each product has `VID_046D&PID_xxxx`. The
 /// installer writes it under both `HKLM` and `HKCU`.
@@ -34,8 +91,18 @@ pub const OEM_BASE_KEY: &str =
     "SYSTEM\\CurrentControlSet\\Control\\MediaProperties\\PrivateProperties\\Joystick\\OEM";
 
 /// Native-mode product IDs the provider is registered for, in installer order:
-/// Driving Force GT, G27, G25, Driving Force Pro.
-pub const SUPPORTED_PRODUCT_IDS: [u16; 4] = [0xC29A, 0xC29B, 0xC299, 0xC298];
+/// Driving Force GT, G27, G25, Driving Force Pro. These are the preferred
+/// presentations of the wheel catalog, in catalog order.
+pub const SUPPORTED_PRODUCT_IDS: [u16; 4] = {
+    let mut ids = [0; 4];
+    assert!(CATALOG.len() == ids.len());
+    let mut index = 0;
+    while index < ids.len() {
+        ids[index] = CATALOG[index].preferred_product_id();
+        index += 1;
+    }
+    ids
+};
 
 /// `VID_046D&PID_C29A`-style OEM subkey name for `product_id` (upper-case hex).
 pub fn oem_key_name(product_id: u16) -> String {
@@ -121,142 +188,131 @@ const DIEFT_PERIODIC: u32 = 0x0000_8603;
 const DIEFT_CONDITION: u32 = 0x0000_D804;
 const DIEFT_CUSTOM: u32 = 0x0000_8605;
 
-const fn effect(
-    effect_id: u32,
-    guid_low: u8,
-    guid_string: &'static str,
-    name: &'static str,
-    kind: ForceEffectKind,
-    effect_type: u32,
-    params: u32,
-) -> EffectRegistration {
-    // Every DirectInput effect GUID is 13541C2x-8E33-11D0-9AD0-00A0C9A06E35.
-    let guid = Uuid::from_u128(
-        ((0x1354_1C20_u128 + guid_low as u128) << 96) | 0x8E33_11D0_9AD0_00A0_C9A0_6E35_u128,
-    );
-    EffectRegistration {
-        effect_id,
-        guid,
-        guid_string,
-        name,
-        kind,
-        effect_type,
-        static_params: params,
-        dynamic_params: params,
-        coords: EFFECT_COORDS,
-    }
+/// Every DirectInput effect GUID is `13541C2x-8E33-11D0-9AD0-00A0C9A06E35`.
+const fn directinput_effect_guid(low_nibble: u8) -> Uuid {
+    Uuid::from_u128(
+        ((0x1354_1C20_u128 + low_nibble as u128) << 96) | 0x8E33_11D0_9AD0_00A0_C9A0_6E35_u128,
+    )
+}
+
+/// One [`EffectRegistration`]; the GUID and its registry form are derived
+/// from `guid_low`, the last digit of the GUID's first group.
+macro_rules! effect {
+    ($effect_id:expr, $guid_low:expr, $name:expr, $kind:expr, $effect_type:expr, $params:expr) => {{
+        const GUID: Uuid = directinput_effect_guid($guid_low);
+        const GUID_TEXT: [u8; GUID_TEXT_LEN] = registry_form(GUID);
+        EffectRegistration {
+            effect_id: $effect_id,
+            guid: GUID,
+            guid_string: as_str(&GUID_TEXT),
+            name: $name,
+            kind: $kind,
+            effect_type: $effect_type,
+            static_params: $params,
+            dynamic_params: $params,
+            coords: EFFECT_COORDS,
+        }
+    }};
 }
 
 /// Every effect the provider registers, in installer order. Effect IDs
 /// `0..=10` and `0x100`; any other ID is `DIERR_UNSUPPORTED`.
 pub static EFFECT_REGISTRATIONS: [EffectRegistration; 12] = [
-    effect(
+    effect!(
         0,
         0x0,
-        "{13541C20-8E33-11D0-9AD0-00A0C9A06E35}",
         "Constant",
         ForceEffectKind::Constant,
         DIEFT_CONSTANT,
-        SOFTWARE_EFFECT_PARAMS,
+        SOFTWARE_EFFECT_PARAMS
     ),
-    effect(
+    effect!(
         1,
         0x1,
-        "{13541C21-8E33-11D0-9AD0-00A0C9A06E35}",
         "Ramp Force",
         ForceEffectKind::Ramp,
         DIEFT_RAMP,
-        SOFTWARE_EFFECT_PARAMS,
+        SOFTWARE_EFFECT_PARAMS
     ),
-    effect(
+    effect!(
         2,
         0x2,
-        "{13541C22-8E33-11D0-9AD0-00A0C9A06E35}",
         "Square Wave",
         ForceEffectKind::Square,
         DIEFT_PERIODIC,
-        SOFTWARE_EFFECT_PARAMS,
+        SOFTWARE_EFFECT_PARAMS
     ),
-    effect(
+    effect!(
         3,
         0x3,
-        "{13541C23-8E33-11D0-9AD0-00A0C9A06E35}",
         "Sine Wave",
         ForceEffectKind::Sine,
         DIEFT_PERIODIC,
-        SOFTWARE_EFFECT_PARAMS,
+        SOFTWARE_EFFECT_PARAMS
     ),
-    effect(
+    effect!(
         4,
         0x4,
-        "{13541C24-8E33-11D0-9AD0-00A0C9A06E35}",
         "Triangle Wave",
         ForceEffectKind::Triangle,
         DIEFT_PERIODIC,
-        SOFTWARE_EFFECT_PARAMS,
+        SOFTWARE_EFFECT_PARAMS
     ),
-    effect(
+    effect!(
         5,
         0x5,
-        "{13541C25-8E33-11D0-9AD0-00A0C9A06E35}",
         "Sawtooth Up",
         ForceEffectKind::SawtoothUp,
         DIEFT_PERIODIC,
-        SOFTWARE_EFFECT_PARAMS,
+        SOFTWARE_EFFECT_PARAMS
     ),
-    effect(
+    effect!(
         6,
         0x6,
-        "{13541C26-8E33-11D0-9AD0-00A0C9A06E35}",
         "Sawtooth Down",
         ForceEffectKind::SawtoothDown,
         DIEFT_PERIODIC,
-        SOFTWARE_EFFECT_PARAMS,
+        SOFTWARE_EFFECT_PARAMS
     ),
-    effect(
+    effect!(
         7,
         0x7,
-        "{13541C27-8E33-11D0-9AD0-00A0C9A06E35}",
         "Spring",
         ForceEffectKind::Spring,
         DIEFT_CONDITION,
-        CONDITION_EFFECT_PARAMS,
+        CONDITION_EFFECT_PARAMS
     ),
-    effect(
+    effect!(
         8,
         0x8,
-        "{13541C28-8E33-11D0-9AD0-00A0C9A06E35}",
         "Damper",
         ForceEffectKind::Damper,
         DIEFT_CONDITION,
-        CONDITION_EFFECT_PARAMS,
+        CONDITION_EFFECT_PARAMS
     ),
-    effect(
+    effect!(
         9,
         0x9,
-        "{13541C29-8E33-11D0-9AD0-00A0C9A06E35}",
         "Inertia",
         ForceEffectKind::Inertia,
         DIEFT_CONDITION,
-        CONDITION_EFFECT_PARAMS,
+        CONDITION_EFFECT_PARAMS
     ),
-    effect(
+    effect!(
         10,
         0xA,
-        "{13541C2A-8E33-11D0-9AD0-00A0C9A06E35}",
         "Friction",
         ForceEffectKind::Friction,
         DIEFT_CONDITION,
-        CONDITION_EFFECT_PARAMS,
+        CONDITION_EFFECT_PARAMS
     ),
-    effect(
+    effect!(
         0x100,
         0xB,
-        "{13541C2B-8E33-11D0-9AD0-00A0C9A06E35}",
         "Custom Force",
         ForceEffectKind::Custom,
         DIEFT_CUSTOM,
-        CUSTOM_EFFECT_PARAMS,
+        CUSTOM_EFFECT_PARAMS
     ),
 ];
 
