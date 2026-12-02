@@ -192,8 +192,8 @@ impl IDirectInputEffectDriver_Impl for Driver_Impl {
     }
 
     fn GetForceFeedbackState(&self, external_id: u32, state: *mut DIDEVICESTATE) -> Result<()> {
-        // SAFETY: the caller passes null or a sized DIDEVICESTATE.
         guard::result(|| {
+            // SAFETY: the caller passes null or a sized DIDEVICESTATE.
             from_result(unsafe { self.core.get_force_feedback_state(external_id, state) })
         })
     }
@@ -239,8 +239,8 @@ impl IDirectInputEffectDriver_Impl for Driver_Impl {
     }
 
     fn GetEffectStatus(&self, external_id: u32, handle: u32, status: *mut u32) -> Result<()> {
-        // SAFETY: the caller passes null or a writable DWORD.
         guard::result(|| {
+            // SAFETY: the caller passes null or a writable DWORD.
             from_result(unsafe { self.core.get_effect_status(external_id, handle, status) })
         })
     }
