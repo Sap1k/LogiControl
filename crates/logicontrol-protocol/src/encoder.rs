@@ -57,15 +57,6 @@ impl FirmwareSlot {
         }
     }
 
-    /// Accepts any integer; `None` outside `0..=3` (the legacy encoders threw).
-    pub const fn from_i32(index: i32) -> Option<Self> {
-        if index >= 0 && index < Self::COUNT as i32 {
-            Some(Self(index as u8))
-        } else {
-            None
-        }
-    }
-
     /// Zero-based slot index, `0..=3`.
     pub const fn index(self) -> u8 {
         self.0
@@ -452,8 +443,6 @@ mod tests {
     #[test]
     fn slot_bounds_and_command_bytes() {
         assert_eq!(FirmwareSlot::new(4), None);
-        assert_eq!(FirmwareSlot::from_i32(-1), None);
-        assert_eq!(FirmwareSlot::from_i32(i32::MAX), None);
         let bytes: Vec<u8> = (0..4)
             .map(|i| {
                 FirmwareSlot::new(i)

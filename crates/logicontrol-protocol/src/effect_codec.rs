@@ -20,7 +20,7 @@ use crate::model::{
     EffectParameters, ForceEffectKind, Waveform,
 };
 use crate::validate::{MAXIMUM_CUSTOM_SAMPLES, ValidationError, validate_effect};
-use crate::wire::{i32_at, put_i32, put_u32, u32_at};
+use crate::wire::{WrongLength, expect_len, i32_at, put_i32, put_u32, u32_at};
 
 /// Length of the common block.
 pub const EFFECT_COMMON_LEN: usize = 28;
@@ -174,14 +174,9 @@ fn write_effect(definition: &EffectDefinition, out: &mut Vec<u8>) {
     }
 }
 
-fn expect_len(bytes: &[u8], expected: usize) -> Result<(), EffectDecodeError> {
-    if bytes.len() == expected {
-        Ok(())
-    } else {
-        Err(EffectDecodeError::WrongLength {
-            expected,
-            actual: bytes.len(),
-        })
+impl From<WrongLength> for EffectDecodeError {
+    fn from(WrongLength { expected, actual }: WrongLength) -> Self {
+        Self::WrongLength { expected, actual }
     }
 }
 

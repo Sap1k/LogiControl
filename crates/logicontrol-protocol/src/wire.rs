@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! Little-endian read helpers for fixed binary layouts (crate-private).
+//! Little-endian helpers for fixed binary layouts (crate-private).
 //!
 //! Every reader takes a slice whose length the caller has already checked;
 //! out-of-range offsets return zero instead of panicking so a missed check can
-//! never crash a process that hosts this crate.
+//! never crash a process that hosts this crate. [`set_at`] likewise writes
+//! nothing out of range. The `put_*` writers append to a growing payload.
 
 pub(crate) fn u16_at(bytes: &[u8], offset: usize) -> u16 {
     match bytes.get(offset..offset.saturating_add(2)) {
@@ -28,6 +29,34 @@ pub(crate) fn u64_at(bytes: &[u8], offset: usize) -> u64 {
     let low = u64::from(u32_at(bytes, offset));
     let high = u64::from(u32_at(bytes, offset.saturating_add(4)));
     low | (high << 32)
+}
+
+/// Writes `bytes` at `offset`; does nothing when they do not fit.
+pub(crate) fn set_at<const N: usize>(out: &mut [u8], offset: usize, bytes: [u8; N]) {
+    if let Some(target) = out.get_mut(offset..offset.saturating_add(N)) {
+        target.copy_from_slice(&bytes);
+    }
+}
+
+/// Exact length check shared by the binary decoders.
+#[derive(Copy, Clone, Eq, PartialEq, Hash, Debug)]
+pub(crate) struct WrongLength {
+    /// Required length in bytes.
+    pub expected: usize,
+    /// Received length in bytes.
+    pub actual: usize,
+}
+
+/// `Ok` when `bytes` is exactly `expected` bytes long.
+pub(crate) fn expect_len(bytes: &[u8], expected: usize) -> Result<(), WrongLength> {
+    if bytes.len() == expected {
+        Ok(())
+    } else {
+        Err(WrongLength {
+            expected,
+            actual: bytes.len(),
+        })
+    }
 }
 
 pub(crate) fn put_u16(out: &mut Vec<u8>, value: u16) {

@@ -13,8 +13,8 @@
 
 use super::ErrorKind;
 use super::limits::{MAX_ERROR_FIELD_BYTES, MAX_ERROR_MESSAGE_BYTES};
-use super::payload::{PayloadError, expect_len, expect_zero};
-use crate::wire::{put_u16, u16_at};
+use super::payload::{PayloadError, expect_zero};
+use crate::wire::{expect_len, put_u16, u16_at};
 
 /// Length of the fixed part of an error body.
 pub const ERROR_BODY_HEADER_LEN: usize = 8;
@@ -36,14 +36,7 @@ pub struct ErrorBody {
 /// The longest prefix of `text` that is at most `max` bytes and ends on a
 /// UTF-8 character boundary.
 pub fn truncate_utf8(text: &str, max: usize) -> &str {
-    if text.len() <= max {
-        return text;
-    }
-    let mut end = max;
-    while !text.is_char_boundary(end) {
-        end -= 1;
-    }
-    &text[..end]
+    &text[..text.floor_char_boundary(max)]
 }
 
 impl ErrorBody {

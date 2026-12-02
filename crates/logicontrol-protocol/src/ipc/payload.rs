@@ -4,6 +4,7 @@
 //! `docs/ipc-v2.md`: any of these is answered with `ProtocolError`).
 
 use crate::effect_codec::EffectDecodeError;
+use crate::wire::WrongLength;
 
 /// Why a binary payload does not decode exactly.
 #[derive(Copy, Clone, Eq, PartialEq, Hash, Debug, thiserror::Error)]
@@ -37,14 +38,9 @@ pub enum PayloadError {
     Effect(#[from] EffectDecodeError),
 }
 
-pub(crate) fn expect_len(bytes: &[u8], expected: usize) -> Result<(), PayloadError> {
-    if bytes.len() == expected {
-        Ok(())
-    } else {
-        Err(PayloadError::WrongLength {
-            expected,
-            actual: bytes.len(),
-        })
+impl From<WrongLength> for PayloadError {
+    fn from(WrongLength { expected, actual }: WrongLength) -> Self {
+        Self::WrongLength { expected, actual }
     }
 }
 

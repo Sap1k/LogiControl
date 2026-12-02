@@ -57,6 +57,11 @@ fn reports(protocol: &ClassicWheelProtocol, commands: &[LogitechCommand]) -> Vec
         .collect()
 }
 
+/// The fixture's slot (any integer; the legacy encoders threw outside `0..=3`).
+fn firmware_slot(value: &Value) -> Option<FirmwareSlot> {
+    u8::try_from(i32_of(value)).ok().and_then(FirmwareSlot::new)
+}
+
 fn operation(value: &Value) -> FirmwareSlotOperation {
     match enum_name(value) {
         "start" => FirmwareSlotOperation::Start,
@@ -243,10 +248,7 @@ fn evaluate(entry: &Value) -> Outcome {
         .and_then(Value::as_bool)
         .unwrap_or(true);
     let p = protocol(model_of(inputs), native_friction);
-    let slot = || {
-        FirmwareSlot::from_i32(i32_of(&inputs["slot"]))
-            .ok_or_else(|| "slot out of range".to_owned())
-    };
+    let slot = || firmware_slot(&inputs["slot"]).ok_or_else(|| "slot out of range".to_owned());
 
     // Raw spring/damper/friction writers. Their legacy arguments map onto
     // `ConditionParameters`: centre = offset, left = negative, right = positive.
@@ -402,7 +404,7 @@ fn constant_force_sign_deviation_still_applies() {
         if inputs.get("magnitude").is_none() || inputs.get("slot").is_none() {
             continue;
         }
-        let Some(slot) = FirmwareSlot::from_i32(i32_of(&inputs["slot"])) else {
+        let Some(slot) = firmware_slot(&inputs["slot"]) else {
             continue;
         };
         let p = protocol(model_of(inputs), true);

@@ -2,9 +2,9 @@
 
 //! Hello (`0x0001`) request and response payloads, 40 bytes each.
 
-use super::payload::{PayloadError, expect_len, expect_zero};
+use super::payload::{PayloadError, expect_zero};
 use super::{Arch, PROTOCOL_MAJOR, Role};
-use crate::wire::{put_u16, put_u32, put_u64, u16_at, u32_at, u64_at};
+use crate::wire::{expect_len, put_u16, put_u32, put_u64, u16_at, u32_at, u64_at};
 
 /// Length of both Hello payloads.
 pub const HELLO_LEN: usize = 40;

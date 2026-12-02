@@ -22,7 +22,7 @@
 use super::{
     FrameFlags, HEADER_LEN, MAGIC, PROTOCOL_MAJOR, PROTOCOL_MINOR, ResultCode, Role, opcode,
 };
-use crate::wire::{u16_at, u32_at, u64_at};
+use crate::wire::{i32_at, set_at, u16_at, u32_at, u64_at};
 
 /// A decoded frame header. Field meanings follow `docs/ipc-v2.md`; this type
 /// itself enforces nothing, the `check_*` functions do.
@@ -90,15 +90,15 @@ impl FrameHeader {
     /// Encodes the header. The magic is always `LCv2`.
     pub fn encode(&self) -> [u8; HEADER_LEN] {
         let mut out = [0u8; HEADER_LEN];
-        out[0..4].copy_from_slice(&MAGIC);
-        out[4..6].copy_from_slice(&self.major.to_le_bytes());
-        out[6..8].copy_from_slice(&self.minor.to_le_bytes());
-        out[8..10].copy_from_slice(&self.opcode.to_le_bytes());
-        out[10..12].copy_from_slice(&self.flags.to_le_bytes());
-        out[12..16].copy_from_slice(&self.payload_len.to_le_bytes());
-        out[16..24].copy_from_slice(&self.request_id.to_le_bytes());
-        out[24..28].copy_from_slice(&self.status.to_le_bytes());
-        out[28..32].copy_from_slice(&self.reserved.to_le_bytes());
+        set_at(&mut out, 0, MAGIC);
+        set_at(&mut out, 4, self.major.to_le_bytes());
+        set_at(&mut out, 6, self.minor.to_le_bytes());
+        set_at(&mut out, 8, self.opcode.to_le_bytes());
+        set_at(&mut out, 10, self.flags.to_le_bytes());
+        set_at(&mut out, 12, self.payload_len.to_le_bytes());
+        set_at(&mut out, 16, self.request_id.to_le_bytes());
+        set_at(&mut out, 24, self.status.to_le_bytes());
+        set_at(&mut out, 28, self.reserved.to_le_bytes());
         out
     }
 
@@ -107,20 +107,16 @@ impl FrameHeader {
         if bytes[0..4] != MAGIC {
             return Err(HeaderError::BadMagic);
         }
-        Ok(Self::decode_fields(bytes))
-    }
-
-    fn decode_fields(bytes: &[u8; HEADER_LEN]) -> Self {
-        Self {
+        Ok(Self {
             major: u16_at(bytes, 4),
             minor: u16_at(bytes, 6),
             opcode: u16_at(bytes, 8),
             flags: u16_at(bytes, 10),
             payload_len: u32_at(bytes, 12),
             request_id: u64_at(bytes, 16),
-            status: u32_at(bytes, 24) as i32,
+            status: i32_at(bytes, 24),
             reserved: u32_at(bytes, 28),
-        }
+        })
     }
 
     /// Whether the `RESPONSE` flag is set.
@@ -232,20 +228,11 @@ impl HeaderError {
                 | Self::ReservedNotZero { .. }
         )
     }
-
-    /// Whether the receiver may still read and discard the payload to stay in
-    /// sync. False when the payload length itself is not trustworthy.
-    pub const fn payload_is_readable(&self) -> bool {
-        !self.closes_connection()
-    }
 }
 
-/// Applies receiver rules 1 to 4 (except request-ID ordering) to a request
-/// header received on `role`'s pipe, in the documented order.
-pub fn check_request_header(
-    bytes: &[u8; HEADER_LEN],
-    role: Role,
-) -> Result<FrameHeader, HeaderError> {
+/// Rules 1 to 3, shared by requests and responses: the magic, the major
+/// version and `role`'s payload limit, in that order.
+fn check_framing(bytes: &[u8; HEADER_LEN], role: Role) -> Result<FrameHeader, HeaderError> {
     let header = FrameHeader::decode(bytes)?;
     if header.major != PROTOCOL_MAJOR {
         return Err(HeaderError::MajorMismatch {
@@ -259,6 +246,16 @@ pub fn check_request_header(
             max,
         });
     }
+    Ok(header)
+}
+
+/// Applies receiver rules 1 to 4 (except request-ID ordering) to a request
+/// header received on `role`'s pipe, in the documented order.
+pub fn check_request_header(
+    bytes: &[u8; HEADER_LEN],
+    role: Role,
+) -> Result<FrameHeader, HeaderError> {
+    let header = check_framing(bytes, role)?;
     if header.flags != 0 {
         return Err(HeaderError::RequestFlagsNotZero {
             flags: header.flags,
@@ -291,19 +288,7 @@ pub fn check_response_header(
     request_opcode: u16,
     request_id: u64,
 ) -> Result<(FrameHeader, ResultCode), HeaderError> {
-    let header = FrameHeader::decode(bytes)?;
-    if header.major != PROTOCOL_MAJOR {
-        return Err(HeaderError::MajorMismatch {
-            major: header.major,
-        });
-    }
-    let max = role.max_payload();
-    if header.payload_len > max {
-        return Err(HeaderError::PayloadTooLarge {
-            payload_len: header.payload_len,
-            max,
-        });
-    }
+    let header = check_framing(bytes, role)?;
     let status = ResultCode::try_from(header.status).map_err(|_| HeaderError::UnknownStatus {
         status: header.status,
     })?;

@@ -12,7 +12,7 @@
 
 use super::hello::{HelloRequest, HelloResponse};
 use super::limits::MAX_DEVICE_PATH_BYTES;
-use super::payload::{PayloadError, expect_len, expect_zero};
+use super::payload::{PayloadError, expect_zero};
 use super::{DeviceStateFlags, StartFlags, opcode};
 use crate::effect_codec::{decode_effect, encode_effect_into, encoded_len};
 use crate::model::{
@@ -20,7 +20,7 @@ use crate::model::{
     ProviderDeviceState,
 };
 use crate::validate::ValidationError;
-use crate::wire::{put_u16, put_u32, u16_at, u32_at};
+use crate::wire::{expect_len, put_u16, put_u32, u16_at, u32_at};
 
 /// Length of the `handle`, `mask`, `reserved` prefix of an effect request.
 pub const EFFECT_REQUEST_PREFIX_LEN: usize = 8;
