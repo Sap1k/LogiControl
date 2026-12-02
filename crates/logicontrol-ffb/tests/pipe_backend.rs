@@ -14,7 +14,7 @@ use common::{
     Action, BROKER_DEVICE_FLAGS, ConstantEffect, Driver, RecordedRequest, ScriptedServer,
     driver_from, effect_id, opcodes, start_broker,
 };
-use logicontrol_common::{ManualClock, Micros};
+use logicontrol_common::{ManualClock, Micros, MonotonicClock};
 use logicontrol_ffb::backend::{BackendFactory, ProviderBackend};
 use logicontrol_ffb::hresult::{
     DIERR_DEVICEFULL, DIERR_INPUTLOST, DIERR_INVALIDPARAM, DIERR_NOTDOWNLOADED,
@@ -22,13 +22,13 @@ use logicontrol_ffb::hresult::{
 };
 use logicontrol_ffb::marshal::default_definition;
 use logicontrol_ffb::pipe::{
-    BUILD_ID, CLIENT_VERSION, Endpoint, Incompatibility, LinkState, MonotonicClock, NEGATIVE_CACHE,
-    PipeBackend, PipeBackendConfig, PipeBackendFactory,
+    Endpoint, Incompatibility, LinkState, NEGATIVE_CACHE, PipeBackend, PipeBackendConfig,
+    PipeBackendFactory,
 };
 use logicontrol_ipc::InstanceName;
 use logicontrol_ipc::testing::unique_instance;
 use logicontrol_protocol::ipc::frame::FrameHeader;
-use logicontrol_protocol::ipc::hello::HelloRequest;
+use logicontrol_protocol::ipc::hello::{HELLO_BUILD_ID, HelloRequest, VERSION};
 use logicontrol_protocol::ipc::provider::{EffectRequest, ProviderRequest};
 use logicontrol_protocol::ipc::{Arch, ErrorKind, ResultCode, Role, StartFlags, opcode};
 use logicontrol_protocol::model::{
@@ -152,8 +152,8 @@ fn creation_is_lazy_and_the_first_call_sends_hello_then_bind() {
     };
     assert_eq!(hello.arch(), Some(expected_arch));
     assert_eq!(hello.capabilities, 0);
-    assert_eq!(hello.client_version, CLIENT_VERSION);
-    assert_eq!(hello.build_id, BUILD_ID);
+    assert_eq!(hello.client_version, VERSION);
+    assert_eq!(hello.build_id, HELLO_BUILD_ID);
 
     let mut bind = (PATH.len() as u16).to_le_bytes().to_vec();
     bind.extend_from_slice(&[0, 0]);
