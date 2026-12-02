@@ -20,6 +20,7 @@ mod condition_queue;
 pub mod coordinator;
 pub mod engine;
 mod sine_table;
+mod timeline;
 
 pub use api::*;
 pub use coordinator::{Coordinator, FixedSettingsPolicy, GlobalStatus, SettingsPolicy, merge};

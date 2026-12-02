@@ -51,6 +51,7 @@
 use crate::api::{ConditionChange, ConditionSlotChange, MixerSnapshot};
 use crate::condition_queue::ConditionQueue;
 use crate::sine_table::{SINE_TABLE, SINE_TABLE_BITS};
+use crate::timeline::WrappingMicros;
 use logicontrol_common::Micros;
 use logicontrol_protocol::ipc::ResultCode;
 use logicontrol_protocol::validate::{
@@ -172,7 +173,7 @@ enum Playback {
     Completed,
     Active {
         /// Start time on the effect timeline (start delay included).
-        start: i64,
+        start: Micros,
         /// At least 1.
         iterations: u32,
         phase: Phase,
@@ -224,9 +225,9 @@ pub struct EffectEngine {
     settings: RuntimeSettings,
     game_gain: i32,
     /// Real time at which playback was paused, while paused.
-    paused_at: Option<i64>,
+    paused_at: Option<Micros>,
     /// Total paused time: effect time is `now - time_offset` (wrapping).
-    time_offset: i64,
+    time_offset: Micros,
     actuators_enabled: bool,
     unclamped_peak: i64,
     clipped_ticks: u64,
@@ -256,7 +257,7 @@ impl EffectEngine {
             settings: RuntimeSettings::DEFAULT,
             game_gain: 10_000,
             paused_at: None,
-            time_offset: 0,
+            time_offset: Micros::ZERO,
             actuators_enabled: true,
             unclamped_peak: 0,
             clipped_ticks: 0,
@@ -387,7 +388,7 @@ impl EffectEngine {
         // Legacy: `checked(now + StartDelayMicroseconds)` threw OverflowException.
         let start = self
             .effect_time(now)
-            .checked_add(i64::from(start_delay))
+            .checked_add(Micros(i64::from(start_delay)))
             .ok_or(ResultCode::InternalError)?;
         let needs_slot = entry.is_condition() && (solo || entry.condition.is_none());
         if needs_slot && !solo && self.free_condition_slot().is_none() {
@@ -463,7 +464,7 @@ impl EffectEngine {
             return;
         }
 
-        self.paused_at = Some(now.as_micros());
+        self.paused_at = Some(now);
         self.sync_all_conditions();
     }
 
@@ -474,9 +475,7 @@ impl EffectEngine {
             return;
         };
 
-        self.time_offset = self
-            .time_offset
-            .wrapping_add(now.as_micros().wrapping_sub(paused_at));
+        self.time_offset = self.time_offset.wrapping_add(now.wrapping_sub(paused_at));
         self.sync_all_conditions();
     }
 
@@ -563,7 +562,7 @@ impl EffectEngine {
     /// returns the output force (see `compose_output`). Never allocates.
     pub fn render(&mut self, now: Micros) -> MixerSnapshot {
         let paused = self.is_paused();
-        let timestamp = self.paused_at.unwrap_or(now.as_micros());
+        let timestamp = self.paused_at.unwrap_or(now);
         let effect_now = self.effect_time(now);
         let mut mixed: i64 = 0;
         let mut active: u32 = 0;
@@ -597,7 +596,7 @@ impl EffectEngine {
                 self.sync_condition(index);
             }
 
-            let elapsed = effect_now.wrapping_sub(start);
+            let elapsed = effect_now.wrapping_sub(start).as_micros();
             let Some(entry) = self.entries[index].as_ref() else {
                 continue;
             };
@@ -638,7 +637,7 @@ impl EffectEngine {
         );
 
         MixerSnapshot {
-            timestamp: Micros(timestamp),
+            timestamp,
             software_force: output,
             active_effect_count: active,
             condition_slot_mask: condition_mask,
@@ -677,10 +676,8 @@ impl EffectEngine {
     }
 
     /// Current time on the effect timeline (frozen while paused).
-    fn effect_time(&self, now: Micros) -> i64 {
-        self.paused_at
-            .unwrap_or(now.as_micros())
-            .wrapping_sub(self.time_offset)
+    fn effect_time(&self, now: Micros) -> Micros {
+        self.paused_at.unwrap_or(now).wrapping_sub(self.time_offset)
     }
 
     fn evaluate_software(&self, definition: &EffectDefinition, elapsed: i64) -> i64 {

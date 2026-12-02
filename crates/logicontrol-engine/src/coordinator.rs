@@ -42,6 +42,7 @@
 use crate::api::{ConditionSlotChange, CoordinatorEvent, Mixer, MixerSnapshot};
 use crate::condition_queue::ConditionQueue;
 use crate::engine::{EffectEngine, MAXIMUM_RAW_STEERING_POSITION, RangeLockState, compose_output};
+use crate::timeline::WrappingMicros;
 use logicontrol_common::{Micros, SessionId};
 use logicontrol_protocol::ipc::{ResultCode, limits};
 use logicontrol_protocol::validate::validate_runtime_settings;
@@ -134,8 +135,8 @@ struct SessionSlot(usize);
 struct Session {
     id: SessionId,
     engine: EffectEngine,
-    /// When the session was last heard from (microseconds).
-    last_heard: i64,
+    /// When the session was last heard from.
+    last_heard: Micros,
     executable_path: Option<String>,
 }
 
@@ -144,8 +145,8 @@ struct Session {
 struct RangeLock {
     enabled: bool,
     state: RangeLockState,
-    /// When the last position was observed (microseconds).
-    observed_at: i64,
+    /// When the last position was observed.
+    observed_at: Micros,
 }
 
 impl RangeLock {
@@ -158,8 +159,8 @@ impl RangeLock {
 struct ForceTest {
     owner: SessionId,
     direction: ForceTestDirection,
-    started_at: i64,
-    renewed_at: i64,
+    started_at: Micros,
+    renewed_at: Micros,
 }
 
 /// Coordinates provider sessions, wheel ownership and safety state, and
@@ -334,7 +335,7 @@ impl Coordinator {
         self.sessions[index] = Some(Session {
             id,
             engine,
-            last_heard: now.as_micros(),
+            last_heard: now,
             executable_path: executable_path.map(str::to_owned),
         });
         Ok(id)
@@ -652,7 +653,7 @@ impl Coordinator {
                 .range_lock
                 .state
                 .next(self.runtime_settings.range_degrees, raw_position);
-            self.range_lock.observed_at = now.as_micros();
+            self.range_lock.observed_at = now;
         }
         Ok(())
     }
@@ -763,7 +764,6 @@ impl Coordinator {
             return Err(ResultCode::OtherApplicationHasPriority);
         }
 
-        let now = now.as_micros();
         let started_at = match self.force_test {
             Some(test) if test.direction == direction => test.started_at,
             Some(_) => {
@@ -846,7 +846,7 @@ impl Coordinator {
         }
 
         if let Some(test) = self.force_test {
-            let elapsed = now.as_micros().wrapping_sub(test.started_at).max(0);
+            let elapsed = now.wrapping_sub(test.started_at).as_micros().max(0);
             // Legacy: `elapsed * 3000` wrapped for absurd spans; saturate instead
             // so the magnitude can never exceed the constant.
             let magnitude = elapsed
@@ -920,7 +920,7 @@ impl Coordinator {
             return;
         };
         let session = self.session_mut(owner);
-        if now.as_micros().wrapping_sub(session.last_heard) <= Self::OWNER_LEASE.as_micros() {
+        if now.wrapping_sub(session.last_heard) <= Self::OWNER_LEASE {
             return;
         }
 
@@ -935,17 +935,17 @@ impl Coordinator {
     /// Releases an engaged range lock whose last observation is stale.
     fn expire_range_lock(&mut self, now: Micros) {
         if self.range_lock.state != RangeLockState::Released
-            && now.as_micros().wrapping_sub(self.range_lock.observed_at)
-                > Self::RANGE_LOCK_STALE_AFTER.as_micros()
+            && now.wrapping_sub(self.range_lock.observed_at) > Self::RANGE_LOCK_STALE_AFTER
         {
             self.range_lock.release();
         }
     }
 
     fn expire_force_test_lease(&mut self, now: Micros) {
-        if self.force_test.is_some_and(|test| {
-            now.as_micros().wrapping_sub(test.renewed_at) > Self::FORCE_TEST_LEASE.as_micros()
-        }) {
+        if self
+            .force_test
+            .is_some_and(|test| now.wrapping_sub(test.renewed_at) > Self::FORCE_TEST_LEASE)
+        {
             self.end_force_test(true);
         }
     }
@@ -1056,7 +1056,7 @@ impl Coordinator {
     /// Finds a live session and renews its lease.
     fn live_session(&mut self, now: Micros, id: SessionId) -> Result<SessionSlot, ResultCode> {
         let slot = self.find_session(id).ok_or(ResultCode::SessionLost)?;
-        self.session_mut(slot).last_heard = now.as_micros();
+        self.session_mut(slot).last_heard = now;
         Ok(slot)
     }
 
