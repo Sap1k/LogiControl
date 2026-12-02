@@ -4,12 +4,12 @@
 //! does not depend on. `logicontrol-service` implements both.
 //!
 //! - [`OutputLink`]: the output owner (500 Hz runtime, session coordinator and
-//!   HID output pump) as seen from here. Replaces the legacy manager's direct
-//!   calls into `EffectRuntime`, `BrokerSessionCoordinator` and
+//!   HID output pump) as seen from here; it covers what the legacy manager
+//!   called on `EffectRuntime`, `BrokerSessionCoordinator` and
 //!   `SwitchableForceFeedbackOutputSink`.
-//! - [`WheelConfigResolver`]: the profile store as seen from here. Replaces the
-//!   legacy `wheelConfigurationResolver`, `defaultSettingsProvider` and the
-//!   `removeConfiguration` callback.
+//! - [`WheelConfigResolver`]: the profile store as seen from here; it covers
+//!   the legacy `wheelConfigurationResolver`, `defaultSettingsProvider` and
+//!   `removeConfiguration` callbacks.
 
 use logicontrol_common::{CancelToken, ConfigurationId};
 use logicontrol_hid::{HidError, HidTransport};
@@ -214,17 +214,16 @@ pub struct WheelIdentityRequest {
     pub revision: u16,
     /// Catalog display name.
     pub display_name: &'static str,
-    /// Connection evidence of the wheel as stable alias strings. The store
-    /// format is a clean break from the .NET broker, so this format is
-    /// defined here (not legacy-bound):
+    /// Connection evidence of the wheel as stable alias strings, in this
+    /// crate's own format (the .NET broker's store is not read):
     ///
     /// - `container:<uuid>`: lowercase hyphenated container ID, one per presentation that has one;
     /// - `location:<path>`: each USB location path, exactly as reported by the device;
     /// - `parent:<instance id>`: each non-blank parent devnode instance ID, as reported.
     ///
     /// Order: container and location aliases per presentation, then the
-    /// parent aliases. Duplicates that differ only in case are removed (the
-    /// first spelling is kept). The values are not case-normalised; the
+    /// parent aliases. Duplicates that differ only in ASCII case are removed
+    /// (the first spelling is kept). The values are not case-normalised; the
     /// resolver should normalise (for example upper-case) and may hash them.
     /// Which evidence identifies the same physical wheel is decided by this
     /// crate, not by the resolver.
