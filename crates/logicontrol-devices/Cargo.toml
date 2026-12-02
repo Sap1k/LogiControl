@@ -9,16 +9,21 @@ license.workspace = true
 repository.workspace = true
 publish.workspace = true
 
+[features]
+default = []
+# InlineDriver: the machine on the caller's thread on manual time, for tests.
+testing = []
+
 [dependencies]
 logicontrol-common = { workspace = true }
 logicontrol-protocol = { workspace = true }
 logicontrol-hid = { workspace = true }
 uuid = { workspace = true }
-# Lock-free snapshot reads for the IPC threads (`DeviceManagerHandle::snapshot`).
-arc-swap = { workspace = true }
 
 [dev-dependencies]
 logicontrol-hid = { workspace = true, features = ["testing"] }
+# This crate's own tests use the inline driver.
+logicontrol-devices = { workspace = true, features = ["testing"] }
 proptest = { workspace = true }
 serde_json = { workspace = true }
 

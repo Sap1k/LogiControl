@@ -9,34 +9,42 @@
 //!   publication) and dispatches operations;
 //! - the *HID worker* executes one operation at a time (enumerate, calibrate,
 //!   mode switch, open + initialise + attach, detach) and reports its end;
-//! - the *notification* thread forwards device-change notifications.
+//! - the *notification* thread forwards device-change notifications into
+//!   the driver's channel (the notification source sends into a channel of
+//!   its own type).
 //!
 //! The driver never blocks on HID, so a selection, a rescan or shutdown is
 //! always processed promptly; it cancels the worker's operation through its
 //! cancel token and the open transport's canceller.
+//!
+//! Shutdown: the machine detaches the wheel (StopAll last) and exits; the
+//! driver thread then closes its channel, ends the notification
+//! subscription and wakes the forwarder (whose next forward fails), drops the
+//! worker's channel (the worker is idle by then: the machine exits only
+//! after the last operation ended), and joins both threads.
+//! [`DeviceManagerHandle::shutdown`] joins the driver thread, so no device
+//! thread outlives it.
 
 use crate::executor::{Executor, HidBackend, OpControl};
 use crate::link::{AttachId, OutputLink, WheelConfigResolver};
 use crate::machine::{
-    DeviceAction, DeviceEvent, DeviceMachine, ReplyId, ReplyOutcome, SelectResult, SettingsOrigin,
-    TimerId,
+    DeviceAction, DeviceEvent, DeviceMachine, OpId, ReplyId, ReplyOutcome, SelectResult,
+    SettingsOrigin,
 };
 use crate::options::DeviceOptions;
+use crate::router::{Routed, Router};
 use crate::snapshot::DeviceSnapshot;
-use arc_swap::ArcSwap;
-use logicontrol_common::{Clock, ConfigurationId, DeviceId, DiagnosticSink, Micros, Severity};
+use logicontrol_common::{
+    Clock, ConfigurationId, DeviceId, DiagnosticSink, Severity, ignore_poison, lock,
+};
 use logicontrol_hid::{HidDeviceChange, HidNotificationSource};
 use logicontrol_protocol::RuntimeSettings;
 use logicontrol_protocol::ipc::ResultCode;
-use std::collections::{BTreeMap, HashMap};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::collections::HashMap;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread::JoinHandle;
 use std::time::Duration;
-
-/// How often the notification forwarder checks whether it should stop.
-const FORWARDER_POLL: Duration = Duration::from_millis(50);
 
 /// Everything the device manager needs.
 pub struct DeviceManagerConfig {
@@ -82,22 +90,21 @@ enum Input {
     Wake,
 }
 
+/// The published snapshot, and a condition variable signalled with every
+/// new one.
 struct Shared {
-    snapshot: ArcSwap<DeviceSnapshot>,
-    revision: Mutex<u64>,
+    snapshot: Mutex<Arc<DeviceSnapshot>>,
     changed: Condvar,
 }
 
 impl Shared {
-    /// Stores the snapshot and its revision together (under the revision
-    /// lock), so a reader never sees a revision that disagrees with the
-    /// snapshot, then wakes the waiters.
     fn publish(&self, snapshot: DeviceSnapshot) {
-        let mut revision = self.revision.lock().unwrap_or_else(|e| e.into_inner());
-        *revision = snapshot.revision;
-        self.snapshot.store(Arc::new(snapshot));
-        drop(revision);
+        *lock(&self.snapshot) = Arc::new(snapshot);
         self.changed.notify_all();
+    }
+
+    fn current(&self) -> Arc<DeviceSnapshot> {
+        Arc::clone(&lock(&self.snapshot))
     }
 }
 
@@ -119,7 +126,7 @@ impl Inner {
     }
 
     fn shutdown(&self) {
-        let Some(driver) = self.driver.lock().unwrap_or_else(|e| e.into_inner()).take() else {
+        let Some(driver) = lock(&self.driver).take() else {
             return;
         };
         let _ = self.request(Request::Shutdown, None);
@@ -147,8 +154,7 @@ impl DeviceManagerHandle {
     pub fn spawn(config: DeviceManagerConfig) -> std::io::Result<Self> {
         let (input, receiver) = mpsc::channel();
         let shared = Arc::new(Shared {
-            snapshot: ArcSwap::from_pointee(DeviceSnapshot::initial()),
-            revision: Mutex::new(1),
+            snapshot: Mutex::new(Arc::new(DeviceSnapshot::initial())),
             changed: Condvar::new(),
         });
         let options = config.options;
@@ -240,35 +246,30 @@ impl DeviceManagerHandle {
         }
     }
 
-    /// The current snapshot (lock-free).
+    /// The current snapshot.
     pub fn snapshot(&self) -> Arc<DeviceSnapshot> {
-        self.inner.shared.snapshot.load_full()
+        self.inner.shared.current()
     }
 
     /// The current snapshot revision.
     pub fn revision(&self) -> u64 {
-        self.inner.shared.snapshot.load().revision
+        lock(&self.inner.shared.snapshot).revision
     }
 
     /// Waits up to `timeout` for the revision to exceed `since`; returns the
     /// revision then current.
     pub fn wait_for_change(&self, since: u64, timeout: Duration) -> u64 {
-        let guard = self
-            .inner
-            .shared
-            .revision
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
-        let (guard, _) = self
-            .inner
-            .shared
-            .changed
-            .wait_timeout_while(guard, timeout, |revision| *revision <= since)
-            .unwrap_or_else(|e| e.into_inner());
-        *guard
+        let shared = &self.inner.shared;
+        let (snapshot, _) = ignore_poison(shared.changed.wait_timeout_while(
+            lock(&shared.snapshot),
+            timeout,
+            |snapshot| snapshot.revision <= since,
+        ));
+        snapshot.revision
     }
 
-    /// Whether a provider may bind to `device_path` (see [`DeviceSnapshot::can_bind`]).
+    /// Whether a provider may bind to `device_path` (see
+    /// [`DeviceStatus::can_bind`](crate::DeviceStatus::can_bind)).
     pub fn can_bind(&self, device_path: &str) -> bool {
         self.snapshot().can_bind(device_path)
     }
@@ -294,10 +295,7 @@ impl DeviceManagerHandle {
 
     /// Whether the driver thread is still running.
     pub fn is_running(&self) -> bool {
-        self.inner
-            .driver
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
+        lock(&self.inner.driver)
             .as_ref()
             .is_some_and(|driver| !driver.is_finished())
     }
@@ -313,15 +311,13 @@ impl DeviceManagerHandle {
 struct Driver {
     machine: DeviceMachine,
     clock: Arc<dyn Clock>,
-    link: Arc<dyn OutputLink>,
+    router: Router,
     diagnostics: Arc<dyn DiagnosticSink>,
     shared: Arc<Shared>,
-    timers: BTreeMap<TimerId, Micros>,
     replies: HashMap<ReplyId, Sender<ReplyOutcome>>,
     next_reply: u64,
     work: Sender<(DeviceAction, Arc<OpControl>)>,
-    operations: HashMap<u64, Arc<OpControl>>,
-    last_ready: bool,
+    operations: HashMap<OpId, Arc<OpControl>>,
     exited: bool,
 }
 
@@ -366,8 +362,11 @@ fn run_driver(
         }
     };
 
-    let stop = Arc::new(AtomicBool::new(false));
+    // The forwarder blocks on the change channel. It ends when forwarding
+    // fails, which happens once the driver has dropped `receiver`; a change
+    // sent through `wake_forwarder` after that guarantees it gets there.
     let (change_sender, change_receiver) = mpsc::channel::<HidDeviceChange>();
+    let wake_forwarder = change_sender.clone();
     let subscription = match config.notifications.subscribe(change_sender) {
         Ok(guard) => Some(guard),
         Err(error) => {
@@ -379,23 +378,16 @@ fn run_driver(
             None
         }
     };
-    let forwarder_stop = Arc::clone(&stop);
     let forwarder_input = input.clone();
     let forwarder = std::thread::Builder::new()
         .name("logicontrol-devices-notify".to_owned())
         .spawn(move || {
-            while !forwarder_stop.load(Ordering::SeqCst) {
-                match change_receiver.recv_timeout(FORWARDER_POLL) {
-                    Ok(HidDeviceChange::RescanRequired) => {
-                        if forwarder_input
-                            .send(Input::Event(DeviceEvent::Rescan))
-                            .is_err()
-                        {
-                            break;
-                        }
-                    }
-                    Err(RecvTimeoutError::Timeout) => {}
-                    Err(RecvTimeoutError::Disconnected) => break,
+            for change in change_receiver {
+                let event = match change {
+                    HidDeviceChange::RescanRequired => DeviceEvent::Rescan,
+                };
+                if forwarder_input.send(Input::Event(event)).is_err() {
+                    break;
                 }
             }
         })
@@ -405,22 +397,22 @@ fn run_driver(
     let mut driver = Driver {
         machine,
         clock: config.clock,
-        link: config.link,
+        router: Router::new(config.link, Arc::clone(&config.diagnostics)),
         diagnostics: config.diagnostics,
         shared,
-        timers: BTreeMap::new(),
         replies: HashMap::new(),
         next_reply: 1,
         work,
         operations: HashMap::new(),
-        last_ready: false,
         exited: false,
     };
     driver.handle(DeviceEvent::ScanNow);
     driver.run(&receiver);
 
-    stop.store(true, Ordering::SeqCst);
+    drop(receiver);
     drop(subscription);
+    let _ = wake_forwarder.send(HidDeviceChange::RescanRequired);
+    drop(wake_forwarder);
     drop(driver);
     let _ = worker.join();
     if let Some(forwarder) = forwarder {
@@ -431,10 +423,9 @@ fn run_driver(
 impl Driver {
     fn run(&mut self, receiver: &Receiver<Input>) {
         while !self.exited {
-            let next = self.timers.values().min().copied();
-            let input = match next {
+            let input = match self.router.next_due() {
                 Some(at) => {
-                    let wait = at.saturating_since(self.clock.now()).to_duration();
+                    let wait = (at - self.clock.now()).to_duration();
                     match receiver.recv_timeout(wait) {
                         Ok(input) => Some(input),
                         Err(RecvTimeoutError::Timeout) => None,
@@ -450,7 +441,7 @@ impl Driver {
                 Some(Input::Request(request, reply)) => self.request(request, reply),
                 Some(Input::Event(event)) => self.handle(event),
                 Some(Input::Completed(event)) => {
-                    if let Some(op) = completed_op(&event) {
+                    if let Some(op) = event.completed_operation() {
                         self.operations.remove(&op);
                     }
                     self.handle(event);
@@ -462,22 +453,11 @@ impl Driver {
     }
 
     fn fire_due(&mut self) {
-        loop {
-            let now = self.clock.now();
-            let due = self
-                .timers
-                .iter()
-                .filter(|(_, at)| **at <= now)
-                .min_by_key(|(id, at)| (**at, **id))
-                .map(|(id, _)| *id);
-            let Some(timer) = due else {
+        while !self.exited {
+            let Some((timer, _)) = self.router.take_due(self.clock.now()) else {
                 return;
             };
-            self.timers.remove(&timer);
             self.handle(DeviceEvent::Timer(timer));
-            if self.exited {
-                return;
-            }
         }
     }
 
@@ -508,57 +488,28 @@ impl Driver {
         }
     }
 
-    fn answer(&mut self, reply: ReplyId, outcome: ReplyOutcome) {
-        if let Some(sender) = self.replies.remove(&reply) {
-            let _ = sender.send(outcome);
-        }
-    }
-
     fn execute(&mut self, action: DeviceAction) {
-        match action {
-            DeviceAction::Schedule { timer, at } => {
-                self.timers.insert(timer, at);
+        let Some(routed) = self.router.route(action, self.machine.snapshot()) else {
+            return;
+        };
+        match routed {
+            Routed::Reply { reply, outcome } => {
+                if let Some(sender) = self.replies.remove(&reply) {
+                    let _ = sender.send(outcome);
+                }
             }
-            DeviceAction::CancelTimer { timer } => {
-                self.timers.remove(&timer);
-            }
-            DeviceAction::CancelOperation { op } => {
-                if let Some(control) = self.operations.get(&op.0) {
+            Routed::Publish => self.shared.publish(self.machine.snapshot().clone()),
+            Routed::Exit => self.exited = true,
+            Routed::Cancel(op) => {
+                if let Some(control) = self.operations.get(&op) {
                     control.cancel();
                 }
             }
-            DeviceAction::ApplySettings { settings, reply } => {
-                let outcome = self.link.apply_settings(&settings).map_err(|error| {
-                    self.diagnostics.record(
-                        Severity::Warning,
-                        "wheel-lifecycle",
-                        format!("runtime settings were not applied: {error}"),
-                    );
-                    ResultCode::Timeout
-                });
-                self.answer(reply, ReplyOutcome::Settings(outcome));
-            }
-            DeviceAction::Reply { reply, outcome } => self.answer(reply, outcome),
-            DeviceAction::Publish => {
-                let snapshot = self.machine.snapshot().clone();
-                let ready = snapshot.ready;
-                // The link learns about readiness before anyone can observe it
-                // in the snapshot (and so before any reply that follows).
-                if ready != self.last_ready {
-                    self.last_ready = ready;
-                    self.link.device_ready_changed(ready);
-                }
-                self.shared.publish(snapshot);
-            }
-            DeviceAction::Exit => self.exited = true,
-            operation => {
-                let Some(op) = operation.operation() else {
-                    return;
-                };
+            Routed::Start(op, operation) => {
                 let control = Arc::new(OpControl::default());
-                self.operations.insert(op.0, Arc::clone(&control));
-                if self.work.send((operation, control)).is_err() {
-                    self.operations.remove(&op.0);
+                self.operations.insert(op, Arc::clone(&control));
+                if self.work.send((*operation, control)).is_err() {
+                    self.operations.remove(&op);
                     self.diagnostics.record(
                         Severity::Error,
                         "wheel-lifecycle",
@@ -567,16 +518,5 @@ impl Driver {
                 }
             }
         }
-    }
-}
-
-fn completed_op(event: &DeviceEvent) -> Option<u64> {
-    match event {
-        DeviceEvent::Scanned { op, .. }
-        | DeviceEvent::CalibrationDone { op, .. }
-        | DeviceEvent::ModeSwitchDone { op, .. }
-        | DeviceEvent::AttachDone { op, .. }
-        | DeviceEvent::DetachDone { op, .. } => Some(op.0),
-        _ => None,
     }
 }

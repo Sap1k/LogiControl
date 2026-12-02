@@ -111,7 +111,7 @@ StopAll barrier.
 | `LogiControl HID output` | `logicontrol-runtime` | The output transport while a wheel is attached (above-normal priority) |
 | `logicontrol-devices` | `logicontrol-devices` | `DeviceMachine`, its timers, the device snapshot |
 | `logicontrol-devices-hid` | `logicontrol-devices` | Runs one HID operation at a time: enumerate, calibrate, mode switch, open and initialize, detach |
-| `logicontrol-devices-notify` | `logicontrol-devices` | Forwards device-change notifications |
+| `logicontrol-devices-notify` | `logicontrol-devices` | Forwards device-change notifications into the driver's channel; blocks until one arrives, ends when the driver has stopped |
 | accept threads (one per pipe) | `logicontrol-service` | The listening pipe instance |
 | one connection thread per client | `logicontrol-service` | That connection's session |
 | `logicontrol-events` | `logicontrol-service` | Consumes runtime and coordinator events (faults, ownership, profile changes) |
@@ -190,7 +190,7 @@ The rules the machine enforces:
   removal. Changing the selection detaches the old wheel (StopAll last)
   before the new one is touched.
 - Device timeouts run on the injected clock; tests drive them with
-  `InlineDriver` on manual time.
+  `InlineDriver` (feature `testing`) on manual time.
 
 The four catalog wheels and their switch plans are in
 `crates/logicontrol-protocol/src/catalog.rs`.

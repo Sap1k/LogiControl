@@ -1,17 +1,18 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! [`InlineDriver`]: runs a [`DeviceMachine`] on the caller's thread with a
-//! manual clock. Operations execute inline through the same executor as the
-//! threaded driver, or are held for the caller to complete. Deterministic;
-//! intended for tests here and in other crates.
+//! manual clock. Operations execute inline through the same executor and
+//! action routing as the threaded driver, or are held for the caller to
+//! complete. Deterministic; compiled with the `testing` feature for tests.
 
 use crate::executor::{Executor, HidBackend, OpControl};
 use crate::link::{AttachId, OutputLink, WheelConfigResolver};
 use crate::machine::{
-    DeviceAction, DeviceEvent, DeviceMachine, ReplyId, ReplyOutcome, SelectResult, SettingsOrigin,
-    TimerId,
+    DeviceAction, DeviceEvent, DeviceMachine, OpId, ReplyId, ReplyOutcome, SelectResult,
+    SettingsOrigin, TimerId,
 };
 use crate::options::DeviceOptions;
+use crate::router::{Routed, Router};
 use crate::snapshot::DeviceSnapshot;
 use logicontrol_common::{ConfigurationId, DeviceId, DiagnosticSink, Micros};
 use logicontrol_protocol::RuntimeSettings;
@@ -26,15 +27,14 @@ const SETTLE_LIMIT: usize = 100_000;
 pub struct InlineDriver {
     machine: DeviceMachine,
     executor: Executor,
+    router: Router,
     now: Micros,
-    timers: BTreeMap<TimerId, Micros>,
     queue: VecDeque<DeviceAction>,
-    cancelled: HashSet<u64>,
+    cancelled: HashSet<OpId>,
     hold: bool,
     next_reply: u64,
     replies: HashMap<ReplyId, ReplyOutcome>,
     log: Vec<DeviceAction>,
-    last_ready: bool,
 }
 
 impl InlineDriver {
@@ -46,24 +46,22 @@ impl InlineDriver {
         resolver: Arc<dyn WheelConfigResolver>,
         diagnostics: Arc<dyn DiagnosticSink>,
     ) -> Self {
-        let machine = DeviceMachine::new(options, resolver, diagnostics);
-        let options = *machine.options();
+        let machine = DeviceMachine::new(options, resolver, Arc::clone(&diagnostics));
         Self {
             machine,
             executor: Executor {
                 backend,
-                link,
+                link: Arc::clone(&link),
                 options,
             },
+            router: Router::new(link, diagnostics),
             now: Micros::ZERO,
-            timers: BTreeMap::new(),
             queue: VecDeque::new(),
             cancelled: HashSet::new(),
             hold: false,
             next_reply: 1,
             replies: HashMap::new(),
             log: Vec::new(),
-            last_ready: false,
         }
     }
 
@@ -105,7 +103,7 @@ impl InlineDriver {
 
     /// Armed timers and their due times.
     pub fn timers(&self) -> &BTreeMap<TimerId, Micros> {
-        &self.timers
+        self.router.timers()
     }
 
     /// Delivers an event.
@@ -120,36 +118,18 @@ impl InlineDriver {
     fn process(&mut self, actions: Vec<DeviceAction>) {
         for action in actions {
             self.log.push(action.clone());
-            match action {
-                DeviceAction::Schedule { timer, at } => {
-                    self.timers.insert(timer, at);
-                }
-                DeviceAction::CancelTimer { timer } => {
-                    self.timers.remove(&timer);
-                }
-                DeviceAction::CancelOperation { op } => {
-                    self.cancelled.insert(op.0);
-                }
-                DeviceAction::ApplySettings { settings, reply } => {
-                    let outcome = self
-                        .executor
-                        .link
-                        .apply_settings(&settings)
-                        .map_err(|_| ResultCode::Timeout);
-                    self.replies.insert(reply, ReplyOutcome::Settings(outcome));
-                }
-                DeviceAction::Reply { reply, outcome } => {
+            let Some(routed) = self.router.route(action, self.machine.snapshot()) else {
+                continue;
+            };
+            match routed {
+                Routed::Reply { reply, outcome } => {
                     self.replies.insert(reply, outcome);
                 }
-                DeviceAction::Publish => {
-                    let ready = self.machine.snapshot().ready;
-                    if ready != self.last_ready {
-                        self.last_ready = ready;
-                        self.executor.link.device_ready_changed(ready);
-                    }
+                Routed::Publish | Routed::Exit => {}
+                Routed::Cancel(op) => {
+                    self.cancelled.insert(op);
                 }
-                DeviceAction::Exit => {}
-                operation => self.queue.push_back(operation),
+                Routed::Start(_, operation) => self.queue.push_back(*operation),
             }
         }
     }
@@ -165,10 +145,7 @@ impl InlineDriver {
             return false;
         };
         let control = OpControl::default();
-        if action
-            .operation()
-            .is_some_and(|op| self.cancelled.contains(&op.0))
-        {
+        if self.was_cancelled(&action) {
             control.cancel();
         }
         if let Some(event) = self.executor.execute(action, &control) {
@@ -190,24 +167,17 @@ impl InlineDriver {
         true
     }
 
-    /// Whether `op` was cancelled by the machine.
+    /// Whether the machine cancelled the operation `action` requested.
     pub fn was_cancelled(&self, action: &DeviceAction) -> bool {
         action
             .operation()
-            .is_some_and(|op| self.cancelled.contains(&op.0))
+            .is_some_and(|op| self.cancelled.contains(&op))
     }
 
     fn fire_next_due(&mut self, limit: Micros) -> bool {
-        let due = self
-            .timers
-            .iter()
-            .filter(|(_, at)| **at <= limit)
-            .min_by_key(|(id, at)| (**at, **id))
-            .map(|(id, at)| (*id, *at));
-        let Some((timer, at)) = due else {
+        let Some((timer, at)) = self.router.take_due(limit) else {
             return false;
         };
-        self.timers.remove(&timer);
         if at > self.now {
             self.now = at;
         }
@@ -217,7 +187,7 @@ impl InlineDriver {
 
     /// Moves time forward by `span`, firing due timers in order.
     pub fn advance(&mut self, span: Micros) {
-        let target = self.now.saturating_add(span);
+        let target = self.now + span;
         while self.fire_next_due(target) {}
         self.now = target;
     }
@@ -259,14 +229,16 @@ impl InlineDriver {
         self.replies.remove(&reply)
     }
 
-    /// Sends a selection and returns its reply id without settling.
+    /// Sends a selection (`None` for automatic) and returns its reply id
+    /// without settling.
     pub fn start_select(&mut self, device: Option<DeviceId>) -> ReplyId {
         let reply = self.reply_id();
         self.send(DeviceEvent::Select { device, reply });
         reply
     }
 
-    /// Selects and settles. `None` if the transition is still held.
+    /// Selects (`None` for automatic) and settles. `None` if the transition
+    /// is still held.
     pub fn select(&mut self, device: Option<DeviceId>) -> Option<SelectResult> {
         let reply = self.start_select(device);
         self.settle();

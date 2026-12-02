@@ -7,8 +7,8 @@
 //!   removal, faults and recovery. It takes `now` and events and returns actions.
 //! - [`DeviceManagerHandle`] runs the machine on its own threads with the
 //!   real HID traits and is what the service uses.
-//! - [`InlineDriver`] runs the machine on the caller's thread on manual time,
-//!   for deterministic tests.
+//! - `InlineDriver` (feature `testing`) runs the machine on the caller's
+//!   thread on manual time, for deterministic tests.
 //! - [`OutputLink`] and [`WheelConfigResolver`] are the consumer-defined
 //!   traits the service implements.
 //!
@@ -25,14 +25,17 @@
 pub mod correlation;
 mod driver;
 mod executor;
+#[cfg(feature = "testing")]
 mod inline;
 pub mod link;
 pub mod machine;
 pub mod options;
+mod router;
 pub mod snapshot;
 
 pub use driver::{DeviceManagerConfig, DeviceManagerHandle, SelectError};
 pub use executor::{HidBackend, ready_barrier};
+#[cfg(feature = "testing")]
 pub use inline::InlineDriver;
 pub use link::{
     AttachId, DetachRequest, LinkAttachment, LinkError, OutputLink, OutputState,
