@@ -41,10 +41,7 @@
 
 use crate::api::{ConditionSlotChange, CoordinatorEvent, Mixer, MixerSnapshot};
 use crate::condition_queue::ConditionQueue;
-use crate::engine::{
-    EffectEngine, MAXIMUM_RAW_STEERING_POSITION, compose_output, next_range_lock_state,
-    range_lock_boundary_force,
-};
+use crate::engine::{EffectEngine, MAXIMUM_RAW_STEERING_POSITION, RangeLockState, compose_output};
 use logicontrol_common::{Micros, SessionId};
 use logicontrol_protocol::ipc::{ResultCode, limits};
 use logicontrol_protocol::validate::validate_runtime_settings;
@@ -146,15 +143,14 @@ struct Session {
 #[derive(Copy, Clone, Debug, Default)]
 struct RangeLock {
     enabled: bool,
-    /// -1 low raw end engaged, 0 released, 1 high raw end engaged.
-    state: i32,
+    state: RangeLockState,
     /// When the last position was observed (microseconds).
     observed_at: i64,
 }
 
 impl RangeLock {
     fn release(&mut self) {
-        self.state = 0;
+        self.state = RangeLockState::Released;
     }
 }
 
@@ -669,11 +665,10 @@ impl Coordinator {
         }
 
         if self.range_lock.enabled {
-            self.range_lock.state = next_range_lock_state(
-                self.range_lock.state,
-                self.runtime_settings.range_degrees,
-                raw_position,
-            );
+            self.range_lock.state = self
+                .range_lock
+                .state
+                .next(self.runtime_settings.range_degrees, raw_position);
             self.range_lock.observed_at = now.as_micros();
         }
         Ok(())
@@ -688,8 +683,8 @@ impl Coordinator {
     ///
     /// | state | engages at | releases at | `software_force` |
     /// |---|---|---|---|
-    /// | low end (−1) | raw ≤ [`RANGE_LOCK_ENGAGE_LOW`](crate::RANGE_LOCK_ENGAGE_LOW) (256) | raw ≥ [`RANGE_LOCK_RELEASE_LOW`](crate::RANGE_LOCK_RELEASE_LOW) (1024) | `+boundary_force` |
-    /// | high end (+1) | raw ≥ [`RANGE_LOCK_ENGAGE_HIGH`](crate::RANGE_LOCK_ENGAGE_HIGH) (16127) | raw ≤ [`RANGE_LOCK_RELEASE_HIGH`](crate::RANGE_LOCK_RELEASE_HIGH) (15359) | `−boundary_force` |
+    /// | low end | raw ≤ [`RANGE_LOCK_ENGAGE_LOW`](crate::RANGE_LOCK_ENGAGE_LOW) (256) | raw ≥ [`RANGE_LOCK_RELEASE_LOW`](crate::RANGE_LOCK_RELEASE_LOW) (1024) | `+boundary_force` |
+    /// | high end | raw ≥ [`RANGE_LOCK_ENGAGE_HIGH`](crate::RANGE_LOCK_ENGAGE_HIGH) (16127) | raw ≤ [`RANGE_LOCK_RELEASE_HIGH`](crate::RANGE_LOCK_RELEASE_HIGH) (15359) | `−boundary_force` |
     ///
     /// While engaged the boundary force replaces the owner's software mix
     /// (clamped to ±10 000; `boundary_force` is `0..=10_000`). Sign
@@ -723,8 +718,8 @@ impl Coordinator {
         self.range_lock.enabled
     }
 
-    /// Current range-lock engagement: `-1` (low raw end), `0` (released) or `1` (high raw end).
-    pub fn range_lock_state(&self) -> i32 {
+    /// Current range-lock engagement.
+    pub fn range_lock_state(&self) -> RangeLockState {
         self.range_lock.state
     }
 
@@ -963,7 +958,7 @@ impl Coordinator {
 
     /// Releases an engaged range lock whose last observation is stale.
     fn expire_range_lock(&mut self, now: Micros) {
-        if self.range_lock.state != 0
+        if self.range_lock.state != RangeLockState::Released
             && now.as_micros().wrapping_sub(self.range_lock.observed_at)
                 > Self::RANGE_LOCK_STALE_AFTER.as_micros()
         {
@@ -991,7 +986,9 @@ impl Coordinator {
 
     /// The global range-lock boundary force, while engaged.
     fn boundary_force(&self) -> Option<i32> {
-        range_lock_boundary_force(self.range_lock.state, self.runtime_settings.boundary_force)
+        self.range_lock
+            .state
+            .boundary_force(self.runtime_settings.boundary_force)
     }
 
     /// See [`Mixer::has_active_effects`].

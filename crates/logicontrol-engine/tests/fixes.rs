@@ -8,7 +8,9 @@ mod common;
 
 use common::*;
 use logicontrol_common::SessionId;
-use logicontrol_engine::{Coordinator, CoordinatorEvent, EffectEngine, Mixer, SettingsPolicy};
+use logicontrol_engine::{
+    Coordinator, CoordinatorEvent, EffectEngine, Mixer, RangeLockState, SettingsPolicy,
+};
 use logicontrol_protocol::FirmwareSlotOperation;
 use logicontrol_protocol::ipc::ResultCode;
 use logicontrol_protocol::{
@@ -68,7 +70,10 @@ fn fix_01_failed_claim_leaves_runtime_settings_exactly_as_they_were() {
     coordinator.set_runtime_settings(us(0), before).unwrap();
     coordinator.set_range_lock_enabled(us(0), true);
     coordinator.observe_steering_position(us(0), 0).unwrap();
-    assert_eq!(coordinator.range_lock_state(), -1);
+    assert_eq!(
+        coordinator.range_lock_state(),
+        RangeLockState::LowEndEngaged
+    );
     let session = coordinator.open_session(us(0), None).unwrap();
     let handle = download_constant(&mut coordinator, session);
 
@@ -79,7 +84,10 @@ fn fix_01_failed_claim_leaves_runtime_settings_exactly_as_they_were() {
         Err(ResultCode::NotFound)
     );
     assert_eq!(coordinator.runtime_settings(), before);
-    assert_eq!(coordinator.range_lock_state(), -1);
+    assert_eq!(
+        coordinator.range_lock_state(),
+        RangeLockState::LowEndEngaged
+    );
     assert_eq!(
         coordinator.session_engine(session).unwrap().settings(),
         before

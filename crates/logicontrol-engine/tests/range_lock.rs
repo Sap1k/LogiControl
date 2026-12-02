@@ -18,7 +18,7 @@ use common::*;
 use logicontrol_common::SessionId;
 use logicontrol_engine::{
     Coordinator, MAXIMUM_RAW_STEERING_POSITION, Mixer, RANGE_LOCK_ENGAGE_HIGH,
-    RANGE_LOCK_ENGAGE_LOW, RANGE_LOCK_RELEASE_HIGH, RANGE_LOCK_RELEASE_LOW,
+    RANGE_LOCK_ENGAGE_LOW, RANGE_LOCK_RELEASE_HIGH, RANGE_LOCK_RELEASE_LOW, RangeLockState,
 };
 use logicontrol_protocol::ipc::ResultCode;
 use logicontrol_protocol::{ProviderDeviceCommand, RuntimeSettings};
@@ -70,7 +70,7 @@ fn off_by_default_and_positions_are_ignored() {
     assert!(!coordinator.is_range_lock_enabled());
     assert_eq!(coordinator.observe_steering_position(us(0), 0), Ok(()));
     Mixer::observe_steering_position(&mut coordinator, us(0), 0);
-    assert_eq!(coordinator.range_lock_state(), 0);
+    assert_eq!(coordinator.range_lock_state(), RangeLockState::Released);
     assert_eq!(force(&mut coordinator, 0), 0);
     assert!(!coordinator.has_active_effects());
 
@@ -86,19 +86,30 @@ fn off_by_default_and_positions_are_ignored() {
 fn enabling_and_disabling() {
     let mut coordinator = enabled();
     coordinator.observe_steering_position(us(0), 0).unwrap();
-    assert_eq!(coordinator.range_lock_state(), -1);
+    assert_eq!(
+        coordinator.range_lock_state(),
+        RangeLockState::LowEndEngaged
+    );
     assert_eq!(force(&mut coordinator, 0), LEFT_END_PUSH);
 
     coordinator.set_range_lock_enabled(us(1), false);
     assert!(!coordinator.is_range_lock_enabled());
-    assert_eq!(coordinator.range_lock_state(), 0, "released immediately");
+    assert_eq!(
+        coordinator.range_lock_state(),
+        RangeLockState::Released,
+        "released immediately"
+    );
     assert!(!coordinator.has_active_effects());
     assert_eq!(force(&mut coordinator, 1), 0);
     coordinator.observe_steering_position(us(1), 0).unwrap();
     assert_eq!(force(&mut coordinator, 1), 0);
 
     coordinator.set_range_lock_enabled(us(2), true);
-    assert_eq!(coordinator.range_lock_state(), 0, "needs a new observation");
+    assert_eq!(
+        coordinator.range_lock_state(),
+        RangeLockState::Released,
+        "needs a new observation"
+    );
     coordinator.observe_steering_position(us(2), 0).unwrap();
     assert_eq!(force(&mut coordinator, 2), LEFT_END_PUSH);
 }
@@ -150,11 +161,11 @@ fn full_range_or_zero_boundary_force_produces_nothing() {
     coordinator
         .set_runtime_settings(us(0), RuntimeSettings::DEFAULT)
         .unwrap();
-    assert_eq!(coordinator.range_lock_state(), 0);
+    assert_eq!(coordinator.range_lock_state(), RangeLockState::Released);
     coordinator.observe_steering_position(us(0), 0).unwrap();
     assert_eq!(
         coordinator.range_lock_state(),
-        0,
+        RangeLockState::Released,
         "900 degrees never engages"
     );
 }
@@ -167,7 +178,7 @@ fn stale_observations_release_the_lock() {
     assert_eq!(force(&mut coordinator, 1_000 + stale), LEFT_END_PUSH);
     assert!(coordinator.has_active_effects());
     assert_eq!(force(&mut coordinator, 1_000 + stale + 1), 0);
-    assert_eq!(coordinator.range_lock_state(), 0);
+    assert_eq!(coordinator.range_lock_state(), RangeLockState::Released);
     assert!(!coordinator.has_active_effects());
 
     // Fresh samples keep it engaged indefinitely.
@@ -186,7 +197,7 @@ fn clear_releases_immediately() {
         .observe_steering_position(us(0), 16_383)
         .unwrap();
     coordinator.clear_steering_position(us(1));
-    assert_eq!(coordinator.range_lock_state(), 0);
+    assert_eq!(coordinator.range_lock_state(), RangeLockState::Released);
     assert!(!coordinator.has_active_effects());
     assert_eq!(force(&mut coordinator, 1), 0);
 }
@@ -201,7 +212,11 @@ fn out_of_range_positions_are_rejected_without_panicking() {
             Err(ResultCode::InvalidArgument)
         );
         Mixer::observe_steering_position(&mut coordinator, us(0), raw);
-        assert_eq!(coordinator.range_lock_state(), -1, "unchanged by {raw}");
+        assert_eq!(
+            coordinator.range_lock_state(),
+            RangeLockState::LowEndEngaged,
+            "unchanged by {raw}"
+        );
     }
 }
 
@@ -210,7 +225,7 @@ fn emergency_stop_releases_and_inhibits() {
     let mut coordinator = enabled();
     coordinator.observe_steering_position(us(0), 0).unwrap();
     coordinator.emergency_stop(us(0));
-    assert_eq!(coordinator.range_lock_state(), 0);
+    assert_eq!(coordinator.range_lock_state(), RangeLockState::Released);
     coordinator.observe_steering_position(us(0), 0).unwrap();
     assert_eq!(force(&mut coordinator, 0), 0);
     assert!(!coordinator.has_active_effects());
@@ -224,7 +239,7 @@ fn runtime_stop_all_and_device_removal_release() {
         let mut coordinator = enabled();
         coordinator.observe_steering_position(us(0), 0).unwrap();
         end(&mut coordinator);
-        assert_eq!(coordinator.range_lock_state(), 0);
+        assert_eq!(coordinator.range_lock_state(), RangeLockState::Released);
         assert_eq!(force(&mut coordinator, 0), 0);
         assert!(!coordinator.has_active_effects());
     }

@@ -25,5 +25,5 @@ pub use api::*;
 pub use coordinator::{Coordinator, FixedSettingsPolicy, GlobalStatus, SettingsPolicy, merge};
 pub use engine::{
     CONDITION_SLOT_COUNT, EffectEngine, MAXIMUM_RAW_STEERING_POSITION, RANGE_LOCK_ENGAGE_HIGH,
-    RANGE_LOCK_ENGAGE_LOW, RANGE_LOCK_RELEASE_HIGH, RANGE_LOCK_RELEASE_LOW,
+    RANGE_LOCK_ENGAGE_LOW, RANGE_LOCK_RELEASE_HIGH, RANGE_LOCK_RELEASE_LOW, RangeLockState,
 };

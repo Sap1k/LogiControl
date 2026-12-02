@@ -246,6 +246,7 @@ pub(crate) fn deliver<M: Mixer>(mixer: &mut M, now: Micros, pending: Pending) ->
 mod tests {
     use super::*;
     use logicontrol_common::ManualClock;
+    use logicontrol_engine::RangeLockState;
     use std::sync::atomic::AtomicU64;
 
     fn mailbox() -> (Arc<SteeringMailbox>, ManualClock, Arc<AtomicU64>) {
@@ -344,11 +345,17 @@ mod tests {
             )
             .unwrap();
         coordinator.set_range_lock_enabled(Micros(0), true);
-        for (raw, state) in [(0, -1), (MAXIMUM_RAW_STEERING_POSITION, 1)] {
+        for (raw, state) in [
+            (0, RangeLockState::LowEndEngaged),
+            (
+                MAXIMUM_RAW_STEERING_POSITION,
+                RangeLockState::HighEndEngaged,
+            ),
+        ] {
             deliver(&mut coordinator, Micros(0), Pending::Sample(raw));
             assert_eq!(coordinator.range_lock_state(), state);
             assert!(!deliver(&mut coordinator, Micros(0), Pending::Clear));
-            assert_eq!(coordinator.range_lock_state(), 0);
+            assert_eq!(coordinator.range_lock_state(), RangeLockState::Released);
         }
     }
 }

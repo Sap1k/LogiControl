@@ -7,7 +7,7 @@ mod common;
 
 use common::*;
 use logicontrol_common::{Micros, SessionId};
-use logicontrol_engine::{Coordinator, EffectEngine, Mixer};
+use logicontrol_engine::{Coordinator, EffectEngine, Mixer, RangeLockState};
 use logicontrol_protocol::{
     ConditionKind, ConditionParameters, EffectCommon, EffectDefinition, EffectEnvelope,
     EffectParameters, EffectUpdateMask, ForceTestDirection, ProviderDeviceCommand, RuntimeSettings,
@@ -468,12 +468,14 @@ fn random_coordinator_calls_never_panic_and_force_stays_in_range() {
                         if !engine.actuators_enabled() {
                             assert_eq!(snapshot.software_force, 0, "actuators off");
                         }
-                        if engine.is_paused() && coordinator.range_lock_state() == 0 {
+                        if engine.is_paused()
+                            && coordinator.range_lock_state() == RangeLockState::Released
+                        {
                             assert_eq!(snapshot.software_force, 0, "paused");
                         }
                     }
                     if !coordinator.is_range_lock_enabled() {
-                        assert_eq!(coordinator.range_lock_state(), 0);
+                        assert_eq!(coordinator.range_lock_state(), RangeLockState::Released);
                     }
                     if rng.chance(85) {
                         while coordinator.pop_condition_change().is_some() {}
