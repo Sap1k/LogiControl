@@ -22,7 +22,7 @@ use crate::reduce::{Effect, TimerId, UiEvent, reduce};
 use crate::state;
 use crate::ui::*;
 use crate::worker::{ApiFactory, RequestWorker, SafetyWorker, Sink, run_inline};
-use crate::{color_scheme, install_helpers, strings};
+use crate::{color_scheme, install_helpers};
 
 /// How request effects are executed.
 pub enum Backend {
@@ -46,100 +46,6 @@ pub enum Backend {
 pub trait HostHandler {
     /// Performs `effect`; any resulting events go to `out`.
     fn handle(&mut self, effect: Effect, out: &mut Vec<UiEvent>);
-}
-
-/// Demo host for `--mock`: starting and stopping the broker act on the fake,
-/// file pickers answer with demo files, and nothing real is touched (no
-/// file, registry, clipboard, browser or preferences file).
-pub struct MockHost {
-    pub broker: crate::fake::FakeBroker,
-    /// What the executable picker "chooses".
-    pub executable: crate::reduce::PickOutcome,
-    /// What the import picker "chooses".
-    pub import: crate::reduce::PickOutcome,
-    /// What the provider status reader "finds".
-    pub provider: crate::provider::ProviderInfo,
-    /// How a setup run "ends" (no tool is started).
-    pub setup: crate::provider::SetupOutcome,
-}
-
-impl HostHandler for MockHost {
-    fn handle(&mut self, effect: Effect, out: &mut Vec<UiEvent>) {
-        match effect {
-            Effect::PickFile { token, kind } => out.push(UiEvent::FilePicked {
-                token,
-                outcome: match kind {
-                    crate::reduce::PickKind::Executable => self.executable.clone(),
-                    crate::reduce::PickKind::ImportFile => self.import.clone(),
-                },
-            }),
-            Effect::SaveFile { token, .. } => out.push(UiEvent::FileSaved {
-                token,
-                outcome: Err(strings::DEMO_SAVE_NOT_AVAILABLE.to_owned()),
-            }),
-            Effect::SetLaunchAtSignIn(_) => out.push(UiEvent::LaunchAtSignInResult {
-                enabled: false,
-                error: Some(strings::DEMO_SIGN_IN_NOT_AVAILABLE.to_owned()),
-            }),
-            Effect::ReadProviderStatus => {
-                out.push(UiEvent::ProviderStatusRead(self.provider.clone()));
-            }
-            Effect::RunSetup(action) => {
-                use crate::provider::{ProviderState, SetupAction, SetupExit, SetupOutcome};
-                if let SetupOutcome::Finished(report) = &self.setup
-                    && report.exit == SetupExit::Success
-                {
-                    self.provider.state = match action {
-                        SetupAction::Uninstall => ProviderState::NotInstalled,
-                        _ => ProviderState::Installed,
-                    };
-                    let ready = action != SetupAction::Uninstall;
-                    for a in &mut self.provider.architectures {
-                        a.ready = ready;
-                    }
-                    for w in &mut self.provider.wheels {
-                        w.ready = ready;
-                    }
-                    self.provider.details.clear();
-                    self.provider.foreign.clear();
-                }
-                out.push(UiEvent::SetupFinished(self.setup.clone()));
-            }
-            Effect::Exit { stop_broker } => {
-                if stop_broker {
-                    self.broker.set_running(false);
-                }
-                let _ = slint::quit_event_loop();
-            }
-            Effect::LaunchBroker { .. } => {
-                self.broker.set_running(true);
-                out.push(UiEvent::Host(crate::reduce::HostEvent::BrokerStarted {
-                    started_by_us: true,
-                }));
-            }
-            Effect::StopBroker => {
-                self.broker.set_running(false);
-                out.push(UiEvent::Host(crate::reduce::HostEvent::BrokerExited {
-                    exit_code: Some(0),
-                }));
-            }
-            // There is no tray icon to come back from: closing the window
-            // ends the demo.
-            Effect::HideWindow => {
-                let _ = slint::quit_event_loop();
-            }
-            // Nothing real is touched, and the window is always shown.
-            Effect::CopyToClipboard(_)
-            | Effect::OpenUrl(_)
-            | Effect::PersistPreferences(_)
-            | Effect::ShowWindow => {}
-            // Requests and timers are executed by the app, never here.
-            Effect::Request { .. }
-            | Effect::Safety { .. }
-            | Effect::StartTimer(_)
-            | Effect::StopTimer(_) => {}
-        }
-    }
 }
 
 enum Exec {

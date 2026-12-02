@@ -11,9 +11,10 @@ use logicontrol_common::DeviceId;
 use logicontrol_protocol::model::{WheelIdentityStatus, WheelModel};
 use time::{OffsetDateTime, UtcOffset};
 
-use crate::app::{App, Backend, MockHost};
+use crate::app::{App, Backend};
 use crate::document;
 use crate::fake::{FakeBroker, FakeWheel, demo};
+use crate::mock::MockHost;
 use crate::prefs::{Preferences, ThemeMode};
 use crate::provider::{
     ArchitectureLine, ChangeAction, ChangeGroup, KeyLocation, ProviderInfo, ProviderState,
