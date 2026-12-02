@@ -48,9 +48,11 @@
 //! can never overflow, and no operation is ever refused because of it. The
 //! legacy engine held 63 entries and threw when a 64th was added.
 
+mod waveform;
+
 use crate::api::{ConditionChange, ConditionSlotChange, MixerSnapshot};
 use crate::condition_queue::ConditionQueue;
-use crate::sine_table::{SINE_TABLE, SINE_TABLE_BITS};
+use crate::range_lock::{MAXIMUM_RAW_STEERING_POSITION, RangeLockState};
 use crate::timeline::WrappingMicros;
 use logicontrol_common::Micros;
 use logicontrol_protocol::ipc::{ResultCode, StartFlags};
@@ -59,79 +61,12 @@ use logicontrol_protocol::validate::{
 };
 use logicontrol_protocol::{
     ConditionKind, ConditionParameters, EffectCommon, EffectDefinition, EffectParameters,
-    EffectPlaybackState, RuntimeSettings, Waveform,
+    EffectPlaybackState, RuntimeSettings,
 };
-
-/// Lowest raw steering position (on the `0..=16_383` axis) that engages the left range lock.
-pub const RANGE_LOCK_ENGAGE_LOW: i32 = 256;
-/// Raw position at or above which an engaged left range lock releases.
-pub const RANGE_LOCK_RELEASE_LOW: i32 = 1_024;
-/// Raw position at or above which the right range lock engages.
-pub const RANGE_LOCK_ENGAGE_HIGH: i32 = 16_127;
-/// Raw position at or below which an engaged right range lock releases.
-pub const RANGE_LOCK_RELEASE_HIGH: i32 = 15_359;
-/// Largest raw steering position.
-pub const MAXIMUM_RAW_STEERING_POSITION: i32 = 16_383;
+use waveform::{envelope_level, evaluate_custom, evaluate_periodic, evaluate_ramp, scale};
 
 /// Number of firmware condition slots (wire slots 1..=3).
 pub const CONDITION_SLOT_COUNT: usize = 3;
-
-/// `v * g / 10_000` in 64-bit arithmetic, truncating toward zero (legacy `Scale`).
-#[inline]
-pub(crate) fn scale(value: i64, gain: i32) -> i64 {
-    value.wrapping_mul(i64::from(gain)) / 10_000
-}
-
-/// Engagement of the range lock (soft stop), which follows the raw steering
-/// position with hysteresis (see the `RANGE_LOCK_*` constants).
-#[derive(Copy, Clone, Eq, PartialEq, Hash, Debug, Default)]
-pub enum RangeLockState {
-    /// No end stop is engaged; no boundary force.
-    #[default]
-    Released,
-    /// The low raw end (wheel turned fully left) is engaged:
-    /// `+boundary_force` pushes the wheel back to the right.
-    LowEndEngaged,
-    /// The high raw end (wheel turned fully right) is engaged:
-    /// `-boundary_force` pushes the wheel back to the left.
-    HighEndEngaged,
-}
-
-impl RangeLockState {
-    /// The state after observing `raw_position` (`0..=16_383`) with the
-    /// wheel's `range_degrees`. Shared by the engine and the coordinator.
-    /// A range of 900 degrees or more never engages.
-    pub(crate) fn next(self, range_degrees: i32, raw_position: i32) -> Self {
-        if range_degrees >= 900 {
-            return Self::Released;
-        }
-
-        match self {
-            Self::Released if raw_position <= RANGE_LOCK_ENGAGE_LOW => Self::LowEndEngaged,
-            Self::Released if raw_position >= RANGE_LOCK_ENGAGE_HIGH => Self::HighEndEngaged,
-            Self::LowEndEngaged if raw_position >= RANGE_LOCK_RELEASE_LOW => Self::Released,
-            Self::HighEndEngaged if raw_position <= RANGE_LOCK_RELEASE_HIGH => Self::Released,
-            state => state,
-        }
-    }
-
-    /// The end-stop force for this state, `-10_000..=10_000`; `None` while
-    /// released. Shared by the engine and the coordinator.
-    ///
-    /// The force always pushes the wheel back towards centre. The steering
-    /// axis increases to the right and a positive force turns the wheel to
-    /// the right, so the low raw end produces `+boundary_force` and the high
-    /// raw end `-boundary_force`, clamped to ±10 000. The legacy code had the
-    /// opposite sign, which only opposed rotation under its reversed
-    /// constant-force encoding (hardware observation, 2026-11-29).
-    pub(crate) fn boundary_force(self, boundary_force: i32) -> Option<i32> {
-        match self {
-            Self::Released => None,
-            Self::LowEndEngaged => Some(boundary_force.clamp(-10_000, 10_000)),
-            Self::HighEndEngaged => Some(boundary_force.saturating_neg().clamp(-10_000, 10_000)),
-        }
-    }
-}
 
 /// The one rule for what a session's mix sends to the wheel, shared by the
 /// engine and the coordinator.
@@ -828,7 +763,8 @@ impl EffectEngine {
     /// acts along the steering axis whatever direction the game supplies, so
     /// a negative direction must not flip the coefficient signs: that would
     /// turn a centring spring into one that pushes away from centre. The
-    /// first implementation did flip them; new-lg4ff, the reference for the
+    /// legacy implementation did flip them (deviation `CD` in
+    /// `tests/legacy_traces.rs`); new-lg4ff, the reference for the
     /// wheel protocol, does not use the direction for conditions at all.
     fn prepare_condition(
         &self,
@@ -892,8 +828,8 @@ impl EffectEngine {
     }
 }
 
-/// A standalone engine can drive the runtime directly (legacy `EffectEngine`
-/// implemented `IRuntimeMixer`). It never inhibits output and emits no events.
+/// A standalone engine can drive the runtime directly. It never inhibits
+/// output and emits no events.
 impl crate::api::Mixer for EffectEngine {
     fn render(&mut self, now: Micros) -> MixerSnapshot {
         EffectEngine::render(self, now)
@@ -938,157 +874,5 @@ impl crate::api::Mixer for EffectEngine {
     /// Releases the standalone engine's range lock.
     fn clear_steering_position(&mut self) {
         self.range_lock = RangeLockState::Released;
-    }
-}
-
-fn evaluate_ramp(common: &EffectCommon, start: i32, end: i32, local: i64) -> i64 {
-    let duration = common.duration_us;
-    if duration == 0 || duration == EffectCommon::INFINITE_DURATION {
-        return i64::from(start);
-    }
-
-    i64::from(start) + (i64::from(end) - i64::from(start)).wrapping_mul(local) / i64::from(duration)
-}
-
-fn evaluate_periodic(
-    waveform: Waveform,
-    magnitude: i32,
-    offset: i32,
-    phase_hundredths: u32,
-    period_us: u32,
-    local: i64,
-) -> i64 {
-    if period_us == 0 {
-        // Rejected by validation; guard against division by zero regardless.
-        return i64::from(offset);
-    }
-
-    let period = u64::from(period_us);
-    let mut phase = (u64::from(phase_hundredths % 36_000) << 32) / 36_000;
-    let cycle = (local as u64) % period;
-    phase = phase.wrapping_add((cycle << 32) / period);
-    let turn = phase as u32;
-    let unit: i64 = match waveform {
-        Waveform::Square => {
-            if turn < 0x8000_0000 {
-                32_767
-            } else {
-                -32_767
-            }
-        }
-        Waveform::Sine => i64::from(SINE_TABLE[(turn >> (32 - SINE_TABLE_BITS)) as usize]),
-        Waveform::Triangle => i64::from(triangle(turn)),
-        Waveform::SawtoothUp => i64::from(turn >> 16) * 65_534 / 65_535 - 32_767,
-        Waveform::SawtoothDown => 32_767 - i64::from(turn >> 16) * 65_534 / 65_535,
-    };
-    // The legacy code cast the sawtooth result to `int`; it always fits.
-    i64::from(offset) + i64::from(magnitude) * unit / 32_767
-}
-
-fn triangle(turn: u32) -> i32 {
-    let quadrant = turn >> 30;
-    let within = (turn >> 15) & 0x7FFF;
-    let ramp = (within * 32_767 / 0x8000) as i32;
-    match quadrant {
-        0 => 32_767 - ramp,
-        1 => -ramp,
-        2 => -32_767 + ramp,
-        _ => ramp,
-    }
-}
-
-fn evaluate_custom(common: &EffectCommon, samples: &[i32], local: i64) -> i64 {
-    if samples.is_empty() {
-        // Rejected by validation; guard against division by zero regardless.
-        return 0;
-    }
-
-    let count = samples.len() as u32;
-    let mut sample_period = common.sample_period_us;
-    if sample_period == 0 {
-        let duration = common.duration_us;
-        sample_period = if duration == 0 || duration == EffectCommon::INFINITE_DURATION {
-            1
-        } else {
-            (duration / count).max(1)
-        };
-    }
-
-    let index = ((local as u64) / u64::from(sample_period) % u64::from(count)) as usize;
-    samples.get(index).copied().map_or(0, i64::from)
-}
-
-fn envelope_level(common: &EffectCommon, local: i64) -> i32 {
-    let Some(envelope) = common.envelope else {
-        return 10_000;
-    };
-
-    if envelope.attack_time_us > 0 && local < i64::from(envelope.attack_time_us) {
-        let delta = (10_000i64 - i64::from(envelope.attack_level)).wrapping_mul(local)
-            / i64::from(envelope.attack_time_us);
-        return envelope.attack_level.wrapping_add(delta as i32);
-    }
-
-    let duration = common.duration_us;
-    if duration != EffectCommon::INFINITE_DURATION && envelope.fade_time_us > 0 {
-        let fade_length = duration.min(envelope.fade_time_us);
-        let fade_start = i64::from(duration - fade_length);
-        if local >= fade_start {
-            // `fade_length` is zero only for a zero-duration effect, which completes
-            // before it is ever evaluated; guard the division regardless.
-            let delta = i64::from(envelope.fade_level.wrapping_sub(10_000))
-                .wrapping_mul(local.wrapping_sub(fade_start))
-                .checked_div(i64::from(fade_length))
-                .unwrap_or(0);
-            return 10_000i32.wrapping_add(delta as i32);
-        }
-    }
-
-    10_000
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn sine_table_matches_legacy_fixture() {
-        let path = concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../../fixtures/legacy/sine_table.bin"
-        );
-        let bytes = std::fs::read(path).expect("fixture readable");
-        assert_eq!(bytes.len(), 8192);
-        for (index, pair) in bytes.as_chunks::<2>().0.iter().enumerate() {
-            let expected = i16::from_le_bytes(*pair);
-            assert_eq!(SINE_TABLE[index], expected, "entry {index}");
-        }
-    }
-
-    #[test]
-    fn sine_table_matches_its_defining_formula() {
-        // Informational cross-check of the embedded constants; the fixture is the oracle.
-        let mismatches = (0..4096)
-            .filter(|&i| {
-                let value = (2.0 * std::f64::consts::PI * f64::from(i) / 4096.0).sin() * 32_767.0;
-                value.round_ties_even() as i16 != SINE_TABLE[i as usize]
-            })
-            .count();
-        assert!(mismatches <= 4, "{mismatches} entries differ from f64::sin");
-    }
-
-    #[test]
-    fn scale_truncates_toward_zero() {
-        assert_eq!(scale(-1, 5_000), 0);
-        assert_eq!(scale(-3, 5_000), -1);
-        assert_eq!(scale(10_000, 3_333), 3_333);
-    }
-
-    #[test]
-    fn triangle_quadrants() {
-        assert_eq!(triangle(0), 32_767);
-        assert_eq!(triangle(0x4000_0000), 0);
-        assert_eq!(triangle(0x8000_0000), -32_767);
-        assert_eq!(triangle(0xC000_0000), 0);
     }
 }

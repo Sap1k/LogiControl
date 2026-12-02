@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! Frozen engine contract: what the 500 Hz runtime needs from a mixer.
+//! What the 500 Hz runtime needs from a mixer: the [`Mixer`] trait and the
+//! values that cross it.
 //!
 //! The engine never reads a clock. Every time-dependent call takes `now`.
-//! Items may be added here, but existing signatures must not change.
 
 use logicontrol_common::{Micros, SessionId};
 use logicontrol_protocol::{ConditionParameters, FirmwareSlotOperation, RuntimeSettings};
