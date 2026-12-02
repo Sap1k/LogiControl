@@ -580,19 +580,20 @@ fn runtime_main<M: Mixer + 'static>(
     options: RuntimeOptions,
 ) {
     let _ = shared.thread_id.set(std::thread::current().id());
-    let (mmcss, priority_error) = if options.raise_priority {
+    let mmcss = if options.raise_priority {
         crate::platform::raise_runtime_priority()
+            .map_err(|detail| {
+                shared
+                    .events
+                    .push(RuntimeEvent::PriorityUnavailable { detail });
+            })
+            .ok()
     } else {
-        (None, None)
+        None
     };
     shared
         .mmcss_active
         .store(mmcss.is_some(), Ordering::Relaxed);
-    if let Some(detail) = priority_error {
-        shared
-            .events
-            .push(RuntimeEvent::PriorityUnavailable { detail });
-    }
 
     let mut seen_generation = core.output_generation();
     let mut local: VecDeque<(Micros, Command<M>)> = VecDeque::with_capacity(64);

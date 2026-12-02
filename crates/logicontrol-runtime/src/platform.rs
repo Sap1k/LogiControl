@@ -130,23 +130,18 @@ fn set_current_thread_priority(priority: THREAD_PRIORITY) -> windows::core::Resu
 }
 
 /// Raises the calling thread to `THREAD_PRIORITY_HIGHEST` and joins the MMCSS
-/// "Games" task at critical priority (legacy runtime thread setup). MMCSS
-/// failure is not fatal; its error text is returned for a one-time report.
-pub(crate) fn raise_runtime_priority() -> (Option<MmcssRegistration>, Option<String>) {
+/// "Games" task at critical priority (legacy runtime thread setup). The
+/// thread priority is raised either way; an MMCSS failure is not fatal and
+/// its error text is returned for a one-time report.
+pub(crate) fn raise_runtime_priority() -> Result<MmcssRegistration, String> {
     let _ = set_current_thread_priority(THREAD_PRIORITY_HIGHEST);
     let mut task_index = 0u32;
     // SAFETY: static wide string; the out-pointer refers to a live local.
-    match unsafe { AvSetMmThreadCharacteristicsW(w!("Games"), &mut task_index) } {
-        Ok(handle) => {
-            // SAFETY: `handle` is the registration just returned for this thread.
-            let _ = unsafe { AvSetMmThreadPriority(handle, AVRT_PRIORITY_CRITICAL) };
-            (Some(MmcssRegistration(handle)), None)
-        }
-        Err(error) => (
-            None,
-            Some(format!("AvSetMmThreadCharacteristicsW failed: {error}")),
-        ),
-    }
+    let handle = unsafe { AvSetMmThreadCharacteristicsW(w!("Games"), &mut task_index) }
+        .map_err(|error| format!("AvSetMmThreadCharacteristicsW failed: {error}"))?;
+    // SAFETY: `handle` is the registration just returned for this thread.
+    let _ = unsafe { AvSetMmThreadPriority(handle, AVRT_PRIORITY_CRITICAL) };
+    Ok(MmcssRegistration(handle))
 }
 
 /// Raises the calling thread to `THREAD_PRIORITY_ABOVE_NORMAL` (HID writer).
