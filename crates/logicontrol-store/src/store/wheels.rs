@@ -15,11 +15,13 @@ use logicontrol_protocol::model::{RuntimeSettings, WheelIdentityStatus, WheelMod
 /// The result of [`ProfileStore::resolve_wheel`].
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Resolution {
+    /// The configuration the wheel resolved to.
     pub configuration_id: ConfigurationId,
     /// `Conflicting` when the aliases match more than one saved wheel; the
     /// lowest configuration ID (`Uuid` order) is returned and nothing
     /// is changed. Callers must treat a conflicting wheel as read-only.
     pub identity_status: WheelIdentityStatus,
+    /// The configuration's default tuning.
     pub default_settings: WheelTuningSettings,
     /// True when a new configuration was created.
     pub created: bool,
@@ -28,10 +30,13 @@ pub struct Resolution {
 /// One saved wheel configuration.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct WheelConfigurationInfo {
+    /// Unique, never nil.
     pub configuration_id: ConfigurationId,
+    /// The physical model the configuration was created for.
     pub model: WheelModel,
     /// USB `bcdDevice` the configuration was created for.
     pub version_number: u16,
+    /// Trimmed, 1 to 128 characters.
     pub display_name: String,
     /// True when another configuration of the same model and revision shares
     /// an alias hash with this one.

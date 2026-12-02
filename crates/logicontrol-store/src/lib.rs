@@ -81,6 +81,7 @@ impl IdGenerator for RandomIds {
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
 #[error("{code} ({kind:?}): {message}", code = self.code())]
 pub struct StoreError {
+    /// What went wrong; determines [StoreError::code].
     pub kind: ErrorKind,
     /// camelCase request field path, when one field is at fault.
     pub field: Option<&'static str>,

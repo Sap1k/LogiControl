@@ -20,13 +20,16 @@ const MAX_VALUE_UNITS: u32 = 4096;
 /// stored by [`crate::ProfileStore::record_application`] unchanged.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct VersionInfo {
+    /// ProductName, at most 256 characters.
     pub product_name: String,
+    /// CompanyName, at most 256 characters.
     pub company_name: String,
 }
 
 /// Looks up [`VersionInfo`]. Implementations never fail: anything missing or
 /// unreadable yields empty strings.
 pub trait VersionInfoSource: Send + Sync {
+    /// The strings of the executable at xecutable_path.
     fn lookup(&self, executable_path: &str) -> VersionInfo;
 }
 

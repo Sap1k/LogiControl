@@ -52,6 +52,7 @@ pub struct DiagnosticOptions {
 }
 
 impl DiagnosticOptions {
+    /// Options with the default queue capacity ([DEFAULT_QUEUE_CAPACITY] lines).
     pub fn new(log_directory: Option<PathBuf>, clock: Arc<dyn WallClock>) -> Self {
         Self {
             log_directory,
