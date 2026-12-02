@@ -21,7 +21,7 @@ use crate::link::RuntimeLink;
 use crate::overview::OverviewTracker;
 use crate::system_info::SystemInfo;
 use crate::threads::{ThreadCounters, ThreadKind};
-use logicontrol_common::{DiagnosticSink, Micros, Severity, lock, panic_text};
+use logicontrol_common::{DiagnosticSink, Micros, SessionId, Severity, lock, panic_text};
 use logicontrol_devices::{DeviceManagerHandle, DeviceSnapshot};
 use logicontrol_engine::{Coordinator, GlobalStatus};
 use logicontrol_ipc::{ConnectionCanceller, ServerConnection};
@@ -124,6 +124,12 @@ impl RuntimeAccess {
 
 /// The device manager, set once it has been spawned. Reading the snapshot is
 /// lock-free, so the settings policy may do it on the runtime thread.
+///
+/// Set after construction to break a construction cycle: the coordinator's
+/// settings policy (and so the runtime, step 4 of `host::start`) needs the
+/// device snapshot, while the device manager (step 6) needs an output link
+/// to the already running runtime. Until it is set, the snapshot is the
+/// initial one and nothing can be bound.
 #[derive(Default)]
 pub(crate) struct DeviceView(OnceLock<DeviceManagerHandle>);
 
@@ -301,7 +307,36 @@ pub(crate) struct BrokerFacts {
     pub soft_stop_enabled: bool,
 }
 
-/// Everything the connection, event and monitor threads share.
+/// Control session IDs live in their own range so they never collide with
+/// provider session IDs (which the coordinator allocates from 1).
+const CONTROL_SESSION_BASE: u64 = 1 << 62;
+
+/// Issues control session IDs: `CONTROL_SESSION_BASE + 1` upwards, never
+/// zero, never reused.
+pub(crate) struct ControlSessionIds(AtomicU64);
+
+impl Default for ControlSessionIds {
+    fn default() -> Self {
+        Self(AtomicU64::new(CONTROL_SESSION_BASE))
+    }
+}
+
+impl ControlSessionIds {
+    /// The next ID; `None` once the range is used up (the connection is
+    /// then refused).
+    pub fn next(&self) -> Option<SessionId> {
+        let previous = self
+            .0
+            .try_update(Ordering::SeqCst, Ordering::SeqCst, |last| {
+                last.checked_add(1)
+            })
+            .ok()?;
+        SessionId::new(previous.checked_add(1)?)
+    }
+}
+
+/// Everything the connection, event and monitor threads share. Built once by
+/// `host::start`.
 pub(crate) struct Service {
     pub runtime: Arc<RuntimeAccess>,
     pub devices: Arc<DeviceView>,
@@ -320,76 +355,30 @@ pub(crate) struct Service {
     /// Product names of provider executables, keyed by normalised path
     /// (filled by the event thread).
     pub application_names: Mutex<HashMap<String, String>>,
-    /// Set by the event thread on `RuntimeFaulted`.
-    pub faulted: AtomicBool,
-    pub fault_reason: Mutex<Option<String>>,
+    /// Why the runtime faulted; set once by the event thread on
+    /// `RuntimeFaulted` and read lock-free by every connection.
+    pub fault: OnceLock<String>,
     /// Emergency Stop requested but not confirmed by the runtime; treated as
     /// latched until a confirmed reset.
     pub host_latched: AtomicBool,
+    /// Work for the event thread; taken (closed) at shutdown.
     pub internal: Mutex<Option<Sender<InternalEvent>>>,
     pub violations: Mutex<RateLimiter>,
-    next_control_session: AtomicU64,
-    /// Called (once) when a control `Shutdown` asks the host to stop.
+    pub control_sessions: ControlSessionIds,
+    /// Called (once) when a control `Shutdown` asks the host to stop. Set by
+    /// `host::start` after the host itself exists, because the hook needs a
+    /// (weak) reference to the host that owns this service.
     pub shutdown_hook: OnceLock<Box<dyn Fn(String) + Send + Sync>>,
 }
 
-/// Control session IDs live in their own range so they never collide with
-/// provider session IDs (which the coordinator allocates from 1).
-const CONTROL_SESSION_BASE: u64 = 1 << 62;
-
 impl Service {
-    #[allow(clippy::too_many_arguments)]
-    pub fn new(
-        runtime: Arc<RuntimeAccess>,
-        devices: Arc<DeviceView>,
-        store: Arc<ProfileStore>,
-        diagnostics: Arc<DiagnosticBuffer>,
-        link: Arc<RuntimeLink>,
-        monitor: InputMonitor,
-        wall_clock: Arc<dyn WallClock>,
-        version_info: Arc<dyn VersionInfoSource>,
-        system_info: Arc<dyn SystemInfo>,
-        options: HostOptions,
-        facts: BrokerFacts,
-        counters: Arc<ThreadCounters>,
-        internal: Sender<InternalEvent>,
-    ) -> Self {
-        Self {
-            runtime,
-            devices,
-            store,
-            diagnostics,
-            link,
-            monitor,
-            wall_clock,
-            version_info,
-            system_info,
-            options,
-            facts,
-            counters,
-            connections: ConnectionRegistry::default(),
-            overview: Mutex::new(OverviewTracker::default()),
-            application_names: Mutex::new(HashMap::new()),
-            faulted: AtomicBool::new(false),
-            fault_reason: Mutex::new(None),
-            host_latched: AtomicBool::new(false),
-            internal: Mutex::new(Some(internal)),
-            violations: Mutex::new(RateLimiter::new()),
-            next_control_session: AtomicU64::new(CONTROL_SESSION_BASE),
-            shutdown_hook: OnceLock::new(),
-        }
-    }
-
     pub fn log(&self, severity: Severity, area: &'static str, message: impl Into<String>) {
         self.diagnostics.record(severity, area, message.into());
     }
 
-    pub fn next_control_session(&self) -> u64 {
-        self.next_control_session.fetch_add(1, Ordering::SeqCst) + 1
-    }
-
+    /// Whether the runtime has faulted (see [`Self::fault`]).
     pub fn is_faulted(&self) -> bool {
-        self.faulted.load(Ordering::SeqCst)
+        self.fault.get().is_some()
     }
 
     pub fn post(&self, event: InternalEvent) {
@@ -433,5 +422,27 @@ impl Service {
             };
             self.log(Severity::Warning, "ipc", message);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn control_session_ids_start_above_the_base_and_run_out_without_wrapping() {
+        let ids = ControlSessionIds::default();
+        assert_eq!(
+            ids.next().map(SessionId::get),
+            Some(CONTROL_SESSION_BASE + 1)
+        );
+        assert_eq!(
+            ids.next().map(SessionId::get),
+            Some(CONTROL_SESSION_BASE + 2)
+        );
+        let ids = ControlSessionIds(AtomicU64::new(u64::MAX - 1));
+        assert_eq!(ids.next().map(SessionId::get), Some(u64::MAX));
+        assert_eq!(ids.next(), None);
+        assert_eq!(ids.next(), None);
     }
 }

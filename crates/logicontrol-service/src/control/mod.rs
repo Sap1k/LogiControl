@@ -199,7 +199,8 @@ fn dispatch(service: &Service, control: SessionId, op: u16, payload: &[u8]) -> R
 
 /// Serves one control connection until it ends.
 pub(crate) fn run(service: &Arc<Service>, connection: ServerConnection) {
-    let Some(session_id) = SessionId::new(service.next_control_session()) else {
+    let Some(session_id) = service.control_sessions.next() else {
+        service.log_violation("control connection refused: no control session ID is left".into());
         return;
     };
     let _guard = ControlGuard {

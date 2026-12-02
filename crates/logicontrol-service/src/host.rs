@@ -43,7 +43,10 @@ use crate::events;
 use crate::input::InputMonitor;
 use crate::link::{FanOut, RuntimeLink, RuntimeSteering, SteeringSetup, StoreResolver};
 use crate::policy::StorePolicy;
-use crate::service::{BrokerFacts, DeviceView, RuntimeAccess, Service};
+use crate::service::{
+    BrokerFacts, ConnectionRegistry, ControlSessionIds, DeviceView, RateLimiter, RuntimeAccess,
+    Service,
+};
 use crate::threads::{ThreadCounters, ThreadKind};
 use logicontrol_common::lock;
 use logicontrol_common::{CancelToken, DiagnosticSink, Severity};
@@ -58,6 +61,8 @@ use logicontrol_store::{
 };
 use std::fmt;
 use std::path::PathBuf;
+use std::sync::OnceLock;
+use std::sync::atomic::AtomicBool;
 use std::sync::mpsc;
 use std::sync::{Arc, Condvar, Mutex, Weak};
 use std::thread::JoinHandle;
@@ -582,21 +587,29 @@ pub fn start(config: HostConfig) -> Result<HostHandle, StartError> {
     };
     let (internal_sender, internal_receiver) = mpsc::channel();
     let device_options = options.device;
-    let service = Arc::new(Service::new(
-        Arc::clone(&runtime),
-        Arc::clone(&devices_view),
-        Arc::clone(&store),
-        Arc::clone(&diagnostics),
-        Arc::clone(&link),
+    let service = Arc::new(Service {
+        runtime: Arc::clone(&runtime),
+        devices: Arc::clone(&devices_view),
+        store: Arc::clone(&store),
+        diagnostics: Arc::clone(&diagnostics),
+        link: Arc::clone(&link),
         monitor,
         wall_clock,
         version_info,
         system_info,
         options,
         facts,
-        Arc::clone(&counters),
-        internal_sender,
-    ));
+        counters: Arc::clone(&counters),
+        connections: ConnectionRegistry::default(),
+        overview: Mutex::default(),
+        application_names: Mutex::default(),
+        fault: OnceLock::new(),
+        host_latched: AtomicBool::new(false),
+        internal: Mutex::new(Some(internal_sender)),
+        violations: Mutex::new(RateLimiter::new()),
+        control_sessions: ControlSessionIds::default(),
+        shutdown_hook: OnceLock::new(),
+    });
 
     // 5. Event thread.
     let event_stop = CancelToken::new();
