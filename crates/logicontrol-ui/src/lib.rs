@@ -23,7 +23,13 @@
 //! The UI never opens HID devices. It talks to the broker over the control
 //! pipe; `--mock` runs against [`fake::FakeBroker`] instead.
 
-slint::include_modules!();
+/// The Slint-generated components. The generator emits `todo!()` in code
+/// paths for Rust-implemented components, which this project does not use.
+#[allow(clippy::todo)]
+mod generated {
+    slint::include_modules!();
+}
+pub use generated::*;
 pub mod app;
 pub mod bundle;
 pub mod cli;
