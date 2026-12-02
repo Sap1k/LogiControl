@@ -4,6 +4,9 @@
 //! not allocate on the runtime thread. A counting global allocator observes
 //! allocations made by this thread only; the pump's writer thread is excluded.
 
+// Shared with the `it` binary; this binary uses part of it.
+#[allow(dead_code)]
+#[path = "it/common/mod.rs"]
 mod common;
 
 use common::*;

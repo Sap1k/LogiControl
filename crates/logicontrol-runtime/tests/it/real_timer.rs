@@ -5,9 +5,7 @@
 //! shows the thread ticks at roughly 500 Hz and stops ticking when idle. It
 //! says nothing about jitter on a loaded machine.
 
-mod common;
-
-use common::*;
+use crate::common::*;
 use logicontrol_runtime::testing::RecordingSink;
 use logicontrol_runtime::{OutputSink, RuntimeOptions, ShutdownOutcome};
 use std::sync::Arc;

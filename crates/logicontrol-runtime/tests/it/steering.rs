@@ -7,9 +7,7 @@
 //! The asserted sign is the corrected one: the stop pushes back towards
 //! centre, positive at the low (left) raw end and negative at the high end.
 
-mod common;
-
-use common::*;
+use crate::common::*;
 use logicontrol_common::{Clock, ManualClock, Micros};
 use logicontrol_engine::{
     Coordinator, MAXIMUM_RAW_STEERING_POSITION, RANGE_LOCK_ENGAGE_HIGH, RANGE_LOCK_ENGAGE_LOW,

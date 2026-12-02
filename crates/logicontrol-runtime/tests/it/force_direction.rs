@@ -12,9 +12,7 @@
 //! below 0x80, a negative force a byte above it, and zero is 0x80. The
 //! corrected direction is automated-test-only until re-observed on a wheel.
 
-mod common;
-
-use common::*;
+use crate::common::*;
 use logicontrol_common::{Micros, SessionId};
 use logicontrol_engine::{Coordinator, MAXIMUM_RAW_STEERING_POSITION};
 use logicontrol_protocol::ipc::StartFlags;

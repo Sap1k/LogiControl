@@ -2,9 +2,7 @@
 
 //! The HID output pump over fake transports.
 
-mod common;
-
-use common::*;
+use crate::common::*;
 use logicontrol_engine::{ConditionChange, ConditionSlotChange};
 use logicontrol_hid::testing::{FakeTransport, GateMode, OutputPath};
 use logicontrol_hid::{HidDeviceInfo, HidError, HidTransport};

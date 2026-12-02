@@ -3,9 +3,7 @@
 //! The tick core on fake time with a recording sink: output policy, deadlines,
 //! faults, attach and detach.
 
-mod common;
-
-use common::*;
+use crate::common::*;
 use logicontrol_common::{Clock, Micros};
 use logicontrol_engine::{ConditionChange, ConditionSlotChange, Coordinator, CoordinatorEvent};
 use logicontrol_protocol::{

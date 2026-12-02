@@ -2,8 +2,6 @@
 
 //! Shared helpers: a scripted mixer, effect builders, fake wheels and runtimes on fake time.
 
-#![allow(dead_code)]
-
 use logicontrol_common::{Clock, ManualClock, Micros, SessionId};
 use logicontrol_engine::{
     ConditionSlotChange, Coordinator, CoordinatorEvent, Mixer, MixerSnapshot,

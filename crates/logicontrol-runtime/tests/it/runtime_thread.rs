@@ -2,9 +2,7 @@
 
 //! The runtime thread on fake time (manual clock and timer), with fake HID.
 
-mod common;
-
-use common::*;
+use crate::common::*;
 use logicontrol_common::Micros;
 use logicontrol_engine::Coordinator;
 use logicontrol_hid::HidError;
