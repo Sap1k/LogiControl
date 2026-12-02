@@ -24,7 +24,7 @@ as realistic bytes for the test that proves a legacy file is ignored.
 ## Conventions
 
 * JSON keys are `snake_case` (except where a fixture is the literal output of legacy code:
-  `control_json/*`, `profiles.v1.sample.json`, `registration_plan.json` → `plan`).
+  `profiles.v1.sample.json`, `registration_plan.json` → `plan`).
 * Byte strings are lowercase hex without separators. Binary files are little-endian.
 * Enum values appear either as a `snake_case` string, or as `{"name": "<snake_case>", "value": <int>}`.
 * Exceptions/errors are `{"type": "<.NET exception full name>", "message": "<.NET message>"}`.
@@ -152,29 +152,7 @@ friction → FrictionGain, damper and inertia → DamperGain).
 * `tuning_to_runtime[]`, `runtime_to_tuning[]`: full objects both ways (with remembered 30 / input / 77).
 * `tuning_validation[]`: `WheelTuningSettings.TryValidate(definition)` per model: `{model, tuning, valid, error}`.
 
-### `alias_hashes.json`
-* `pairs[]`: `{alias, alias_utf8_hex, hashed_text, hashed_text_utf8_hex, hash}`. `hash` = uppercase hex
-  SHA-256 of UTF-8(`alias.Trim().ToUpperInvariant()`) from the real private `BrokerProfileStore.HashAlias`
-  (called by reflection). `hashed_text` is the exact string hashed. .NET `Trim()` strips all
-  `char.IsWhiteSpace` code units (incl. U+00A0); `ToUpperInvariant` is simple per-code-unit mapping
-  (ß unchanged, ı unchanged, İ unchanged, ǅ/ǆ→Ǆ, astral characters unchanged).
-* `resolve_wheel_configuration[]`: how `ResolveWheelConfiguration` filters (drop null/whitespace,
-  first 32), hashes and de-duplicates aliases, cross-checked against the real store file.
-
-### `path_normalization.json`
-`BrokerProfileStore.NormalizeExecutablePath` (`ClientProcessIdentity` calls the same function on
-`QueryFullProcessImageNameW` output, so there is no separate behaviour).
-* `cases[]`: `{input, note, cwd_dependent, normalized | null, error | null}`. Steps: reject
-  null/whitespace (`ArgumentException`), `Path.GetFullPath(input.Trim())`, extension must equal
-  `.exe` ignoring case (`ArgumentException`), then trimmed length ≤ 1024
-  (`ArgumentOutOfRangeException`). Relative inputs are resolved against the process current
-  directory: in `cwd_dependent` cases it was `{BASE}\cwd\work`, written as `{CWD}`; `{CWD_DRIVE}` is its drive.
-  `GetFullPath` expands 8.3 components that exist on disk, so only non-existent synthetic paths are used.
-* `case_insensitive_equal[]`: `{a, b, normalized_a, normalized_b, same_executable, ordinal_ignore_case_equal}`.
-  `same_executable` comes from the real store (`Upsert(a)` then `Resolve(b, markUsed:false)`);
-  the store compares normalised paths with `StringComparison.OrdinalIgnoreCase`.
-
-### `profiles.v1.sample.json` / `profiles.v1.sample.expected.json`
+### `profiles.v1.sample.json`
 `profiles.v1.sample.json` is the exact byte output of the real `BrokerProfileStore.Save()`
 (System.Text.Json Web defaults, indented, **CRLF** line endings, no BOM): 2 wheels (DFGT rev 0x1301
 with 3 profiles, DFP rev 0x1001 with 1 profile), non-default wheel defaults, 3 recent applications.
@@ -188,21 +166,6 @@ The store has no clock/GUID injection, so the generator builds a store through t
 replaces only wheel ids and timestamps in that file with fixed values, loads the result with a new
 real store (whose loader validates it) and triggers a real `Save()` via an unchanged `SetDefault`;
 the bytes written by that save are the fixture.
-
-`profiles.v1.sample.expected.json` is the neutral semantic content: wheels (id, model, version,
-display name, conflict flag, source aliases + hashes, default settings in percent and as runtime
-gains, profiles in file order and the name-sorted order `GetProfiles` returns) and recent
-applications newest first; timestamps as RFC 3339 UTC (`Z`, trailing fractional zeros trimmed).
-
-### `control_json/<Record>[.<variant>].json` (29 files)
-Exact wire bytes (compact UTF-8, no BOM, no trailing newline) of each control-plane record in
-`ControlModels.cs` serialised with the real `ControlJson.Options` (= `new JsonSerializerOptions(JsonSerializerDefaults.Web)`):
-camelCase names, enums as integers, `Guid` as lowercase `D` format, `DateTimeOffset` as ISO-8601
-with offset and trimmed fraction, doubles shortest round-trip, nulls written, and the default
-encoder (non-ASCII and `" & < > ' +` escaped as `\uXXXX` upper-case hex). Computed get-only
-properties are serialised too (`WheelControlInfo.connectionStatus`,
-`RecentApplicationInfo.executableName`). Web defaults also read case-insensitively and accept
-numbers in strings (not exercised here).
 
 ### `golden_reports.json`
 ```json
@@ -246,14 +209,14 @@ and `try_read_validate_false = true` marks payloads that are structurally valid 
 re-validates the merged result).
 
 ### `di_layout.x86.json`, `di_layout.x64.json`
-Output of `tools/legacy-fixtures/di_layout/di_layout.cpp` compiled by MSVC (`DIRECTINPUT_VERSION
+Output of the legacy `di_layout.cpp` generator compiled by MSVC (`DIRECTINPUT_VERSION
 0x0800`, `<dinput.h>` + `<dinputd.h>`): `{arch, msc_ver, directinput_version, pointer_size,
 structs: {Name: {size, align, fields: [{name, offset, size}]}}, constants: {NAME: u32},
 hresults: {NAME: {hex, i32}}, guids: {NAME: "{...}"}}`.
 
 ### `registration_plan.json`
-`pwsh -NoProfile -NonInteractive -File tools/install/Register-Development.ps1 -PlanOnly` (exactly
-as `RegistrationPlanTests` runs it). `plan_stdout` is the verbatim stdout (LF), `plan` the parsed
+The `-PlanOnly` output of the legacy development registration script (run exactly as
+`RegistrationPlanTests` ran it). `plan_stdout` is the verbatim stdout (LF), `plan` the parsed
 object. The plan contains no DLL paths; `{REPO}`, `{X64_DLL}`, `{X86_DLL}` placeholders are applied
 defensively and used in `registry_values`. `registry_values` are the values the non-plan path
 writes, recovered by parsing the script's AST and evaluating only its literal assignments and

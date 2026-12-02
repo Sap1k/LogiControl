@@ -3,8 +3,6 @@
 
 # Local build and release output
 /artifacts/
-/out/
-/TestResults/
 
 # IDEs and operating system
 .idea/
