@@ -1,10 +1,12 @@
 # Architecture
 
 This document describes how the Rust implementation works. Everything here
-is automated-test-only: the Rust stack has not yet run on a physical wheel
-(see [the hardware matrix](hardware-matrix.md)). [IPC v2](ipc-v2.md) is the
-normative description of the pipes and messages; this document does not
-repeat it.
+is automated-test-only: the Rust stack has run end to end on the maintainer's
+wheel once, informally (2026-11-29; the force direction was found reversed
+then and has been corrected in code), but it has not been through a recorded
+validation run, so nothing here is promoted to physically verified (see [the
+hardware matrix](hardware-matrix.md)). [IPC v2](ipc-v2.md) is the normative
+description of the pipes and messages; this document does not repeat it.
 
 ## Components and processes
 
@@ -106,18 +108,22 @@ StopAll barrier.
 
 | Thread | Owner crate | Owns |
 |---|---|---|
-| main | `logicontrol-broker` | Starts the host, waits for a shutdown trigger, runs the ordered shutdown |
+| main | `logicontrol-broker` | Starts the host, waits for a shutdown trigger, starts the ordered shutdown and waits for it |
+| `logicontrol-shutdown` | `logicontrol-service` | Runs the ordered shutdown (so a control `Shutdown` request, which arrives on a connection thread, can start it) |
 | `LogiControl 500 Hz effect engine` | `logicontrol-runtime` | `RuntimeCore`, the `Coordinator` (all session, effect and slot state) and the attached output sink. Raised to `THREAD_PRIORITY_HIGHEST` and the MMCSS "Games" task |
 | `LogiControl HID output` | `logicontrol-runtime` | The output transport while a wheel is attached (above-normal priority) |
 | `logicontrol-devices` | `logicontrol-devices` | `DeviceMachine`, its timers, the device snapshot |
 | `logicontrol-devices-hid` | `logicontrol-devices` | Runs one HID operation at a time: enumerate, calibrate, mode switch, open and initialize, detach |
 | `logicontrol-devices-notify` | `logicontrol-devices` | Forwards device-change notifications into the driver's channel; blocks until one arrives, ends when the driver has stopped |
-| accept threads (one per pipe) | `logicontrol-service` | The listening pipe instance |
-| one connection thread per client | `logicontrol-service` | That connection's session |
+| `logicontrol-accept-provider`, `logicontrol-accept-control` | `logicontrol-service` | The listening pipe instance |
+| `logicontrol-provider-<n>`, `logicontrol-control-<n>` (one per client) | `logicontrol-service` | That connection's session |
 | `logicontrol-events` | `logicontrol-service` | Consumes runtime and coordinator events (faults, ownership, profile changes) |
-| input monitor, steering feed | `logicontrol-service` | An input handle for the selected wheel, only while needed |
+| `logicontrol-input-monitor`, `logicontrol-steering-feed` | `logicontrol-service` | An input handle for the selected wheel, only while needed (control-panel input monitor; soft-stop steering feed) |
 | `logicontrol-diagnostic-log` | `logicontrol-store` | Appends to `broker.log` |
 | `logicontrol-session-window` | `logicontrol-broker` | A hidden window that receives `WM_QUERYENDSESSION`/`WM_ENDSESSION` |
+| `logicontrol-control-shutdown` | `logicontrol-broker` | Turns a control `Shutdown` request into the main thread's shutdown trigger |
+| `logicontrol-diagnostic-mirror` | `logicontrol-broker` | Copies new diagnostics to stderr every 250 ms |
+| `logicontrol-shutdown-watchdog` | `logicontrol-broker` | Exits the process if the ordered shutdown has not finished within 20 s |
 
 Rules:
 
@@ -137,20 +143,32 @@ then the control pipe as first instances (a failure here means another
 broker is running, and nothing else has been touched); create the data and
 log directories and start the diagnostic buffer; open the profile store;
 start the runtime; start the event thread; start the device manager, whose
-first scan may attach a wheel; start the accept threads.
+first scan may attach a wheel; start the accept threads. A failure undoes
+what was already started: while the runtime, event thread or device manager
+is starting, a guard shuts the runtime down (its final StopAll) and joins
+the event thread; once the accept threads are starting the host exists, and
+dropping its handle runs the ordered shutdown.
 
 Shutdown order (`HostHandle::shutdown`): stop accepting; cancel every
 connection and join its thread (each provider session closes, with StopAll
 if it owned the wheel); StopAll and wait until it is written; stop the input
 monitor and steering feed; shut the device manager down (the runtime's
 StopAll barrier, the pump's final StopAll, then the transport is closed);
-stop the runtime thread; stop the event thread; flush the log.
+join the steering-feed threads a hung reader left behind; stop the runtime
+thread; stop the event thread; flush the log. The steps run on the
+`logicontrol-shutdown` thread; `shutdown` joins it and is idempotent.
 
 ## Device lifecycle
 
 `DeviceMachine` (`logicontrol-devices`) decides which wheel is used and
 moves it from its compatibility presentation to its native one. It takes
 `now` and events and returns actions; it never touches HID itself.
+
+The state is a `DeviceLifecycleState` and the reason a typed
+`LifecycleReason` (both in `logicontrol-protocol`; reasons that carry data
+hold a `FailureCause`, a product ID or a `CorrelationMethod`). The table lists
+the reasons by their `Display` text, which is what logs and diagnostics show;
+on the control pipe they travel as camelCase JSON (see [IPC v2](ipc-v2.md)).
 
 | State | Lifecycle reason | Meaning |
 |---|---|---|
@@ -160,10 +178,10 @@ moves it from its compatibility presentation to its native one. It takes
 | `Calibrating` | `waiting-for-power-on-calibration` | Waiting for the wheel's power-on steering sweep (15 s timeout) |
 | `WaitingForPower` | `waiting-for-wheel-power` | Calibration timed out; it is tried again after 1 s |
 | `Switching` | `sending-preferred-mode-sequence` | Sending the mode-switch reports with `HidD_SetOutputReport` |
-| `AwaitingNativeMode` | `waiting-for-C29A` and similar | Polling every 200 ms for the native presentation (10 s timeout) |
+| `AwaitingNativeMode` | `waiting-for-<PID>`, for example `waiting-for-C29A` | Polling every 200 ms for the native presentation (10 s timeout) |
 | `NativeModeReady` | `already-preferred`, `container-id`, `location-path`, `parent-instance` | Native presentation found and correlated; open after a 250 ms settle delay |
 | `Attached` | `managed-broker-output-ready` | Initialized and owned by the runtime |
-| `Faulted` | `native-mode-timeout`, `mode-switch-failed:<error>`, `continuous-output-fault`, ... | Any failure; the next scan or selection starts over |
+| `Faulted` | `native-mode-timeout`, `mode-switch-failed:<cause>`, `power-on-calibration-failed:<cause>`, `broker-attach-failed:<cause>`, `continuous-output-fault`, ... (`<cause>` is a `FailureCause` such as `NotConnected` or `Timeout`) | Any failure; the next scan or selection starts over |
 
 The rules the machine enforces:
 
@@ -242,10 +260,15 @@ applications list.
 
 ## Control plane and the UI
 
-The control pipe carries JSON requests (see [IPC v2](ipc-v2.md)).
-`logicontrol-client` wraps them in the `ControlApi` trait;
-`PipeControlClient` is the pipe implementation used by the broker's
-command-line client and by the control panel. It connects lazily on the
+The control pipe carries JSON requests (see [IPC v2](ipc-v2.md)). Each
+operation is defined once, as a typed request in
+`logicontrol_protocol::control`: a `ControlRequest` type per opcode fixes the
+request body, the reply and their codecs, and `AnyControlRequest` is the union
+of all of them. The broker's control service decodes each frame once into an
+`AnyControlRequest` and dispatches on its variant; the client sends every call
+through the same types. `logicontrol-client` wraps them in the
+`ControlApi` trait; `PipeControlClient` is the pipe implementation used by
+the broker's command-line client and by the control panel. It connects lazily on the
 first request and, after a transport failure, makes exactly one connect
 attempt on the next request (no retry loops).
 
@@ -330,7 +353,10 @@ writes, for CLSID `{32FC17A4-0050-419A-BB41-59B228B5CFF4}`:
   CLSID, its effect list, and the steering axis's `Axes\0` force-feedback
   attributes.
 
-`logicontrol-setup plan` prints every key and value.
+`logicontrol-setup plan` prints every key and value. The command line is
+clap's: `logicontrol-setup --help` lists the commands (`install`, `repair`,
+`uninstall`, `status`, `plan`; `register` and `unregister` are aliases) and
+`logicontrol-setup <command> --help` their options.
 
 The tool is backup-first and manifest-owned:
 
@@ -391,7 +417,7 @@ tests run against the fake transport's ordered output log.
 | Console close, Ctrl+C, Ctrl+Break, logoff, system shutdown | Console handler and hidden session window signal the main thread, which runs the ordered shutdown (terminating events wait up to 4.5 s) | broker `ctrl_break_shuts_down_cleanly`, `window_close_shuts_down_cleanly`; unit tests `terminating_events_wait_for_the_shutdown_to_finish`, `window_messages_map_to_triggers` |
 | IPC loss, client crash | The connection ends; a guard closes the session on the runtime thread, which resets its effects and publishes StopAll if it owned the wheel | `provider_disconnect_mid_effect_stops_the_wheel`; engine `close_session_resets_effects_and_requests_barrier_only_for_the_owner`; e2e `game_process_crash_without_goodbye_stops_the_wheel` (a separate game process killed with `TerminateProcess`), `game_releases_the_driver_mid_effect`, `directinput_unbinding_mid_effect_stops_the_wheel` |
 | Client hang (the DLL's heartbeat stops) | The 350 ms owner lease expires: reset, StopAll, release | `provider_hang_expires_the_lease`; engine `lease_expiry_resets_owner_requests_barrier_and_releases_ownership`; e2e `hung_game_loses_its_lease`, `dll_heartbeat_holds_the_lease_in_real_time` |
-| Invalid input | Rejected before the engine; never changes output; three protocol errors close the connection (and so end the session) | `invalid_input_never_changes_output_and_three_violations_close`, `oversize_frame_is_refused_without_reading_it`; `logicontrol-ffb` `marshaller.rs` tests; e2e `invalid_input_is_refused_and_never_changes_output` |
+| Invalid input | Rejected before the engine; never changes output; three protocol errors close the connection (and so end the session) | `invalid_input_never_changes_output_and_three_violations_close`, `oversize_frame_is_refused_without_reading_it`; `logicontrol-ffb` `tests/it/marshaller.rs`; e2e `invalid_input_is_refused_and_never_changes_output` |
 | Device removal | Effects reset, StopAll attempted, transport closed; the wheel is attached again when it returns | `device_removal_resets_effects_and_reattach_works`; devices `removal_while_attached_resets_effects_and_recovery_reattaches`; e2e `wheel_unplugged_and_replugged_while_playing` |
 | Output fault (write error, timeout, full queue) | The pump stops, attempts one StopAll, drops the transport and reports the fault; the device layer faults and rescans | `output_write_fault_resets_and_recovers_on_rescan`; runtime `hid_write_failure_attempts_stop_all_closes_transport_and_signals_fault`, `write_timeout_faults_the_pump`, `full_queue_faults_safe_instead_of_dropping_a_barrier`; e2e `output_write_fault_mid_effect_recovers_on_rescan` |
 | Internal failure, panic | A panic on the runtime thread takes the fail-safe StopAll path and faults the runtime (new provider sessions refused, control still works); a pump thread panic is an output fault; a panic in `serve` still runs the ordered shutdown and exits with code 1 | `runtime_fault_stops_output_refuses_sessions_and_keeps_control`; runtime `mixer_panic_takes_the_fault_path`, `pump_thread_panic_reaches_the_runtime_as_an_output_fault`, `writer_thread_panic_faults_safe`; broker `a_panic_runs_the_ordered_shutdown_and_exits_1` |
@@ -399,37 +425,43 @@ tests run against the fake transport's ordered output log.
 | Emergency Stop | A latch: output held at zero, every effect stopped, idle autocenter off, provider Hello and StartEffect refused until a confirmed reset | `emergency_stop_latches_until_confirmed_reset`; runtime `emergency_stop_disables_idle_autocenter_until_manual_reset`; devices `reattach_while_emergency_stop_is_latched_never_enables_idle_autocenter`; e2e `emergency_stop_from_the_control_client` |
 | Force test end | Stop request, lease expiry (350 ms), the owning connection closing, a provider connecting, removal, Emergency Stop, shutdown; each ends with StopAll | `force_test_start_renew_and_stop`, `force_test_lease_expires_on_the_clock`, `force_test_ends_when_its_connection_closes`, `force_test_ends_when_a_provider_connects`, `force_test_ends_on_wheel_removal`, `force_test_ends_on_emergency_stop`; engine `force_test_ends_with_barrier_on_every_end_condition`; e2e `running_force_test_ends_when_a_game_connects` |
 
-Test names without a crate are in `crates/logicontrol-service/tests`
-(`stop_all.rs`, `control.rs`). Broker tests are in
+Test names without a crate are in `crates/logicontrol-service/tests/it`
+(`stop_all.rs`, `control.rs`, `soft_stop.rs`). Broker tests are in
 `crates/logicontrol-broker/tests/process.rs`; they start the real executable
 with `--fake-hid` on a unique instance. End-to-end ("e2e") tests are in
 `crates/logicontrol-e2e/tests` (described below).
 
 ## End-to-end tests
 
-`logicontrol-e2e` holds 45 tests that run the whole chain except DirectInput
+`logicontrol-e2e` holds 46 tests that run the whole chain except DirectInput
 and the wheel: the real provider DLL, loaded with `LoadLibraryW` and driven
 through its COM vtables the way DirectInput drives it, against the real
-broker service hosted in-process on fake HID. Expected HID bytes are
+broker service hosted in-process on fake HID (`logicontrol_service::testing`,
+the same test broker the service's own tests use). One of them,
+`crash_child_entry`, is the game-process half of the crash test and does
+nothing in a normal run. Expected HID bytes are
 computed from the protocol encoder, the effect engine and the legacy golden
 vectors, and compared with the fake transport's ordered output log. The
 suite runs on x64 and x86 (`tools/build/check.ps1` includes the crate in its
 x86 set, so the 32-bit DLL is exercised too).
 
-| File | Covers |
+| File (under `tests/`) | Covers |
 |---|---|
-| `happy_path.rs` | Each wheel model native and arriving in compatibility mode; an unknown `C294` revision stays read-only and the game is refused |
-| `effects.rs` | Every effect type, envelopes, start delay, durations and iterations, pause/continue, actuators, StopAll and Reset, solo start |
-| `sessions.rs` | Two games and ownership, profiles by executable, Driving Force Pro ranges, the force test against games |
-| `safety.rs` | The StopAll paths in the table above, broker restart, stale effect handles |
-| `soft_stop.rs` | Soft stop on and off |
+| `it/happy_path.rs` | Each wheel model native and arriving in compatibility mode; an unknown `C294` revision stays read-only and the game is refused |
+| `it/effects.rs` | Every effect type, envelopes, start delay, durations and iterations, pause/continue, actuators, StopAll and Reset, solo start |
+| `it/sessions.rs` | Two games and ownership, profiles by executable, Driving Force Pro ranges, the force test against games |
+| `it/safety.rs` | The StopAll paths in the table above, broker restart, stale effect handles |
+| `it/soft_stop.rs` | Soft stop on and off |
 | `lifecycle.rs` | Twenty full cycles without leaking threads or handles; the DLL stays unloadable |
+| `loader.rs` | The COM ABI smoke test: the export table, 100 load/unload cycles with no broker and 50 against a scripted provider-pipe broker, no heartbeat thread left behind |
 
-Each test takes one process-wide lock (the DLL reads
-`LOGICONTROL_IPC_INSTANCE` from the shared environment), uses its own
-unique instance, broker, fake HID and temporary data directory, and refuses
-to run unless `LOGICONTROL_FORBID_HID=1` is set. Nothing touches the
-registry, real DirectInput or a device.
+The files under `tests/it/` form one test binary; `lifecycle.rs` and
+`loader.rs` are binaries of their own because they count the process's
+threads and handles, which sibling tests would disturb. Each test takes one
+process-wide lock (the DLL reads `LOGICONTROL_IPC_INSTANCE` from the shared
+environment), uses its own unique instance, broker, fake HID and temporary
+data directory, and refuses to run unless `LOGICONTROL_FORBID_HID=1` is set.
+Nothing touches the registry, real DirectInput or a device.
 
 Other failure rules:
 
@@ -457,7 +489,7 @@ position, so the setting had no effect there.
   reports, takes the Generic Desktop X axis, scales it to `0..=16383` and
   publishes each sample to the runtime's `SteeringInput` mailbox. The lock
   engages at or below 256 and at or above 16127, and releases at 1024 and
-  15359 (constants in `logicontrol-engine` `engine.rs`).
+  15359 (constants in `logicontrol-engine` `range_lock.rs`).
 - Staleness: an engaged lock releases when no sample has arrived for more
   than 100 ms (`Coordinator::RANGE_LOCK_STALE_AFTER`). A wheel held still may
   send no reports, so while the input handle is healthy the feed re-publishes
