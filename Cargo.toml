@@ -47,7 +47,7 @@ logicontrol-setup = { path = "crates/logicontrol-setup" }
 # whose default features are off here turn on what they use themselves.
 windows = { version = "0.62" }
 # `#[implement]` expands to paths under `::windows_core`; must match `windows`.
-windows-core = { version = "0.62" }
+windows-core = { version = "0.101" }
 thiserror = { version = "2" }
 num_enum = { version = "0.7" }
 bitflags = { version = "2" }
